@@ -12,7 +12,7 @@ import type { Actor } from '../../../schema'
 import { appError, AppErrorCode } from '../../../errors'
 import type { LiteratureContext } from '../context'
 import type { LiteratureNote } from '../deps'
-import { getPaperRow } from './query'
+import { getPaperRow, projectRow } from './query'
 
 export interface NoteRowLike {
   id: string
@@ -190,8 +190,8 @@ export function getPaperNote(
   return projection(ctx, projectId, note)
 }
 
-function paperTitle(ctx: LiteratureContext, paperId: string): string {
-  const paper = getPaperRow(ctx, paperId)
+function paperTitle(ctx: LiteratureContext, projectId: string, paperId: string): string {
+  const paper = projectRow(ctx, projectId, paperId)
   try {
     const parsed: unknown = JSON.parse(paper.metadata)
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -234,7 +234,7 @@ export function createPaperNote(
       details: { note_id: existing.id }
     })
   }
-  const title = paperTitle(ctx, paperId)
+  const title = paperTitle(ctx, projectId, paperId)
   const noteTitle = title === '' ? '文献笔记' : `《${title}》笔记`
   const created = ctx.notesFor(projectId).createNote({ kind: 'paper_note', title: noteTitle, paperId, actor })
   const handle = ctx.workspace.project(projectId)

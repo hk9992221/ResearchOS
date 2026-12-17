@@ -79,7 +79,36 @@ const annotationInput = z
   })
   .strict()
 
+export const readingStatus = z.enum(['unread', 'reading', 'read', 'studied'])
+const label = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\u0000-\u001f]+$/u)
+const tag = z.strictObject({ name: label(50), color: z.string().regex(/^#[\da-fA-F]{6}$/u) })
+export const organizePatch = z.strictObject({
+  readingStatus: readingStatus.optional(),
+  addTags: z.array(tag).max(50).optional(),
+  removeTags: z.array(label(50)).max(50).optional()
+}).refine((p) => !!(p.readingStatus || p.addTags?.length || p.removeTags?.length))
+
+export const citation = z.strictObject({
+  title: z.string().trim().min(1).max(10000),
+  authors: z.array(z.string().max(1000)).max(2000),
+  year: z.number().int().min(1000).max(9999).optional(),
+  doi: z.string().max(2048).optional(),
+  venue: z.string().max(4096).optional(),
+  url: z.string().max(8192).optional(),
+  citationKey: z.string().max(512).optional(),
+  itemType: z.string().max(128).optional(),
+  volume: z.string().max(128).optional(),
+  issue: z.string().max(128).optional(),
+  pages: z.string().max(256).optional(),
+  abstract: z.string().max(200000).optional(),
+  references: z.array(z.string().max(2048)).max(2000).optional()
+})
+
 const paperFilters = {
+  tag: label(50).optional(),
+  author: label(512).optional(),
+  year: z.number().int().min(1000).max(9999).optional(),
+  readingStatus: readingStatus.optional(),
   folderId: id.nullable().optional(),
   q: z.string().optional(),
   fileState: z.enum(['ok', 'missing']).optional(),
@@ -88,6 +117,36 @@ const paperFilters = {
 }
 
 const validators = {
+  'literature.library.organization': z.strictObject({ projectId }),
+  'literature.library.organize': z.strictObject({
+    projectId, paperIds: z.array(id).min(1).max(10000), patch: organizePatch
+  }),
+  'literature.library.saveSmart': z.strictObject({ projectId, name: label(80), filters: z.strictObject(paperFilters) }),
+  'literature.library.deleteSmart': z.strictObject({ projectId, id }),
+  'literature.library.merge': z.strictObject({ projectId, primaryId: id, otherIds: z.array(id).min(1).max(1000) }),
+  'literature.library.unmerge': z.strictObject({ projectId, paperId: id }),
+  'literature.library.duplicates': z.strictObject({ projectId }),
+  'literature.library.parseBib': z.strictObject({
+    text: z.string().min(1).max(8 * 1024 * 1024), format: z.enum(['bibtex', 'ris', 'endnote'])
+  }),
+  'literature.library.importEntries': z.strictObject({
+    projectId, entries: z.array(citation).min(1).max(2000), folderId: id.optional()
+  }),
+  'literature.library.metadata': z.strictObject({ projectId, paperId: id }),
+  'literature.library.updateEntry': z.strictObject({ projectId, paperId: id, entry: citation }),
+  'literature.library.discover': z.strictObject({
+    kind: z.enum(['cites', 'references', 'keyword', 'author', 'journal', 'doi', 'title']), value: label(2048)
+  }),
+  'literature.library.subscriptions': z.strictObject({ projectId }),
+  'literature.library.subscribe': z.strictObject({
+    projectId, kind: z.enum(['keyword', 'author', 'journal']), value: label(300)
+  }),
+  'literature.library.unsubscribe': z.strictObject({ projectId, id }),
+  'literature.library.refreshFeed': z.strictObject({ projectId, id }),
+  'literature.library.watches': z.strictObject({ projectId }),
+  'literature.library.watch': z.strictObject({ projectId }),
+  'literature.library.unwatch': z.strictObject({ projectId, id }),
+
   'literature.zotero.status': z.strictObject({ refresh: z.boolean().optional() }),
   'literature.zotero.libraries': z.undefined(),
   'literature.zotero.collections': z.strictObject({ libraryId }),

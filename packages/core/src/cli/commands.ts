@@ -40,6 +40,7 @@ export function help(tool: Tool, json = false, raw = false) {
     props.limit = { ...props.limit, description: `每页条数，默认 ${pageSize}` + (max ? '，上限 ' + max : '') }
   }
   let description = tool.description
+  if (tool.name === 'paper_import_bibliography') description += ' CLI 可用 --file FILE 替代 --text。'
   if (tool.name === 'paper_export_bibtex' || tool.name === 'paper_save_bibtex') {
     description = (tool.name === 'paper_export_bibtex' ? '返回 BibTeX 文本，--out 可写入新文件。' : '在桌面选择 .bib 保存位置。') +
       '选择 --ids ID...、--folder ID、--unfiled 或筛选条件。导出整个项目需指定 --all。'
@@ -145,6 +146,9 @@ export function argumentsFor(tool: Tool, flags: Flags): Data {
       const data: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CliError('参数需要 JSON 对象')
       for (const [key, entry] of Object.entries(data)) add(key, entry)
+    } else if (name === 'file' && tool.name === 'paper_import_bibliography') {
+      if (!value) throw new CliError('--file 需要书目文件路径')
+      add('text', readFileSync(value === '-' ? 0 : value, 'utf8'))
     } else if (name === 'ids') {
       const ids = values.flatMap((id) => id.split(',')).map((id) => id.trim())
       if (!ids.length || !ids.every(Boolean)) throw new CliError('--ids 需要文献 ID')

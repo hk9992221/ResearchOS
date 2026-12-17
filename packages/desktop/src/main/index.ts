@@ -28,6 +28,7 @@ import {
 
 import { FlushCoordinator } from './flush'
 import { AppIntegration } from './wire/app'
+import { PdfJsParser } from '@researchos/core/modules/search/index'
 import { registerAppHandlers, saveTextFile } from './ipc/handlers/app'
 import { CommandRouter } from './ipc/router'
 import { installApplicationMenu } from './menu'
@@ -110,6 +111,10 @@ function attachWindowLifecycle(window: BrowserWindow): void {
 async function createIntegration(router: CommandRouter): Promise<void> {
   integration = await AppIntegration.create({
     appVersion: app.getVersion(),
+    pdfParser: new PdfJsParser({
+      loadModule: async () => await import('pdfjs-dist/legacy/build/pdf.mjs') as unknown as
+        import('@researchos/core/modules/search/pdf').PdfjsModule
+    }),
     installCli: (target, port) => installCli(target, port, {
       home: homedir(),
       skill: app.isPackaged

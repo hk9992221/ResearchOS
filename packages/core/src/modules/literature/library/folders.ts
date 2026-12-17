@@ -58,7 +58,8 @@ export class PaperFolders {
   list(projectId: string): PaperFolder[] {
     const { db } = this.ctx.project(projectId)
     return db.prepare(`WITH RECURSIVE contents(folder_id, paper_id) AS (
-      SELECT folder_id, paper_id FROM paper_folder_items
+      SELECT i.folder_id, COALESCE(v.primary_id, i.paper_id)
+      FROM paper_folder_items i LEFT JOIN paper_versions v ON i.paper_id = v.paper_id
       UNION
       SELECT f.parent_id, c.paper_id FROM contents c JOIN paper_folders f ON c.folder_id = f.id
       WHERE f.parent_id IS NOT NULL
@@ -137,15 +138,17 @@ export class PaperFolders {
     return this.write(projectId, (db) => {
       requireFolder(db, folderId)
       const linked = db.prepare('SELECT 1 FROM project_papers WHERE project_id = ? AND paper_id = ?')
-      const clear = db.prepare('DELETE FROM paper_folder_items WHERE paper_id = ?')
+      const group = '(paper_id = ? OR paper_id IN (SELECT paper_id FROM paper_versions WHERE primary_id = ?))'
+      const clear = db.prepare('DELETE FROM paper_folder_items WHERE ' + group)
       const remove = db.prepare(SUBTREE + ` DELETE FROM paper_folder_items
-        WHERE folder_id IN (SELECT id FROM subtree) AND paper_id = ?`)
+        WHERE folder_id IN (SELECT id FROM subtree) AND (paper_id = ? OR
+          paper_id IN (SELECT paper_id FROM paper_versions WHERE primary_id = ?))`)
       const ids = new Set(paperIds)
       for (const paperId of ids) {
         if (!linked.get(projectId, paperId)) throw appError(AppErrorCode.NotFound, '文献未关联到当前项目')
-        if (action === 'remove') remove.run(folderId, paperId)
+        if (action === 'remove') remove.run(folderId, paperId, paperId)
         else {
-          if (action === 'move') clear.run(paperId)
+          if (action === 'move') clear.run(paperId, paperId)
           addToFolder(db, projectId, folderId, paperId)
         }
       }

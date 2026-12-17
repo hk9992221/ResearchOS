@@ -16,7 +16,7 @@ import { isValidId } from '../../../ids'
 import type { LiteratureContext } from '../context'
 import { paperMetadataOf } from '../types'
 import { decodeFields, findPaperNoteRow, NOTE_COLUMNS, noteToDto, type NoteRowLike } from './papernote'
-import { getPaperRow } from './query'
+import { projectRow } from './query'
 
 const OVERVIEW_TITLE = '文献综述'
 const ROS_REF = /ros:\/\/(note|paper|idea)\/([0-9a-f-]{36})/g
@@ -62,7 +62,7 @@ export function resolveReferences(
       exists = row !== undefined
     } else if (exists && entityType === 'paper') {
       try {
-        title = paperMetadataOf(getPaperRow(ctx, entityId)).title
+        title = paperMetadataOf(projectRow(ctx, projectId, entityId)).title
       } catch {
         exists = false
       }
@@ -143,7 +143,8 @@ export function comparison(
   ctx.requireProject(projectId)
   const linked = ctx.workspace
     .project(projectId)
-    .db.prepare(`SELECT paper_id FROM project_papers WHERE project_id = ? ORDER BY linked_at, paper_id`)
+    .db.prepare(`SELECT paper_id FROM project_papers WHERE project_id = ?
+      AND paper_id NOT IN (SELECT paper_id FROM paper_versions) ORDER BY linked_at, paper_id`)
     .all(projectId) as Array<{ paper_id: string }>
   const wanted = paperIds === undefined || paperIds.length === 0 ? null : new Set(paperIds)
   const out: OverviewComparisonRow[] = []
@@ -151,7 +152,7 @@ export function comparison(
     if (wanted !== null && !wanted.has(link.paper_id)) continue
     let paper
     try {
-      paper = getPaperRow(ctx, link.paper_id)
+      paper = projectRow(ctx, projectId, link.paper_id)
     } catch {
       continue
     }

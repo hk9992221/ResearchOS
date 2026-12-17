@@ -75,6 +75,9 @@ function paperMdv(paper: PaperView | ProjectPaper): Record<string, unknown> {
     linked_at: paper.linkedAt,
     note_id: paper.noteId,
     ...('folderIds' in paper ? { folder_ids: paper.folderIds ?? [] } : {}),
+      ...('readingStatus' in paper ? {
+        reading_status: paper.readingStatus, tags: paper.tags, versions: paper.versions
+      } : {}),
     file_state: paper.fileState,
     source_state: paper.sourceState,
     broken: paper.broken
@@ -269,8 +272,8 @@ export function createLiteratureTools(): ToolDefinition[] {
         const input = args
         const offset = input.cursor === undefined ? 0 : Number.parseInt(input.cursor, 10)
         if (input.project_id === undefined || input.project_id === '') {
-          if (input.folder_id !== undefined || input.file_state !== undefined ||
-              input.has_note !== undefined || input.source_state !== undefined) {
+          const { q: _term, ...projectFilters } = paperFilters(input)
+          if (Object.values(projectFilters).some(v => v !== undefined)) {
             throw appError(AppErrorCode.InvalidArgument, '文献筛选需要 project_id')
           }
           const page = serviceOf(ctx).listGlobalPapers({

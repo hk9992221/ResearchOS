@@ -88,7 +88,7 @@ export function FolderNavigation(props: Props & {
   }
 
   return (
-    <nav className={styles.folders} aria-label={t('pages.literature.folders')}>
+    <nav aria-label={t('pages.literature.folders')}>
       <div className={styles.folderBar}>
         <strong>{t('pages.literature.folders')}</strong>
         {active && (

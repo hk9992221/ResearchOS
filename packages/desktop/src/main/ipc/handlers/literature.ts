@@ -35,6 +35,45 @@ export function registerLiteratureHandlers(router: CommandRouter, deps: Literatu
     )
   }
 
+  register('literature.library.organization', ({ projectId }) =>
+    deps.module().library.organization(projectId))
+  register('literature.library.organize', ({ projectId, paperIds, patch }) =>
+    deps.module().library.organize(projectId, paperIds, patch))
+  register('literature.library.saveSmart', ({ projectId, name, filters }) =>
+    deps.module().library.saveSmart(projectId, name, filters))
+  register('literature.library.deleteSmart', ({ projectId, id }) =>
+    deps.module().library.deleteSmart(projectId, id))
+  register('literature.library.merge', ({ projectId, primaryId, otherIds }) =>
+    deps.module().library.merge(projectId, primaryId, otherIds))
+  register('literature.library.unmerge', ({ projectId, paperId }) =>
+    deps.module().library.unmerge(projectId, paperId))
+  register('literature.library.duplicates', ({ projectId }) =>
+    deps.module().library.duplicates(projectId))
+  register('literature.library.parseBib', ({ text, format }) =>
+    deps.module().library.parseBib(text, format))
+  register('literature.library.importEntries', ({ projectId, entries, folderId }) =>
+    deps.module().library.importEntries(projectId, entries, folderId))
+  register('literature.library.metadata', ({ projectId, paperId }) =>
+    deps.module().library.metadata(projectId, paperId))
+  register('literature.library.updateEntry', ({ projectId, paperId, entry }) =>
+    deps.module().library.updateEntry(projectId, paperId, entry))
+  register('literature.library.discover', ({ kind, value }) =>
+    deps.module().library.discover(kind, value))
+  register('literature.library.subscriptions', ({ projectId }) =>
+    deps.module().library.subscriptions(projectId))
+  register('literature.library.subscribe', ({ projectId, kind, value }) =>
+    deps.module().library.subscribe(projectId, kind, value))
+  register('literature.library.unsubscribe', ({ projectId, id }) =>
+    deps.module().library.unsubscribe(projectId, id))
+  register('literature.library.refreshFeed', ({ projectId, id }) =>
+    deps.module().library.refreshFeed(projectId, id))
+  register('literature.library.watches', ({ projectId }) =>
+    deps.module().library.watches(projectId))
+  register('literature.library.watch', ({ projectId }) =>
+    deps.module().library.watch(projectId, deps.pickFolder))
+  register('literature.library.unwatch', ({ projectId, id }) =>
+    deps.module().library.unwatch(projectId, id))
+
   register('literature.zotero.status', () => deps.module().zoteroStatus())
   register('literature.zotero.libraries', () => deps.module().zoteroLibraries())
   register('literature.zotero.collections', (request) =>

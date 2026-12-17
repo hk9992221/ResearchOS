@@ -1,28 +1,18 @@
 /**
  * Literature browser. Two tabs share the route: project papers (search,
  * filters, per-paper and batch unlink, import, sync, metadata refresh) and the
- * overview editor. Writes are archived-gated; a batch is one call per paper so
- * each outcome is reported separately.
+ * overview editor. A single set of filters drives the list, smart folders and exports.
  */
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
-import { AppError, AppErrorCode, type PaperFileState, type PaperFilters, type ProjectPaper } from '@researchos/shared'
-
 import {
-  Banner,
-  Button,
-  EmptyState,
-  ErrorState,
-  Page,
-  PageHeader,
-  SelectField,
-  Skeleton,
-  Tabs,
-  TextInput
-} from '../../design/components'
+  AppError, AppErrorCode, type LibraryOrganization, type PaperFilters, type ProjectPaper
+} from '@researchos/shared'
+
+import { Banner, Button, EmptyState, ErrorState, Page, PageHeader, Skeleton, Tabs } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
@@ -31,6 +21,11 @@ import { routeHref } from '../../routes'
 import { pushToast } from '../../state/toasts'
 import { FolderNavigation, FilePapersDialog, folderTree } from './PaperFolders'
 import { FolderImport } from './FolderImport'
+import { LibraryTools } from './LibraryTools'
+import { OrganizePapersDialog, UnmergeDialog } from './Organization'
+import {
+  FilterBar, SmartFolderDialog, SmartFolders, paperFilters, validYear, type FilterInput
+} from './OrganizationFilters'
 import { ProjectPapersTable } from './ProjectPapersTable'
 import { UnlinkDialog, type UnlinkOutcome } from './UnlinkDialog'
 import { literatureApi } from './api'
@@ -51,7 +46,10 @@ const PAGE_SIZE = 50
 const SEARCH_DEBOUNCE_MS = 250
 
 type Tab = 'list' | 'overview'
-type NoteFilter = 'all' | 'with' | 'without'
+type LibraryDialog =
+  | { kind: 'edit'; papers: readonly ProjectPaper[] }
+  | { kind: 'unmerge'; paper: ProjectPaper }
+  | { kind: 'smart'; folder?: LibraryOrganization['smartFolders'][number] }
 
 export default function LiteraturePage({
   projectId
@@ -61,8 +59,10 @@ export default function LiteraturePage({
   const t = useT()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { projectId: currentProjectId, archived, isLoading: projectLoading } = useCurrentProject()
+  const { projectId: currentProjectId, project, isLoading: projectLoading, error: projectError } = useCurrentProject()
   const resolvedProjectId = projectId ?? currentProjectId
+  const archived = project?.status === 'archived'
+  const readOnly = archived || !project || !!projectError || project.id !== resolvedProjectId
   const mountedProject = useRef(resolvedProjectId)
   useEffect(() => {
     mountedProject.current = resolvedProjectId
@@ -74,10 +74,10 @@ export default function LiteraturePage({
   const scope = value === 'unfiled' ? null : value || undefined
   const [filing, setFiling] = useState<string[] | null>(null)
   const [tab, setTab] = useState<Tab>('list')
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [fileFilter, setFileFilter] = useState<'all' | PaperFileState>('all')
-  const [noteFilter, setNoteFilter] = useState<NoteFilter>('all')
+  const [dialog, setDialog] = useState<LibraryDialog | null>(null)
+  const [draft, setDraft] = useState<FilterInput>({})
+  const [applied, setApplied] = useState(draft)
+  const filtering = draft !== applied
   const [offset, setOffset] = useState(0)
   const [selected, setSelected] = useState<ReadonlyMap<string, ProjectPaper>>(new Map())
   const [exporting, setExporting] = useState(false)
@@ -86,14 +86,31 @@ export default function LiteraturePage({
   const [syncOpen, setSyncOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
+  const applyFilters = (next: FilterInput) => {
+    setApplied(next)
+    setOffset(0)
+    setSelected(new Map())
+  }
+  const changeFilters = (next: FilterInput, debounce = false) => {
+    setDraft(next)
+    if (!debounce && validYear(next.year)) applyFilters(next)
+  }
   useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(searchInput), SEARCH_DEBOUNCE_MS)
+    if (!filtering || !validYear(draft.year)) return
+    const timer = window.setTimeout(() => applyFilters(draft), SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [searchInput])
+  }, [draft, filtering])
 
   useEffect(() => {
     setSelected(new Map())
-  }, [search, fileFilter, noteFilter, scope, resolvedProjectId])
+    setOffset(0)
+  }, [scope, resolvedProjectId])
+
+  const organization = useQuery({
+    queryKey: ['literature', resolvedProjectId ?? 'none', 'organization'],
+    queryFn: () => literatureApi.organization(resolvedProjectId as string),
+    enabled: resolvedProjectId !== null
+  })
 
   const folders = useQuery({
     queryKey: ['literature', resolvedProjectId ?? 'none', 'folders'],
@@ -118,12 +135,11 @@ export default function LiteraturePage({
     void queryClient.invalidateQueries({ queryKey: queryKeys.literature.all(resolvedProjectId) })
   }
 
-  const filters: PaperFilters = {
-    ...(scope === undefined ? {} : { folderId: scope }),
-    ...(search ? { q: search } : {}),
-    ...(fileFilter === 'all' ? {} : { fileState: fileFilter }),
-    ...(noteFilter === 'all' ? {} : { hasNote: noteFilter === 'with' })
+  const applySmart = ({ folderId, year, ...rest }: PaperFilters) => {
+    selectFolder(folderId)
+    changeFilters({ ...rest, ...(year ? { year: String(year) } : {}) })
   }
+  const filters = paperFilters(applied, scope)
   const params = { ...filters, limit: PAGE_SIZE, offset }
 
   const papersQuery = useQuery({
@@ -169,7 +185,9 @@ export default function LiteraturePage({
 
   const papers = papersQuery.data?.items ?? []
   const total = papersQuery.data?.total ?? 0
-  const hasFilters = search !== '' || fileFilter !== 'all' || noteFilter !== 'all'
+  const hasFilters = Object.keys(filters).some((key) => key !== 'folderId')
+  const tags = organization.data?.tags ?? []
+  const canEdit = !readOnly && organization.isSuccess && !filtering
   const from = total === 0 ? 0 : offset + 1
   const to = Math.min(offset + papers.length, total)
   const selectedPapers = [...selected.values()]
@@ -239,6 +257,17 @@ export default function LiteraturePage({
     }
   }
 
+  const libraryChanged = () => {
+    setSelected(new Map())
+    void queryClient.invalidateQueries({ queryKey: queryKeys.literature.all(resolvedProjectId) })
+  }
+  const dialogProps = {
+    projectId: resolvedProjectId,
+    archived: readOnly,
+    onChanged: libraryChanged,
+    onClose: () => setDialog(null)
+  }
+
   const onUnlinkSettled = (outcomes: readonly UnlinkOutcome[]): void => {
     const failed = outcomes.filter((outcome) => !outcome.ok).length
     if (failed === 0) {
@@ -248,8 +277,7 @@ export default function LiteraturePage({
     } else {
       pushToast({ tone: 'warning', title: t('pages.literature.toast_delete_partial', { failed }) })
     }
-    setSelected(new Map())
-    void queryClient.invalidateQueries({ queryKey: queryKeys.literature.all(resolvedProjectId) })
+    libraryChanged()
   }
 
   const headerActions =
@@ -257,18 +285,18 @@ export default function LiteraturePage({
       <div className={styles.headerActions}>
         <Button
           variant="secondary"
-          disabled={archived || refreshing}
+          disabled={readOnly || refreshing}
           onClick={() => void refreshMetadata()}
           aria-busy={refreshing}
         >
           {t('pages.literature.btn_refresh_metadata')}
         </Button>
-        <Button variant="secondary" disabled={archived} onClick={() => setSyncOpen(true)}>
+        <Button variant="secondary" disabled={readOnly} onClick={() => setSyncOpen(true)}>
           {t('pages.literature.btn_sync_check')}
         </Button>
         <FolderImport projectId={resolvedProjectId} folderId={scope ?? undefined}
-          disabled={archived} onComplete={(root) => foldersChanged(root ?? scope)} />
-        <Button variant="primary" disabled={archived} onClick={() => setImportOpen(true)}>
+          disabled={readOnly} onComplete={(root) => foldersChanged(root ?? scope)} />
+        <Button variant="primary" disabled={readOnly} onClick={() => setImportOpen(true)}>
           {t('pages.literature.btn_import')}
         </Button>
       </div>
@@ -278,6 +306,7 @@ export default function LiteraturePage({
     <Page>
       <PageHeader title={t('pages.literature.title')} actions={headerActions} />
       {archived && <Banner tone="warning">{t('pages.literature.archived_banner')}</Banner>}
+      {projectError && <Banner tone="danger">{projectError.message}</Banner>}
 
       <Tabs
         label={t('pages.literature.tab_label')}
@@ -291,73 +320,59 @@ export default function LiteraturePage({
 
       {tab === 'overview' ? (
         <Suspense fallback={<Skeleton rows={10} />}>
-          <OverviewEditor projectId={resolvedProjectId} archived={archived} />
+          <OverviewEditor projectId={resolvedProjectId} archived={readOnly} />
         </Suspense>
       ) : (
         <div className={styles.libraryGrid}>
-          {folders.isError ? (
-            <ErrorState title={t('pages.literature.load_fail')} message={folders.error.message}
-              onRetry={() => void folders.refetch()} retryLabel={t('pages.literature.btn_retry')} />
-          ) : (
-            <FolderNavigation projectId={resolvedProjectId} archived={archived} tree={tree} scope={scope}
-              visibleIds={[...new Set([...papers.map((paper) => paper.id), ...selected.keys()])]}
-              onSelect={selectFolder} onChanged={foldersChanged} />
-          )}
+          <aside className={styles.folders}>
+            {folders.isError ? (
+              <ErrorState title={t('pages.literature.load_fail')} message={folders.error.message}
+                onRetry={() => void folders.refetch()} retryLabel={t('pages.literature.btn_retry')} />
+            ) : (
+              <FolderNavigation projectId={resolvedProjectId} archived={readOnly} tree={tree} scope={scope}
+                visibleIds={[...new Set([...papers.map((paper) => paper.id), ...selected.keys()])]}
+                onSelect={selectFolder} onChanged={foldersChanged} />
+            )}
+            <SmartFolders folders={organization.data?.smartFolders ?? []} filters={filters}
+              archived={readOnly} onApply={applySmart} onDelete={(folder) => setDialog({ kind: 'smart', folder })} />
+          </aside>
           <div className={styles.tabPanel}>
-            <div className={styles.toolbar}>
-              <div className={styles.grow}>
-                <TextInput
-                  label={t('pages.literature.field_search')}
-                  hideLabel
-                  value={searchInput}
-                  placeholder={t('pages.literature.field_search_hint')}
-                  onChange={(value) => {
-                    setSearchInput(value)
-                    setOffset(0)
-                  }}
-                />
-              </div>
-              <SelectField
-                label={t('pages.literature.filter_file_state')}
-                value={fileFilter}
-                options={[
-                  { value: 'all', label: t('pages.literature.filter_any') },
-                  { value: 'ok', label: t('pages.literature.copy_present') },
-                  { value: 'missing', label: t('pages.literature.copy_missing') }
-                ]}
-                onChange={(value) => {
-                  setFileFilter(value as 'all' | PaperFileState)
-                  setOffset(0)
-                }}
-              />
-              <SelectField
-                label={t('pages.literature.filter_note')}
-                value={noteFilter}
-                options={[
-                  { value: 'all', label: t('pages.literature.filter_any') },
-                  { value: 'with', label: t('pages.literature.note_present') },
-                  { value: 'without', label: t('pages.literature.note_absent') }
-                ]}
-                onChange={(value) => {
-                  setNoteFilter(value as NoteFilter)
-                  setOffset(0)
-                }}
-              />
+            {organization.isError && (
+              <Banner tone="danger" title={t('pages.literature.organization_error')}
+                action={<Button size="sm" onClick={() => void organization.refetch()}>{t('pages.literature.btn_retry')}</Button>}>
+                {organization.error.message}
+              </Banner>
+            )}
+            <FilterBar draft={draft} tags={tags} canSave={canEdit && hasFilters} onSave={() => setDialog({ kind: 'smart' })}
+              onChange={changeFilters}>
               <span className={styles.count}>
                 {t('pages.literature.pager', { from, to, total })}
               </span>
               <Button variant="secondary" size="sm" aria-busy={exporting}
-                disabled={exporting || (!selected.size && !total) || searchInput !== search || papersQuery.isPending}
+                disabled={exporting || (!selected.size && !total) || filtering || !papersQuery.isSuccess}
                 onClick={() => void exportBibTeX()}>
                 {exportLabel}
               </Button>
-            </div>
+              <LibraryTools projectId={resolvedProjectId} folderId={scope ?? undefined}
+                archived={readOnly || filtering} selected={selectedPapers} onChanged={libraryChanged} />
+            </FilterBar>
 
             {selectedPapers.length > 0 && (
-              <div>
-                <Button variant="secondary" size="sm" icon={iconFor('folderOpen')} disabled={archived}
+              <div className={styles.selection}>
+                <Button size="sm" icon={iconFor('folderOpen')} disabled={readOnly || filtering}
                   onClick={() => setFiling(selectedPapers.map((paper) => paper.id))}>
                   {t('pages.literature.file_selected')}
+                </Button>
+                <Button size="sm" icon={iconFor('edit')} disabled={!canEdit}
+                  onClick={() => setDialog({ kind: 'edit', papers: selectedPapers })}>
+                  {t('pages.literature.tags_and_reading')}
+                </Button>
+                <Button variant="danger" size="sm" disabled={readOnly || filtering}
+                  onClick={() => setUnlinkTargets(selectedPapers)}>
+                  {t('pages.literature.btn_delete_selected', { count: selectedPapers.length })}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setSelected(new Map())}>
+                  {t('pages.literature.btn_clear_selection')}
                 </Button>
               </div>
             )}
@@ -379,7 +394,7 @@ export default function LiteraturePage({
                 )}
                 action={
                   hasFilters || scope !== undefined ? undefined : (
-                    <Button variant="primary" disabled={archived} onClick={() => setImportOpen(true)}>
+                    <Button variant="primary" disabled={readOnly} onClick={() => setImportOpen(true)}>
                       {t('pages.literature.btn_import')}
                     </Button>
                   )
@@ -388,9 +403,12 @@ export default function LiteraturePage({
             ) : (
               <>
                 <ProjectPapersTable
+                  projectId={resolvedProjectId}
                   papers={papers}
                   folderPaths={tree.paths}
-                  archived={archived}
+                  archived={readOnly}
+                  onEdit={canEdit ? (paper) => setDialog({ kind: 'edit', papers: [paper] }) : undefined}
+                  onUnmerge={(paper) => setDialog({ kind: 'unmerge', paper })}
                   onFile={(id) => setFiling([id])}
                   selected={selected}
                   onToggle={(paper) =>
@@ -416,22 +434,6 @@ export default function LiteraturePage({
                   onUnlink={(paper) => setUnlinkTargets([paper])}
                 />
                 <div className={styles.batchRow}>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    disabled={archived || selectedPapers.length === 0}
-                    onClick={() => setUnlinkTargets(selectedPapers)}
-                  >
-                    {t('pages.literature.btn_delete_selected', { count: selectedPapers.length })}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={selected.size === 0}
-                    onClick={() => setSelected(new Map())}
-                  >
-                    {t('pages.literature.btn_clear_selection')}
-                  </Button>
                   <span className={styles.subtle}>
                     {t('pages.literature.project_count', { count: total })}
                   </span>
@@ -461,7 +463,14 @@ export default function LiteraturePage({
         </div>
       )}
 
-      {filing && <FilePapersDialog projectId={resolvedProjectId} tree={tree} scope={scope} archived={archived}
+      {dialog?.kind === 'edit' && <OrganizePapersDialog {...dialogProps} papers={dialog.papers} tags={tags} />}
+      {dialog?.kind === 'unmerge' && <UnmergeDialog {...dialogProps} paper={dialog.paper} />}
+      {dialog?.kind === 'smart' && (
+        <SmartFolderDialog {...dialogProps} folder={dialog.folder} filters={filters}
+          onChanged={() => void organization.refetch()} />
+      )}
+
+      {filing && <FilePapersDialog projectId={resolvedProjectId} tree={tree} scope={scope} archived={readOnly}
         paperIds={filing} onChanged={foldersChanged} onClose={() => setFiling(null)} />}
 
       {importOpen && (

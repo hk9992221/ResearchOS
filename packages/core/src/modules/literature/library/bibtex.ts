@@ -2,7 +2,7 @@ import type { BibTeXExport, BibTeXRequest } from '@researchos/shared'
 import { AppErrorCode, appError } from '../../../errors'
 import type { LiteratureContext } from '../context'
 import { yearOf, type PaperRow } from '../types'
-import { getPaperRow, matchingPapers } from './query'
+import { projectRow, matchingPapers } from './query'
 
 type Entry = Pick<PaperRow, 'id' | 'metadata' | 'zoteroKey' | 'zoteroLibraryId'>
 type Fields = Record<string, unknown>
@@ -132,7 +132,7 @@ function* exportRows(ctx: LiteratureContext, request: BibTeXRequest) {
     const linked = ctx.project(projectId).db.prepare('SELECT 1 FROM project_papers WHERE project_id = ? AND paper_id = ?')
     for (const id of new Set(request.paperIds)) {
       if (!linked.get(projectId, id)) throw appError(AppErrorCode.NotFound, '所选文献已不在当前项目中，请刷新后重试')
-      yield getPaperRow(ctx, id)
+      yield projectRow(ctx, projectId, id)
     }
   } else {
     for (const { row } of matchingPapers(ctx, { ...request.filters, projectId })) yield row
