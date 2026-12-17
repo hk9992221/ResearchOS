@@ -45,12 +45,13 @@ async function fingerprint(file: string) {
   }
 }
 
-async function importFile(
+export async function importFile(
   ctx: LiteratureContext, projectId: string, folderId: string, file: string, key: string,
-  actor: 'user' | 'mcp', signal?: AbortSignal
+  actor: 'user' | 'mcp', signal?: AbortSignal, enabled?: () => boolean
 ): Promise<ImportOutcome> {
   const { hash, size } = await fingerprint(file)
   signal?.throwIfAborted()
+  if (enabled && !enabled()) throw appError(AppErrorCode.Conflict, '此目录已停止监控')
   ctx.requireActive(projectId)
   requireFolder(ctx.project(projectId).db, folderId)
   const { db } = ctx.global()

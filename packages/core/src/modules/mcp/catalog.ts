@@ -20,7 +20,7 @@ import { IDEMPOTENCY_KEY_FIELD } from './tools'
 import type { ToolDefinition } from './types'
 
 /** Keep both catalog entry points on the same startup check. */
-export const EXPECTED_TOOL_COUNT = 139
+export const EXPECTED_TOOL_COUNT = 144
 export const PHASE1_TOOL_COUNT = EXPECTED_TOOL_COUNT
 
 export interface CatalogSource {

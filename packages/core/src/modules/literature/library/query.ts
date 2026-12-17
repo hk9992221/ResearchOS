@@ -3,7 +3,7 @@
  * live in global.db; the project link lives in `project_papers`. A missing
  * local copy never drops the paper from a listing: it is reported as broken.
  */
-import type { PaperListQuery, PaperView, ProjectPaper } from '@researchos/shared'
+import type { PaperListQuery, PaperTag, PaperView, ProjectPaper, ReadingStatus } from '@researchos/shared'
 import { requireFolder, SUBTREE } from './folders'
 import { appError, AppErrorCode } from '../../../errors'
 import { isValidId } from '../../../ids'
@@ -55,6 +55,15 @@ export function getPaperRow(ctx: LiteratureContext, paperId: string): PaperRow {
     })
   }
   return paperRow(row)
+}
+
+/** A correction in one project must never change another project's Zotero copy. */
+export function projectRow(ctx: LiteratureContext, projectId: string, paperId: string): PaperRow {
+  const row = getPaperRow(ctx, paperId)
+  const saved = ctx.project(projectId).db.prepare(
+    'SELECT metadata FROM paper_library WHERE project_id = ? AND paper_id = ?'
+  ).pluck().get(projectId, paperId)
+  return typeof saved === 'string' ? { ...row, metadata: saved } : row
 }
 
 export function findPaperByZotero(
@@ -148,29 +157,49 @@ export function* matchingPapers(ctx: LiteratureContext, query: ProjectPaperQuery
   const { folderId } = query
   if (folderId) requireFolder(handle.db, folderId)
   const filter = folderId === undefined ? '' : folderId === null
-    ? 'AND NOT EXISTS (SELECT 1 FROM paper_folder_items i WHERE i.paper_id = p.paper_id)'
-    : 'AND p.paper_id IN (SELECT paper_id FROM paper_folder_items WHERE folder_id IN (SELECT id FROM subtree))'
+    ? 'AND NOT EXISTS (SELECT 1 FROM filed i WHERE i.paper_id = p.paper_id)'
+    : 'AND p.paper_id IN (SELECT paper_id FROM filed WHERE folder_id IN (SELECT id FROM subtree))'
+  const filed = folderId === undefined ? '' : `${folderId ? SUBTREE + ',' : 'WITH'} filed AS (
+    SELECT f.folder_id, COALESCE(v.primary_id, f.paper_id) AS paper_id
+    FROM paper_folder_items f LEFT JOIN paper_versions v ON f.paper_id = v.paper_id
+  )`
   const links = handle.db.prepare(
-    `${folderId ? SUBTREE : ''} SELECT p.paper_id, p.linked_at FROM project_papers p
-       WHERE p.project_id = ? ${filter} ORDER BY p.linked_at DESC, p.paper_id`
-  ).all(...(folderId ? [folderId, query.projectId] : [query.projectId])) as Array<{ paper_id: string; linked_at: string }>
+    `${filed} SELECT p.paper_id, p.linked_at, l.reading_status, l.tags, l.metadata FROM project_papers p
+       LEFT JOIN paper_library l ON p.paper_id = l.paper_id AND p.project_id = l.project_id
+       WHERE p.project_id = ? AND p.paper_id NOT IN (SELECT paper_id FROM paper_versions)
+       ${filter} ORDER BY p.linked_at DESC, p.paper_id`
+  ).all(...(folderId ? [folderId, query.projectId] : [query.projectId])) as Array<{
+    paper_id: string; linked_at: string; reading_status: ReadingStatus | null; tags: string | null; metadata: string | null
+  }>
   const notes = includeNotes || query.hasNote !== undefined
     ? noteIdsByPaper(ctx, query.projectId, links.map((link) => link.paper_id))
     : undefined
   const term = query.q?.trim().toLowerCase() ?? ''
+  const tag = query.tag?.trim().normalize('NFC').toLowerCase()
+  const author = query.author?.trim().toLowerCase()
   const lookup = ctx.global().db.prepare(`SELECT ${PAPER_COLUMNS} FROM papers WHERE id = ?`)
   for (const link of links) {
     if (!isValidId(link.paper_id)) continue
+    const readingStatus = link.reading_status ?? 'unread'
+    if (query.readingStatus && query.readingStatus !== readingStatus) continue
+    const tags: PaperTag[] = link.tags ? JSON.parse(link.tags) : []
+    if (tag && !tags.some(t => t.name.toLowerCase() === tag)) continue
     const noteId = notes?.get(link.paper_id) ?? null
     if (query.hasNote !== undefined && (noteId !== null) !== query.hasNote) continue
     const data = lookup.get(link.paper_id) as Record<string, unknown> | undefined
     if (!data) continue
     const row = paperRow(data)
+    if (link.metadata) row.metadata = link.metadata
     if (term !== '' && !row.metadata.toLowerCase().includes(term)) continue
+    if (author || query.year !== undefined) {
+      const meta = paperMetadataOf(row)
+      if (author && !meta.authors.toLowerCase().includes(author)) continue
+      if (query.year !== undefined && meta.year !== query.year) continue
+    }
     if (query.sourceState !== undefined && row.sourceState !== query.sourceState) continue
     const broken = query.fileState === undefined ? undefined : ctx.files.missing(row.id)
     if (query.fileState !== undefined && (broken ? 'missing' : row.fileState) !== query.fileState) continue
-    yield { row, noteId, linkedAt: link.linked_at, broken }
+    yield { row, noteId, linkedAt: link.linked_at, broken, tags, readingStatus }
   }
 }
 
@@ -182,16 +211,21 @@ export function projectPapers(
   const offset = Math.max(0, Math.trunc(query.offset ?? 0))
   const items: ProjectPaper[] = []
   let total = 0
-  for (const { row, noteId, linkedAt, broken } of matchingPapers(ctx, query, true)) {
+  for (const { row, noteId, linkedAt, broken, tags, readingStatus } of matchingPapers(ctx, query, true)) {
     if (total >= offset && items.length < limit) {
       const view = paperView(ctx, row, { projectId: query.projectId, linkedAt, noteId, broken })
-      items.push({ ...view, noteId, linkedAt })
+      items.push({ ...view, noteId, linkedAt, tags, readingStatus })
     }
     total++
   }
-  const memberships = ctx.workspace.project(query.projectId).db
-    .prepare('SELECT folder_id FROM paper_folder_items WHERE paper_id = ?').pluck()
-  for (const item of items) item.folderIds = memberships.all(item.id) as string[]
+  const db = ctx.workspace.project(query.projectId).db
+  const memberships = db.prepare(`SELECT DISTINCT folder_id FROM paper_folder_items WHERE paper_id = ?
+    OR paper_id IN (SELECT paper_id FROM paper_versions WHERE primary_id = ?)`).pluck()
+  const versions = db.prepare('SELECT paper_id FROM paper_versions WHERE primary_id = ?').pluck()
+  for (const item of items) {
+    item.folderIds = memberships.all(item.id, item.id) as string[]
+    item.versions = versions.all(item.id) as string[]
+  }
   return {
     items,
     total,
@@ -205,7 +239,7 @@ export function getPaper(
   paperId: string,
   projectId?: string
 ): PaperView {
-  const row = getPaperRow(ctx, paperId)
+  const row = projectId ? projectRow(ctx, projectId, paperId) : getPaperRow(ctx, paperId)
   let linkedAt: string | null = null
   let noteId: string | null = null
   if (projectId !== undefined) {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { isAppError, type ImportReport, type PaperFilters, type PaperFolder } from '@researchos/shared'
 import { appError, AppErrorCode } from '../../errors'
+import { organizePatch, readingStatus } from '../../validation/literature'
 import type { ConfirmationEffect } from '../mcp/executors'
 import { argsHash } from '../mcp/idempotency'
 import { cancelled } from '../mcp/jobs'
@@ -15,6 +16,10 @@ const folderName = z.string().trim().min(1).max(255).describe('单层文件夹�
 const paperIds = z.array(z.string().min(1)).min(1).describe('当前项目已关联的文献 ID，按传入顺序去重')
 
 export const filterFields = {
+  tag: z.string().trim().min(1).max(50).optional(),
+  author: z.string().trim().min(1).max(512).optional(),
+  year: z.number().int().min(1000).max(9999).optional(),
+  reading_status: readingStatus.optional(),
   folder_id: folderId.nullable().optional().describe('含子文件夹，null 表示未归类，省略则不限制'),
   q: z.string().optional().describe('文献关键词'),
   file_state: z.enum(['ok', 'missing']).optional().describe('本地副本状态'),
@@ -26,6 +31,7 @@ type Filters = z.infer<z.ZodObject<typeof filterFields>>
 
 export function paperFilters(input: Filters): PaperFilters {
   return {
+    tag: input.tag, author: input.author, year: input.year, readingStatus: input.reading_status,
     folderId: input.folder_id, q: input.q, fileState: input.file_state,
     sourceState: input.source_state, hasNote: input.has_note
   }
@@ -89,6 +95,96 @@ function reportView(report: ImportReport) {
 
 export function createLibraryTools(): ToolDefinition[] {
   return [
+    readTool({
+      name: 'paper_organization',
+      title: '文献整理信息',
+      description: '获取项目标签和智能文件夹。view=duplicates 时仅返回疑似重复的文献分组。',
+      inputSchema: { project_id: projectId, view: z.enum(['folders', 'duplicates']).optional() },
+      handler: (ctx, input) => {
+        const library = serviceOf(ctx).library
+        if (input.view === 'duplicates') {
+          const groups = library.duplicates(input.project_id)
+          return ok({ groups: groups.map(g => ({
+            reason: g.reason,
+            papers: g.papers.map(p => ({ paper_id: p.id, title: p.metadata.title }))
+          })) })
+        }
+        const org = library.organization(input.project_id)
+        return ok({ tags: org.tags, smart_folders: org.smartFolders.map(f => ({
+          id: f.id, name: f.name, filters: {
+            q: f.filters.q, folder_id: f.filters.folderId, tag: f.filters.tag,
+            author: f.filters.author, year: f.filters.year, reading_status: f.filters.readingStatus,
+            file_state: f.filters.fileState, source_state: f.filters.sourceState, has_note: f.filters.hasNote
+          }
+        })) })
+      }
+    }),
+    writeTool({
+      name: 'paper_organize',
+      title: '批量整理文献',
+      description: '修改选中文献的阅读状态或增删标签，颜色为 #RRGGBB。',
+      inputSchema: {
+        project_id: projectId, paper_ids: paperIds.max(10000), reading_status: filterFields.reading_status,
+        add_tags: organizePatch.shape.addTags, remove_tags: organizePatch.shape.removeTags
+      },
+      handler: (ctx, input) => {
+        const patch = organizePatch.safeParse({
+          readingStatus: input.reading_status, addTags: input.add_tags, removeTags: input.remove_tags
+        })
+        if (!patch.success) throw appError(AppErrorCode.InvalidArgument, '请选择阅读状态或标签')
+        const result = serviceOf(ctx).library.organize(input.project_id, input.paper_ids, patch.data)
+        runtimeOf(ctx).changed?.(input.project_id)
+        return ok(result)
+      }
+    }),
+    writeTool({
+      name: 'paper_smart_create',
+      title: '保存智能文件夹',
+      description: '保存当前文献筛选条件，匹配内容随项目更新。',
+      inputSchema: { project_id: projectId, name: z.string().trim().min(1).max(80), ...filterFields },
+      handler: (ctx, input) => {
+        const result = serviceOf(ctx).library.saveSmart(input.project_id, input.name, paperFilters(input))
+        runtimeOf(ctx).changed?.(input.project_id)
+        return ok(result)
+      }
+    }),
+    writeTool({
+      name: 'paper_versions',
+      title: '合并或拆分文献版本',
+      description: 'merge 将 paper_ids 归入 primary_id，保留每份原文件与批注。unmerge 还原整组。',
+      inputSchema: {
+        project_id: projectId, action: z.enum(['merge', 'unmerge']),
+        primary_id: z.string().min(1), paper_ids: paperIds.max(1000).optional()
+      },
+      handler: (ctx, input) => {
+        const library = serviceOf(ctx).library
+        if ((input.action === 'merge') !== Boolean(input.paper_ids)) {
+          throw appError(AppErrorCode.InvalidArgument, '仅合并时需要 paper_ids')
+        }
+        const result = input.action === 'merge'
+          ? library.merge(input.project_id, input.primary_id, input.paper_ids ?? [])
+          : library.unmerge(input.project_id, input.primary_id)
+        runtimeOf(ctx).changed?.(input.project_id)
+        return ok(result)
+      }
+    }),
+    writeTool({
+      name: 'paper_import_bibliography',
+      title: '导入书目文本',
+      description: '导入 BibTeX、RIS 或 EndNote XML 文本，最多 2000 条。按 DOI 或书目信息复用。',
+      inputSchema: {
+        project_id: projectId, format: z.enum(['bibtex', 'ris', 'endnote']),
+        text: z.string().min(1).max(8 * 1024 * 1024), folder_id: folderId.optional()
+      },
+      handler: (ctx, input) => {
+        const library = serviceOf(ctx).library
+        const entries = library.parseBib(input.text, input.format)
+        if (!entries.length || entries.length > 2000) throw appError(AppErrorCode.InvalidArgument, '请导入 1–2000 条有效文献')
+        const result = library.importEntries(input.project_id, entries, input.folder_id, 'mcp')
+        runtimeOf(ctx).changed?.(input.project_id)
+        return ok(result)
+      }
+    }),
     readTool({
       name: 'paper_folder_list',
       title: '文献文件夹列表',

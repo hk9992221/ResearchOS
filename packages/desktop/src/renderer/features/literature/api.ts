@@ -6,6 +6,12 @@
 
 import type {
   AnnotationInput,
+  BibliographyFormat,
+  Citation,
+  DiscoveryKind,
+  OrganizePatch,
+  PaperFilters,
+  SubscriptionKind,
   BibTeXRequest,
   FilePapersRequest,
   PaperFolder,
@@ -40,6 +46,45 @@ export interface ZoteroItemsRequest {
 }
 
 export const literatureApi = {
+  organization: (projectId: string) =>
+    ipc.invoke('literature.library.organization', { projectId }),
+  organize: (projectId: string, paperIds: string[], patch: OrganizePatch) =>
+    ipc.invoke('literature.library.organize', { projectId, paperIds, patch }),
+  saveSmart: (projectId: string, name: string, filters: PaperFilters) =>
+    ipc.invoke('literature.library.saveSmart', { projectId, name, filters }),
+  deleteSmart: (projectId: string, id: string) =>
+    ipc.invoke('literature.library.deleteSmart', { projectId, id }),
+  merge: (projectId: string, primaryId: string, otherIds: string[]) =>
+    ipc.invoke('literature.library.merge', { projectId, primaryId, otherIds }),
+  unmerge: (projectId: string, paperId: string) =>
+    ipc.invoke('literature.library.unmerge', { projectId, paperId }),
+  duplicates: (projectId: string) =>
+    ipc.invoke('literature.library.duplicates', { projectId }),
+  parseBib: (text: string, format: BibliographyFormat) =>
+    ipc.invoke('literature.library.parseBib', { text, format }),
+  importEntries: (projectId: string, entries: Citation[], folderId?: string) =>
+    ipc.invoke('literature.library.importEntries', { projectId, entries, folderId }),
+  metadata: (projectId: string, paperId: string) =>
+    ipc.invoke('literature.library.metadata', { projectId, paperId }),
+  updateEntry: (projectId: string, paperId: string, entry: Citation) =>
+    ipc.invoke('literature.library.updateEntry', { projectId, paperId, entry }),
+  discover: (kind: DiscoveryKind, value: string) =>
+    ipc.invoke('literature.library.discover', { kind, value }),
+  subscriptions: (projectId: string) =>
+    ipc.invoke('literature.library.subscriptions', { projectId }),
+  subscribe: (projectId: string, kind: SubscriptionKind, value: string) =>
+    ipc.invoke('literature.library.subscribe', { projectId, kind, value }),
+  unsubscribe: (projectId: string, id: string) =>
+    ipc.invoke('literature.library.unsubscribe', { projectId, id }),
+  refreshFeed: (projectId: string, id: string) =>
+    ipc.invoke('literature.library.refreshFeed', { projectId, id }),
+  watches: (projectId: string) =>
+    ipc.invoke('literature.library.watches', { projectId }),
+  watch: (projectId: string) =>
+    ipc.invoke('literature.library.watch', { projectId }),
+  unwatch: (projectId: string, id: string) =>
+    ipc.invoke('literature.library.unwatch', { projectId, id }),
+
   bibtex: (request: BibTeXRequest) => ipc.invoke('literature.papers.bibtex', request),
 
   saveBibTeX: (title: string, content: string) => ipc.invoke('app.saveTextFile', {

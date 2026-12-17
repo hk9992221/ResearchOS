@@ -135,7 +135,54 @@ export interface FilePapersRequest {
   action: 'add' | 'move' | 'remove'
 }
 
+export type ReadingStatus = 'unread' | 'reading' | 'read' | 'studied'
+export interface PaperTag { name: string; color: string }
+export interface OrganizePatch {
+  readingStatus?: ReadingStatus
+  addTags?: PaperTag[]
+  removeTags?: string[]
+}
+export interface LibraryOrganization {
+  tags: PaperTag[]
+  smartFolders: Array<{ id: string; name: string; filters: PaperFilters }>
+}
+export interface DuplicateGroup {
+  reason: 'doi' | 'title' | 'hash'
+  papers: ProjectPaper[]
+}
+export type BibliographyFormat = 'bibtex' | 'ris' | 'endnote'
+export interface Citation {
+  title: string
+  authors: string[]
+  year?: number
+  doi?: string
+  venue?: string
+  url?: string
+  citationKey?: string
+  itemType?: string
+  volume?: string
+  issue?: string
+  pages?: string
+  abstract?: string
+  references?: string[]
+}
+export type SubscriptionKind = 'keyword' | 'author' | 'journal'
+export type DiscoveryKind = SubscriptionKind | 'title' | 'doi' | 'references' | 'cites'
+export interface LibrarySubscription {
+  id: string
+  kind: SubscriptionKind
+  value: string
+  updatedAt: string | null
+  entries: Citation[]
+  error?: string
+}
+export interface LibraryWatch { id: string; name: string; error?: string }
+
 export interface PaperFilters {
+  tag?: string
+  author?: string
+  year?: number
+  readingStatus?: ReadingStatus
   /** Omit for all papers, null for unfiled, or pass a subtree root. */
   folderId?: string | null
   q?: string
@@ -162,6 +209,9 @@ export interface BibTeXExport {
 }
 
 export interface ProjectPaper extends Paper {
+  tags?: PaperTag[]
+  readingStatus?: ReadingStatus
+  versions?: string[]
   folderIds?: string[]
   linkedAt: IsoDateTime
   noteId: string | null
@@ -312,6 +362,26 @@ export interface AnnotationInput {
 /* ------------------------------------------------------------- commands */
 
 export interface LiteratureCommands {
+  'literature.library.organization': { req: { projectId: string }; res: LibraryOrganization }
+  'literature.library.organize': { req: { projectId: string; paperIds: string[]; patch: OrganizePatch }; res: { count: number } }
+  'literature.library.saveSmart': { req: { projectId: string; name: string; filters: PaperFilters }; res: { id: string } }
+  'literature.library.deleteSmart': { req: { projectId: string; id: string }; res: { deleted: boolean } }
+  'literature.library.merge': { req: { projectId: string; primaryId: string; otherIds: string[] }; res: { count: number } }
+  'literature.library.unmerge': { req: { projectId: string; paperId: string }; res: { count: number } }
+  'literature.library.duplicates': { req: { projectId: string }; res: DuplicateGroup[] }
+  'literature.library.parseBib': { req: { text: string; format: BibliographyFormat }; res: Citation[] }
+  'literature.library.importEntries': { req: { projectId: string; entries: Citation[]; folderId?: string }; res: { imported: number; reused: number } }
+  'literature.library.metadata': { req: { projectId: string; paperId: string }; res: Citation[] }
+  'literature.library.updateEntry': { req: { projectId: string; paperId: string; entry: Citation }; res: { updated: boolean } }
+  'literature.library.discover': { req: { kind: DiscoveryKind; value: string }; res: Citation[] }
+  'literature.library.subscriptions': { req: { projectId: string }; res: LibrarySubscription[] }
+  'literature.library.subscribe': { req: { projectId: string; kind: SubscriptionKind; value: string }; res: { id: string } }
+  'literature.library.unsubscribe': { req: { projectId: string; id: string }; res: { deleted: boolean } }
+  'literature.library.refreshFeed': { req: { projectId: string; id: string }; res: LibrarySubscription }
+  'literature.library.watches': { req: { projectId: string }; res: LibraryWatch[] }
+  'literature.library.watch': { req: { projectId: string }; res: LibraryWatch | null }
+  'literature.library.unwatch': { req: { projectId: string; id: string }; res: { deleted: boolean } }
+
   'literature.folders.list': { req: { projectId: string }; res: PaperFolder[] }
   'literature.folders.create': { req: { projectId: string; name: string; parentId: string | null }; res: PaperFolder }
   'literature.folders.update': {

@@ -214,10 +214,17 @@ export const MIGRATION_SOURCES: Readonly<Record<MigrationKind, readonly Migratio
       band: "rewrite",
       sql: "CREATE TABLE paper_folders (\n  id TEXT NOT NULL PRIMARY KEY,\n  parent_id TEXT REFERENCES paper_folders(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  name_key TEXT NOT NULL\n);\nCREATE UNIQUE INDEX ux_paper_folders_sibling ON paper_folders(parent_id, name_key);\nCREATE UNIQUE INDEX ux_paper_folders_root ON paper_folders(name_key) WHERE parent_id IS NULL;\n\nCREATE TABLE paper_folder_items (\n  folder_id TEXT NOT NULL REFERENCES paper_folders(id) ON DELETE CASCADE,\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  PRIMARY KEY (folder_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_paper_folder_items_paper ON paper_folder_items(paper_id);\n"
     },
+    {
+      version: 503,
+      name: "library",
+      checksum: "44f481c758789b8f47e619cd9a7f5f2e3cc3c68828b8e1696bc7a9e95a4fad48",
+      band: "rewrite",
+      sql: "CREATE TABLE paper_library (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  reading_status TEXT NOT NULL DEFAULT 'unread'\n    CHECK (reading_status IN ('unread','reading','read','studied')),\n  tags TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags)),\n  metadata TEXT CHECK (metadata IS NULL OR json_valid(metadata)),\n  PRIMARY KEY (project_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\n\nCREATE TABLE paper_versions (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  primary_id TEXT NOT NULL CHECK (primary_id <> paper_id),\n  PRIMARY KEY (project_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE,\n  FOREIGN KEY (project_id, primary_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_paper_versions_primary ON paper_versions(primary_id);\n\nCREATE TABLE smart_folders (\n  id TEXT NOT NULL PRIMARY KEY,\n  name TEXT NOT NULL,\n  name_key TEXT NOT NULL UNIQUE,\n  folder_id TEXT REFERENCES paper_folders(id) ON DELETE CASCADE,\n  filters TEXT NOT NULL CHECK (json_valid(filters))\n);\n"
+    },
   ],
 }
 
 export const TARGET_VERSIONS: Readonly<Record<MigrationKind, number>> = {
   global: 510,
-  project: 502,
+  project: 503,
 }

@@ -5,23 +5,44 @@
  * the unlink dialog; this component writes nothing.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
 import type { ProjectPaper } from '@researchos/shared'
 
 import { Badge, IconButton } from '../../design/components'
 import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
+import { readStorage } from '../../lib/storage'
+import { useWorkspaceRoot } from '../../lib/work-resume'
+import { TagDot } from './Organization'
 import { paperDisplay } from './model'
 import styles from './literature.module.css'
 
+const Edit = iconFor('edit')
+
+function lastPage(root: string | null, projectId: string, paperId: string): number | undefined {
+  if (!root) return
+  const key = 'researchos.pdf.v1:' + JSON.stringify([root, projectId, paperId])
+  try {
+    const saved = JSON.parse(readStorage(key) ?? 'null')
+    if (saved && Number.isFinite(Date.parse(saved.at)) && Number.isSafeInteger(saved.page) && saved.page > 0) {
+      return saved.page
+    }
+  } catch {
+    // A damaged progress record must not hide the paper.
+  }
+}
+
 export interface ProjectPapersTableProps {
+  readonly projectId: string
   readonly papers: readonly ProjectPaper[]
   readonly selected: ReadonlyMap<string, ProjectPaper>
   readonly onToggle: (paper: ProjectPaper) => void
   readonly onTogglePage: (selected: boolean) => void
   readonly onOpenPaper: (paper: ProjectPaper) => void
   readonly onOpenPdf: (paper: ProjectPaper) => void
+  readonly onEdit?: (paper: ProjectPaper) => void
+  readonly onUnmerge: (paper: ProjectPaper) => void
   readonly onUnlink: (paper: ProjectPaper) => void
   readonly archived: boolean
   readonly folderPaths: ReadonlyMap<string, string>
@@ -56,18 +77,24 @@ function PageCheckbox({
 }
 
 export function ProjectPapersTable({
+  projectId,
   papers,
   selected,
   onToggle,
   onTogglePage,
   onOpenPaper,
   onOpenPdf,
+  onEdit,
+  onUnmerge,
   archived,
   folderPaths,
   onFile,
   onUnlink
 }: ProjectPapersTableProps): JSX.Element {
   const t = useT()
+  const root = useWorkspaceRoot()
+  const progress = useMemo(() => new Map(papers.map(({ id }) => [id, lastPage(root, projectId, id)])),
+    [papers, projectId, root])
   const selectedOnPage = papers.filter((paper) => selected.has(paper.id)).length
   const allSelected = papers.length > 0 && selectedOnPage === papers.length
   const someSelected = selectedOnPage > 0 && !allSelected
@@ -96,9 +123,15 @@ export function ProjectPapersTable({
         <tbody>
           {papers.map((paper) => {
             const display = paperDisplay(paper)
+            const title = display.title || t('pages.paper.untitled')
+            const page = progress.get(paper.id)
+            const status = paper.readingStatus ?? 'unread'
+            const tags = paper.tags ?? []
+            const versions = (paper.versions?.length ?? 0) + 1
             const checked = selected.has(paper.id)
             const paths = paper.folderIds?.map((id) => folderPaths.get(id)).filter(Boolean).join(' · ')
             const missing = paper.fileState === 'missing' || paper.broken
+            const entryOnly = !paper.filePath && paper.zoteroLibraryId === 'local' && paper.zoteroKey.startsWith('ref_')
             return (
               <tr key={paper.id} className={styles.row}
                 draggable={!archived}
@@ -123,8 +156,39 @@ export function ProjectPapersTable({
                       className={styles.titleButton}
                       onClick={() => onOpenPaper(paper)}
                     >
-                      {display.title === '' ? t('pages.paper.untitled') : display.title}
+                      {title}
                     </button>
+                    <div className={styles.details}>
+                      <button type="button" className={styles.organize} disabled={archived || !onEdit}
+                        aria-label={t('pages.literature.edit_paper_tags', { title })}
+                        aria-description={[t('pages.literature.reading_' + status), ...tags.map((tag) => tag.name)].join(' · ')}
+                        title={t('pages.literature.tags_and_reading')} onClick={() => onEdit?.(paper)}>
+                        <span className={styles.reading} data-status={status}>
+                          {t('pages.literature.reading_' + status)}
+                          {!archived && <Edit size={12} aria-hidden />}
+                        </span>
+                        {tags.slice(0, 3).map((tag) => (
+                          <span key={tag.name} title={tag.name} className={styles.tag}>
+                            <TagDot color={tag.color} /><span>{tag.name}</span>
+                          </span>
+                        ))}
+                        {tags.length > 3 && <span title={tags.slice(3).map((tag) => tag.name).join(' · ')}>
+                          +{tags.length - 3}
+                        </span>}
+                      </button>
+                      {page && (
+                        <button type="button" disabled={missing || paper.filePath === null}
+                          title={t('pages.literature.btn_open_pdf')} onClick={() => onOpenPdf(paper)}>
+                          {t('pages.literature.last_page', { page })}
+                        </button>
+                      )}
+                      {versions > 1 && (
+                        <button type="button" disabled={archived} title={t('pages.literature.unmerge')}
+                          onClick={() => onUnmerge(paper)}>
+                          {t('pages.literature.versions', { count: versions })}
+                        </button>
+                      )}
+                    </div>
                     {paths && <span className={styles.paperFolders} title={paths}>{paths}</span>}
                     {paper.sourceState !== 'ok' && (
                       <span className={styles.subtle}>
@@ -137,16 +201,13 @@ export function ProjectPapersTable({
                     )}
                   </div>
                 </td>
-                <td className={styles.subtle}>{display.authors}</td>
+                <td className={styles.subtle}><span className={styles.authors} title={display.authors}>{display.authors}</span></td>
                 <td className={styles.subtle}>{display.year ?? ''}</td>
                 <td>
                   <div className={styles.badges}>
-                    <Badge tone={missing ? 'warning' : 'success'}>
-                      {t(
-                        missing
-                          ? 'pages.literature.copy_missing'
-                          : 'pages.literature.copy_present'
-                      )}
+                    <Badge tone={entryOnly ? 'neutral' : missing ? 'warning' : 'success'}>
+                      {t(entryOnly ? 'pages.literature.metadata_only'
+                        : missing ? 'pages.literature.copy_missing' : 'pages.literature.copy_present')}
                     </Badge>
                   </div>
                 </td>

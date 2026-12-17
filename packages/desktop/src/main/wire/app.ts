@@ -503,6 +503,7 @@ export class AppIntegration {
     })
     const settings = new SettingsStore(manager.global.db, 'workspace', this.clock)
     this.weeklySkills = new SkillRegistry({ settings, clock: this.clock })
+    this.literature() // Resume only this machine's saved directory watches and subscriptions.
     this.startMcp(settings)
     this.refreshAiAvailability()
     return this.workspaceOpenHook?.(manager)
@@ -607,6 +608,13 @@ export class AppIntegration {
     if (this.literatureService !== null) return this.literatureService
     const connection = new ZoteroConnection({ config: this.config, clock: this.clock })
     this.literatureService = new LiteratureModule({
+      library: {
+        parser: this.deps.pdfParser,
+        configPath: this.config.filePath,
+        changed: (projectId) => this.emit({
+          type: 'entity.changed', entityType: 'paper_folder', projectId, entityId: '', op: 'updated'
+        })
+      },
       workspace: this.ws,
       clock: this.clock,
       events: this.eventBus,
@@ -1373,6 +1381,7 @@ export class AppIntegration {
     this.weeklySkills = null
     this.experimentsServices.clear()
     this.ideasService = null
+    this.literatureService?.library.close()
     this.literatureService = null
     this.pluginService = null
     this.pluginMarket = null
