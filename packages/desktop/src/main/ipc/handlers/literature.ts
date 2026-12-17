@@ -13,6 +13,7 @@ export interface LiteratureHandlerDeps {
    * command names its project, and archived state is enforced by the service.
    */
   module(): LiteratureModule
+  pickFolder(): Promise<string | null>
 }
 
 /**
@@ -41,6 +42,19 @@ export function registerLiteratureHandlers(router: CommandRouter, deps: Literatu
   )
   register('literature.zotero.items', (request) => deps.module().zoteroItems(request))
 
+  register('literature.folders.list', ({ projectId }) => deps.module().folders.list(projectId))
+  register('literature.folders.create', ({ projectId, parentId, name }) =>
+    deps.module().folders.create(projectId, parentId, name)
+  )
+  register('literature.folders.update', ({ projectId, id, ...patch }) =>
+    deps.module().folders.update(projectId, id, patch)
+  )
+  register('literature.folders.delete', ({ projectId, id }) => deps.module().folders.delete(projectId, id))
+  register('literature.folders.file', (request) => deps.module().folders.file(request))
+  register('literature.folders.import', ({ projectId, folderId }) =>
+    deps.module().importFolder(projectId, folderId, deps.pickFolder)
+  )
+
   register('literature.import.preview', (request) =>
     deps.module().previewImport(request.projectId, request.selection)
   )
@@ -49,6 +63,7 @@ export function registerLiteratureHandlers(router: CommandRouter, deps: Literatu
   )
   register('literature.import.report', (request) => deps.module().importReport(request.jobId))
 
+  register('literature.papers.bibtex', (request) => deps.module().bibtex(request))
   register('literature.papers.list', (request) => deps.module().listPapers(request))
   register('literature.papers.get', (request) =>
     deps.module().getPaper(request.paperId, request.projectId)

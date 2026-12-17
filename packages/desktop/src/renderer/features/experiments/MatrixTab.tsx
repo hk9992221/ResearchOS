@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 
 import type {
   ComparisonTable,
@@ -22,7 +23,7 @@ import {
 import { useT } from '../../i18n'
 import { experimentsApi } from './api'
 import { MatrixExportDialog } from './MatrixExportDialog'
-import { formatMetricValue, formatPercent, shortSha } from './model'
+import { formatMetricValue, formatPercent, runHref, shortSha } from './model'
 import styles from './experiments.module.css'
 
 export interface MatrixTabProps {
@@ -164,15 +165,20 @@ export function MatrixTab({ projectId, experiment, notify }: MatrixTabProps): JS
               <thead>
                 <tr>
                   <th scope="col">{t('pages.experiments.metric_key')}</th>
-                  {runs.map((run) => (
-                    <th key={run.runId} scope="col">
-                      {run.label}
-                      <div className={styles.snapshotMeta}>
-                        <span>{shortSha(run.gitShortSha)}</span>
-                        {run.dirty && <Badge tone="warning">{t('pages.experiments.git_dirty')}</Badge>}
-                      </div>
-                    </th>
-                  ))}
+                  {runs.map((run) => {
+                    const href = runHref(projectId, experiment.id, run.runId)
+                    return (
+                      <th key={run.runId} scope="col">
+                        {href === undefined ? run.label : (
+                          <Link className={styles.crumbLink} to={href}>{run.label}</Link>
+                        )}
+                        <div className={styles.snapshotMeta}>
+                          <span>{shortSha(run.gitShortSha)}</span>
+                          {run.dirty && <Badge tone="warning">{t('pages.experiments.git_dirty')}</Badge>}
+                        </div>
+                      </th>
+                    )
+                  })}
                 </tr>
               </thead>
               <tbody>

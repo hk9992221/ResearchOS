@@ -23,7 +23,7 @@ export default function LiteratureEntry({ projectId }: RouteFeatureProps): JSX.E
         </Page>
       }
     >
-      <LiteraturePage projectId={projectId} />
+      <LiteraturePage key={projectId} projectId={projectId} />
     </Suspense>
   )
 }

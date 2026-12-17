@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   autocompletion,
   type CompletionContext,
@@ -7,7 +7,7 @@ import {
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import {
   Decoration,
   EditorView,
@@ -19,8 +19,11 @@ import {
 } from '@codemirror/view'
 
 import { useT, type Translations } from '../../i18n'
+import { Button } from '../../design/components'
+import { noteMatches, type NoteJump, type TextHit } from './note-matches'
 import {
   fetchReferenceCandidates,
+  parseRosTarget,
   referenceKindLabel,
   referenceTrigger,
   replaceReference,
@@ -30,6 +33,8 @@ import {
 import styles from './notes.module.css'
 
 export interface MarkdownEditorProps {
+  readonly jump?: NoteJump
+  readonly onDismissJump?: () => void
   readonly value: string
   readonly projectId: string
   readonly readOnly?: boolean
@@ -40,6 +45,28 @@ export interface MarkdownEditorProps {
 }
 
 const REFERENCE_CLASS = 'cm-ros-link'
+
+const markHit = StateEffect.define<TextHit | null>()
+const searchMark = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    for (const effect of transaction.effects) {
+      if (!effect.is(markHit)) continue
+      const hit = effect.value
+      return hit ? Decoration.set([Decoration.mark({ class: styles.match! }).range(hit.from, hit.to)]) : Decoration.none
+    }
+    return transaction.docChanged ? Decoration.none : marks
+  },
+  provide: (field) => EditorView.decorations.from(field)
+})
+
+function reveal(view: EditorView, hit: TextHit | undefined, anchor = 0): void {
+  const from = hit?.from ?? anchor
+  view.dispatch({
+    selection: { anchor: from, head: hit?.to ?? from },
+    effects: [markHit.of(hit ?? null), EditorView.scrollIntoView(from, { y: 'center' })]
+  })
+}
 
 /**
  * referenceCompletionSource is the `[[` source, exported so its behaviour is
@@ -111,6 +138,8 @@ const referencePlugin = ViewPlugin.fromClass(
  * the `[[` picker, clickable `ros://` spans and the immediate-save chord.
  */
 export function MarkdownEditor({
+  jump,
+  onDismissJump,
   value,
   projectId,
   readOnly = false,
@@ -121,6 +150,7 @@ export function MarkdownEditor({
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const [matches, setMatches] = useState<ReturnType<typeof noteMatches> | null>(null)
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
   const onOpenReferenceRef = useRef(onOpenReference)
@@ -165,6 +195,7 @@ export function MarkdownEditor({
           readonlyCompartment.current.of(EditorState.readOnly.of(readOnlyRef.current)),
           editableCompartment.current.of(EditorView.editable.of(!readOnlyRef.current)),
           referencePlugin,
+          searchMark,
           EditorView.domEventHandlers({
             mousedown: (event) => {
               const target = event.target
@@ -179,9 +210,9 @@ export function MarkdownEditor({
             }
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && !suppressRef.current) {
-              onChangeRef.current(update.state.doc.toString())
-            }
+            if (!update.docChanged) return
+            setMatches(null)
+            if (!suppressRef.current) onChangeRef.current(update.state.doc.toString())
           }),
           EditorView.theme({
             '&': { height: '100%', fontSize: 'var(--text-body-size)' },
@@ -232,5 +263,47 @@ export function MarkdownEditor({
     })
   }, [readOnly])
 
-  return <div ref={hostRef} className={styles.editor} data-testid="markdown-editor" />
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    if (!jump) {
+      setMatches(null)
+      view.dispatch({ effects: markHit.of(null) })
+      return
+    }
+    const text = view.state.doc.toString()
+    if (jump.annotation) {
+      const link = rosLinkMatches(text).find(({ href }) => parseRosTarget(href)?.annotation === jump.annotation)
+      if (link) {
+        setMatches(null)
+        reveal(view, link)
+        return
+      }
+    }
+    const result = noteMatches(text, jump.query, jump.offset, jump.heading)
+    setMatches(result)
+    reveal(view, result.at(result.index), result.anchor)
+  }, [jump, projectId])
+
+  const step = (delta: number) => {
+    const view = viewRef.current
+    if (!view || !matches?.hits.length) return
+    const index = (matches.index + delta + matches.hits.length) % matches.hits.length
+    setMatches({ ...matches, index })
+    reveal(view, matches.at(index))
+  }
+  return (
+    <>
+      {jump?.query && matches && (
+        <div className={styles.matchBar}>
+          <span title={jump.query}>{jump.query}</span>
+          <output>{matches.hits.length ? matches.index + 1 : 0} / {matches.hits.length}</output>
+          <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_prev')} disabled={matches.hits.length < 2} onClick={() => step(-1)}>↑</Button>
+          <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_next')} disabled={matches.hits.length < 2} onClick={() => step(1)}>↓</Button>
+          <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_close')} onClick={onDismissJump}>×</Button>
+        </div>
+      )}
+      <div ref={hostRef} className={styles.editor} data-testid="markdown-editor" />
+    </>
+  )
 }

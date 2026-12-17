@@ -20,12 +20,22 @@ import {
 import { authorsOf, yearOf } from '../types'
 import { metadataJson, toPaperMetadata } from '../zotero/metadata'
 import { hashFile } from './files'
-import { findPaperByZotero, getPaperRow } from './query'
+import { findPaperByZotero } from './query'
+import { addToFolder, ensureFolder, requireFolder } from './folders'
 
 const PAGE_LIMIT = 100
 const TITLE_LIMIT = 80
 
+interface SourceFolder {
+  key: string
+  parentKey: string | null
+  name: string
+  items: Set<string>
+}
+
 export interface ImportSelectionInternal {
+  folderId?: string
+  preserveFolders?: boolean
   libraryId: string
   collectionKeys: string[]
   includeSubcollections: boolean
@@ -36,6 +46,8 @@ export interface ImportSelectionInternal {
 export function normalizeSelection(selection: ImportSelectionInternal): ImportSelectionInternal {
   return {
     libraryId: selection.libraryId.trim() === '' ? '0' : selection.libraryId.trim(),
+    folderId: selection.folderId,
+    preserveFolders: selection.preserveFolders,
     collectionKeys: selection.collectionKeys.filter((key) => key.trim() !== ''),
     includeSubcollections: selection.includeSubcollections,
     itemKeys: selection.itemKeys.filter((key) => key.trim() !== ''),
@@ -82,10 +94,10 @@ function truncate(text: string, limit: number): string {
 }
 
 async function expandItems(
-  ctx: LiteratureContext,
   reader: ZoteroReader,
   selection: ImportSelectionInternal
-): Promise<{ items: ZoteroItemRecord[]; errors: Array<{ key: string; message: string }> }> {
+) {
+  const folders: SourceFolder[] = []
   const items: ZoteroItemRecord[] = []
   const errors: Array<{ key: string; message: string }> = []
   const seen = new Set<string>()
@@ -106,9 +118,12 @@ async function expandItems(
       children.set(collection.parentKey, bucket)
     }
     const visited = new Set<string>()
-    const visit = async (key: string): Promise<void> => {
+    const selected = new Set(selection.collectionKeys)
+    const visit = async (key: string, parentKey: string | null): Promise<void> => {
       if (visited.has(key)) return
       visited.add(key)
+      const folder = { key, parentKey, name: byKey.get(key)!.name, items: new Set<string>() }
+      if (selection.preserveFolders) folders.push(folder)
       let offset = 0
       for (;;) {
         const page = await reader.listItems(selection.libraryId, key, {
@@ -116,23 +131,42 @@ async function expandItems(
           limit: PAGE_LIMIT,
           query: ''
         })
-        for (const item of page.items) append(item)
+        for (const item of page.items) {
+          append(item)
+          if (selection.preserveFolders) folder.items.add(item.key)
+        }
         if (page.items.length === 0) break
         offset += page.items.length
         if (page.total > 0 && offset >= page.total) break
       }
-      if (selection.includeSubcollections) {
-        for (const child of children.get(key) ?? []) await visit(child.key)
+      for (const child of children.get(key) ?? []) {
+        if (selection.includeSubcollections || (selection.preserveFolders && selected.has(child.key))) {
+          await visit(child.key, key)
+        }
       }
     }
-    for (const key of selection.collectionKeys) {
+    // When a request names both an ancestor and a descendant, expand the ancestor first.
+    const hasSelectedParent = (key: string): boolean => {
+      const seen = new Set<string>()
+      let parent = byKey.get(key)?.parentKey
+      while (parent && !seen.has(parent)) {
+        if (selected.has(parent)) return true
+        if (!selection.includeSubcollections) break
+        seen.add(parent)
+        parent = byKey.get(parent)?.parentKey
+      }
+      return false
+    }
+    for (const key of selected) {
       if (!byKey.has(key)) {
         throw appError(AppErrorCode.NotFound, `Zotero 分类 ${key} 不存在`, {
           details: { collection_key: key }
         })
       }
-      await visit(key)
+      if (!selection.preserveFolders || !hasSelectedParent(key)) await visit(key, null)
     }
+    // A cycle in upstream data may have left a component without a root.
+    for (const key of selected) if (!visited.has(key)) await visit(key, null)
   }
 
   for (const key of selection.itemKeys) {
@@ -142,7 +176,7 @@ async function expandItems(
       errors.push({ key, message: error instanceof Error ? error.message : String(error) })
     }
   }
-  return { items, errors }
+  return { items, errors, folders }
 }
 
 async function previewEntry(
@@ -181,7 +215,7 @@ async function previewEntry(
     creators: meta.creators.map((creator) => authorsOf([creator])),
     year: yearOf(item.date) === 0 ? null : yearOf(item.date),
     alreadyImported: existing !== null,
-    pdfFound: chosen.status !== 'no_pdf',
+    pdfFound: chosen.status !== 'no_pdf' || (existing !== null && !warnings.includes('local_file_missing')),
     attachmentKey: chosen.attachment?.key ?? null,
     warnings
   }
@@ -192,7 +226,12 @@ export async function previewImport(
   projectId: string,
   raw: ImportSelectionInternal
 ): Promise<ImportPreview> {
+  return (await prepareImport(ctx, projectId, raw)).preview
+}
+
+async function prepareImport(ctx: LiteratureContext, projectId: string, raw: ImportSelectionInternal) {
   ctx.requireActive(projectId)
+  if (raw.folderId) requireFolder(ctx.project(projectId).db, raw.folderId)
   const selection = normalizeSelection(raw)
   if (selection.libraryId !== '0') {
     throw appError(AppErrorCode.InvalidArgument, 'v1 仅支持个人库（library_id="0"）', {
@@ -203,7 +242,7 @@ export async function previewImport(
     throw appError(AppErrorCode.InvalidArgument, '导入选择为空：请选择条目或分类')
   }
   const reader = await ctx.requireZotero().reader()
-  const expanded = await expandItems(ctx, reader, selection)
+  const expanded = await expandItems(reader, selection)
   const entries: ImportPreviewEntry[] = []
   for (const item of expanded.items) {
     try {
@@ -224,13 +263,15 @@ export async function previewImport(
       })
     }
   }
-  return {
+  const preview: ImportPreview = {
+    ...(selection.preserveFolders ? { folderCount: expanded.folders.length } : {}),
     entries,
     importable: entries.filter((entry) => entry.pdfFound && !entry.alreadyImported).length,
     alreadyPresent: entries.filter((entry) => entry.alreadyImported).length,
     missingPdf: entries.filter((entry) => !entry.pdfFound).length,
     errors: expanded.errors
   }
+  return { preview, folders: expanded.folders, reader, selection }
 }
 
 function importSummary(title: string): string {
@@ -238,108 +279,56 @@ function importSummary(title: string): string {
   return trimmed === '' ? '导入文献' : `导入文献《${truncate(trimmed, TITLE_LIMIT)}》`
 }
 
-function emitImported(
+/** The project link and all memberships must either commit together or leave no new links. */
+export function linkImported(
   ctx: LiteratureContext,
   projectId: string,
-  paperId: string,
-  item: ZoteroItemRecord,
-  fileHash: string,
-  reused: boolean,
-  actor: Actor
-): void {
-  const handle = ctx.workspace.project(projectId)
-  const added = handle.db
-    .prepare(
-      `INSERT INTO project_papers(project_id, paper_id, linked_at, linked_by)
-       VALUES (?, ?, ?, ?) ON CONFLICT(project_id, paper_id) DO NOTHING`
-    )
-    .run(projectId, paperId, ctx.now(), actor === 'mcp' ? 'mcp' : 'user').changes
-  if (added === 0) return
-  ctx.events.emit(handle, {
-    type: 'paper.imported',
-    entityType: 'paper',
-    entityId: paperId,
-    new: {
-      zotero_library_id: item.libraryId,
-      zotero_key: item.key,
-      file_hash: fileHash,
-      project_id: projectId,
-      reused
-    },
-    summary: importSummary(item.title),
-    actor
-  })
-}
-
-function linkExisting(
-  ctx: LiteratureContext,
-  projectId: string,
-  item: ZoteroItemRecord,
+  item: { libraryId: string; key: string; title: string },
   paperId: string,
   fileHash: string | null,
-  actor: Actor
+  actor: Actor,
+  folderIds: readonly string[],
+  created: boolean
 ): ImportOutcome {
+  ctx.requireActive(projectId)
   const handle = ctx.workspace.project(projectId)
-  const added = ctx.inTx(handle, () => {
-    const changed = handle.db
-      .prepare(
-        `INSERT INTO project_papers(project_id, paper_id, linked_at, linked_by)
-         VALUES (?, ?, ?, ?) ON CONFLICT(project_id, paper_id) DO NOTHING`
-      )
-      .run(projectId, paperId, ctx.now(), actor === 'mcp' ? 'mcp' : 'user').changes
-    if (changed === 1) {
+  const changed = ctx.inTx(handle, () => {
+    const linked = handle.db.prepare(
+      `INSERT INTO project_papers(project_id, paper_id, linked_at, linked_by)
+       VALUES (?, ?, ?, ?) ON CONFLICT(project_id, paper_id) DO NOTHING`
+    ).run(projectId, paperId, ctx.now(), actor === 'mcp' ? 'mcp' : 'user').changes
+    let filed = false
+    for (const folderId of folderIds) {
+      requireFolder(handle.db, folderId)
+      if (addToFolder(handle.db, projectId, folderId, paperId)) filed = true
+    }
+    if (linked) {
       ctx.events.emit(handle, {
-        type: 'paper.imported',
-        entityType: 'paper',
-        entityId: paperId,
+        type: 'paper.imported', entityType: 'paper', entityId: paperId,
         new: {
-          zotero_library_id: item.libraryId,
-          zotero_key: item.key,
-          file_hash: fileHash,
-          project_id: projectId,
-          reused: true
+          zotero_library_id: item.libraryId, zotero_key: item.key, file_hash: fileHash,
+          project_id: projectId, reused: !created
         },
         summary: importSummary(item.title),
         actor
       })
     }
-    return changed === 1
+    return !!linked || filed
   })
   ctx.notifyIndex(paperId, 'paper.imported', '导入文献')
   return {
-    libraryId: item.libraryId,
-    key: item.key,
-    paperId,
-    status: added ? 'reused' : 'skipped',
-    warnings: [],
-    error: null
+    libraryId: item.libraryId, key: item.key, paperId,
+    status: created ? 'imported' : changed ? 'reused' : 'skipped',
+    warnings: [], error: null
   }
 }
 
-function compensate(ctx: LiteratureContext, tempId: string, paperId: string, moved: boolean): void {
-  let removeRow = true
-  if (paperId !== '') {
-    try {
-      const refs = ctx
-        .global()
-        .db.prepare(`SELECT COUNT(*) AS n FROM project_papers WHERE paper_id = ?`)
-        .get(paperId) as { n: number }
-      removeRow = refs.n === 0
-    } catch {
-      // The reference table is unreadable; removing the orphan is still safer
-      // than leaving a row that points at a missing copy.
-      removeRow = true
-    }
-  }
-  if (removeRow && paperId !== '') {
-    try {
-      ctx.global().db.prepare(`DELETE FROM papers WHERE id = ?`).run(paperId)
-      if (moved) ctx.files.remove(paperId)
-    } catch {
-      // Keep the copy when the row cannot be removed.
-    }
-  }
-  ctx.files.remove(tempId)
+/** Only used for a fresh global row when the project transaction failed. */
+export function discardNewCopy(ctx: LiteratureContext, projectId: string, paperId: string) {
+  const linked = ctx.project(projectId).db.prepare('SELECT 1 FROM project_papers WHERE paper_id = ?').get(paperId)
+  if (linked) return
+  ctx.global().db.prepare('DELETE FROM papers WHERE id = ?').run(paperId)
+  ctx.files.remove(paperId)
 }
 
 async function importOne(
@@ -348,6 +337,7 @@ async function importOne(
   projectId: string,
   selection: ImportSelectionInternal,
   item: ZoteroItemRecord,
+  folderIds: readonly string[],
   actor: Actor
 ): Promise<ImportOutcome> {
   const outcome: ImportOutcome = {
@@ -361,6 +351,12 @@ async function importOne(
   try {
     const attachments = await reader.listAttachments(selection.libraryId, item.key)
     const chosen = chooseAttachment(attachments, selection.attachmentChoices[item.key] ?? '')
+    const existing = findPaperByZotero(ctx, item.libraryId, item.key)
+    if (existing && !chosen.attachment && !ctx.files.missing(existing.id)) {
+      const linked = linkImported(ctx, projectId, item, existing.id, existing.fileHash, actor, folderIds, false)
+      linked.warnings.push(chosen.status === 'no_pdf' ? 'no_pdf_attachment' : 'multiple_pdf_attachments')
+      return linked
+    }
     if (chosen.status === 'no_pdf') {
       outcome.status = 'skipped'
       outcome.warnings.push('no_pdf_attachment')
@@ -377,7 +373,6 @@ async function importOne(
       return outcome
     }
 
-    const existing = findPaperByZotero(ctx, item.libraryId, item.key)
     if (existing !== null) {
       let sourceHash: string | null = null
       try {
@@ -385,7 +380,7 @@ async function importOne(
       } catch {
         // The local copy is authoritative; a missing source is only a warning.
       }
-      const linked = linkExisting(ctx, projectId, item, existing.id, sourceHash, actor)
+      const linked = linkImported(ctx, projectId, item, existing.id, sourceHash, actor, folderIds, false)
       if (sourceHash !== null && existing.fileHash !== null && sourceHash !== existing.fileHash) {
         linked.warnings.push('source_hash_differs')
       }
@@ -405,11 +400,9 @@ async function importOne(
     const stored = ctx.files.store(tempId, resolved.path, resolved.size)
     const metadata = metadataJson(item)
     const now = ctx.now()
-    let paperId = tempId
-    let moved = false
-    let created = false
+    let result: { created: boolean; id: string }
     try {
-      const result = ctx.inTx(ctx.global(), () => {
+      result = ctx.inTx(ctx.global(), () => {
         const inserted = ctx
           .global()
           .db.prepare(
@@ -438,35 +431,22 @@ async function importOne(
         if (row === undefined) throw new Error('papers upsert conflict without an existing row')
         return { created: false, id: row.id }
       })
-      created = result.created
-      paperId = result.id
-      if (created && paperId !== tempId) {
-        ctx.files.move(tempId, paperId)
-        moved = true
-        ctx.global().db
-          .prepare(`UPDATE papers SET file_path = ? WHERE id = ?`)
-          .run(`library/papers/${paperId}/source.pdf`, paperId)
-      }
     } catch (error) {
-      compensate(ctx, tempId, paperId, moved)
+      ctx.files.remove(tempId)
       throw error
     }
 
-    if (!created) {
+    if (!result.created) {
       ctx.files.remove(tempId)
-      return linkExisting(ctx, projectId, item, paperId, stored.hash, actor)
+      return linkImported(ctx, projectId, item, result.id, stored.hash, actor, folderIds, false)
     }
 
     try {
-      emitImported(ctx, projectId, paperId, item, stored.hash, false, actor)
+      return linkImported(ctx, projectId, item, tempId, stored.hash, actor, folderIds, true)
     } catch (error) {
-      compensate(ctx, tempId, paperId, moved)
+      discardNewCopy(ctx, projectId, tempId)
       throw error
     }
-    outcome.paperId = paperId
-    outcome.status = 'imported'
-    ctx.notifyIndex(paperId, 'paper.imported', '导入文献')
-    return outcome
   } catch (error) {
     outcome.status = 'failed'
     outcome.error = error instanceof Error ? error.message : String(error)
@@ -479,15 +459,32 @@ export async function runImport(
   projectId: string,
   raw: ImportSelectionInternal,
   actor: Actor,
-  progress?: (percent: number, stage: string) => void
+  progress?: (percent: number, stage: string) => void,
+  signal?: AbortSignal
 ): Promise<ImportReport> {
   ctx.requireActive(projectId)
   if (actor === 'ai') {
     throw appError(AppErrorCode.InvalidArgument, '导入不支持 AI 操作者')
   }
-  const preview = await previewImport(ctx, projectId, raw)
-  const selection = normalizeSelection(raw)
-  const reader = await ctx.requireZotero().reader()
+  const { preview, selection, folders, reader } = await prepareImport(ctx, projectId, raw)
+  signal?.throwIfAborted()
+  const memberships = new Map<string, string[]>()
+  const created = new Map<string, string>()
+  ctx.requireActive(projectId)
+  const handle = ctx.project(projectId)
+  ctx.inTx(handle, () => {
+    if (selection.folderId) requireFolder(handle.db, selection.folderId)
+    for (const folder of folders) {
+      const parent = folder.parentKey === null ? selection.folderId ?? null : created.get(folder.parentKey)!
+      const id = ensureFolder(ctx, handle.db, parent, folder.name)
+      created.set(folder.key, id)
+      for (const key of folder.items) {
+        const ids = memberships.get(key) ?? []
+        ids.push(id)
+        memberships.set(key, ids)
+      }
+    }
+  })
   const outcomes: ImportOutcome[] = preview.errors.map((entry) => ({
     libraryId: selection.libraryId,
     key: entry.key,
@@ -498,6 +495,7 @@ export async function runImport(
   }))
   const total = preview.entries.length
   for (let index = 0; index < preview.entries.length; index += 1) {
+    signal?.throwIfAborted()
     const entry = preview.entries[index]
     if (entry === undefined) continue
     let item: ZoteroItemRecord
@@ -515,9 +513,19 @@ export async function runImport(
       progress?.(Math.round(((index + 1) / Math.max(total, 1)) * 100), entry.key)
       continue
     }
-    outcomes.push(await importOne(ctx, reader, projectId, selection, item, actor))
+    signal?.throwIfAborted()
+    const ids = memberships.get(entry.key) ?? (selection.folderId ? [selection.folderId] : [])
+    outcomes.push(await importOne(ctx, reader, projectId, selection, item, ids, actor))
     progress?.(Math.round(((index + 1) / Math.max(total, 1)) * 100), entry.key)
   }
+  const rootFolderId = folders[0] && created.get(folders[0].key)
+  return {
+    ...importReport(outcomes),
+    ...(rootFolderId ? { rootFolderId, folderCount: created.size } : {})
+  }
+}
+
+export function importReport(outcomes: ImportOutcome[]): ImportReport {
   return {
     state: 'succeeded',
     progress: 100,

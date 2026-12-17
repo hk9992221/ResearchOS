@@ -8,7 +8,7 @@
  * rather than imported because the renderer never depends on core.
  */
 
-import type { AppErrorShape, RunStatus, ScanRules } from '@researchos/shared'
+import type { AppErrorShape, RunParams, RunStatus, ScanRules, SnapshotDetail } from '@researchos/shared'
 
 import type { Translations } from '../../i18n'
 import { routeHref, type RouteKind } from '../../routes'
@@ -154,7 +154,7 @@ export interface ParamRow {
 }
 
 export interface ParamParseResult {
-  readonly params?: Record<string, { value: string }>
+  readonly params?: RunParams
   /** `key_required` / `duplicate_key` — both block the save. */
   readonly error?: 'key_required' | 'duplicate_key'
 }
@@ -172,8 +172,8 @@ export function paramsToRows(params: Record<string, { value: string }> | undefin
  * key. The service cannot accept an empty key (zod min(1)), and a duplicate
  * would silently overwrite a value in the map.
  */
-export function parseParamRows(rows: readonly ParamRow[]): ParamParseResult {
-  const params: Record<string, { value: string }> = {}
+export function parseParamRows(rows: readonly ParamRow[], original?: RunParams): ParamParseResult {
+  const params: RunParams = {}
   const seen = new Set<string>()
   for (const row of rows) {
     const key = row.key.trim()
@@ -183,7 +183,8 @@ export function parseParamRows(rows: readonly ParamRow[]): ParamParseResult {
     }
     if (seen.has(key)) return { error: 'duplicate_key' }
     seen.add(key)
-    params[key] = { value: row.value }
+    const previous = original?.[key]
+    params[key] = previous?.value === row.value ? previous : { value: row.value }
   }
   return { params }
 }
@@ -321,7 +322,35 @@ const ROS_ROUTE: Readonly<Record<string, RouteKind>> = {
   note: 'note',
   paper: 'paper',
   idea: 'idea',
+  run: 'run',
   experiment: 'experiment'
+}
+
+export function runHref(projectId: string, experimentId: string, runId: string): string | undefined {
+  const href = routeHref('run', { projectId, entityId: runId })
+  return href === undefined ? undefined : `${href}?experiment=${encodeURIComponent(experimentId)}`
+}
+
+/** Relative to the experiment or run whose snapshot is being read. */
+export function snapshotHref(detail: SnapshotDetail, experimentId: string, source?: string): string {
+  const params = new URLSearchParams()
+  if (detail.targetType === 'run') params.set('experiment', experimentId)
+  params.set('view', 'snapshots')
+  params.set('snapshot', detail.id)
+  if (source) params.set('source', source)
+  return `?${params}`
+}
+
+export type SourceHref = (source: { path: string; sha256?: string | null }) => string | undefined
+
+/** A path alone cannot identify a file when its recorded hash has changed. */
+export function snapshotSources(detail: SnapshotDetail | undefined, experimentId: string): SourceHref {
+  const manifest = new Map(detail?.fileManifest.map((entry) => [entry.path, entry.sha256]))
+  return ({ path, sha256 }) => {
+    if (detail === undefined || !manifest.has(path)) return undefined
+    if (sha256 && manifest.get(path) !== sha256) return undefined
+    return snapshotHref(detail, experimentId, path)
+  }
 }
 
 /** rosHrefFor resolves a reference to a route; null means "no route here". */

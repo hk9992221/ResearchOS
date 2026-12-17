@@ -2,7 +2,7 @@
  * PDF route: pdf.js reader, persistent highlights and the one-click actions on
  * a selection. A highlight is stored with the page number, normalized rects
  * and the quote; "Paper Note excerpt" inserts the quote plus a
- * `ros://paper/<id>#page=N` link into the Paper Note body, and "Idea evidence"
+ * `ros://paper/<id>#page=N&annotation=ID` link into the Paper Note body, and "Idea evidence"
  * creates evidence with the paper source locator. The route's `?page=N` hint is
  * consumed once, for the paper it arrived with.
  */
@@ -11,13 +11,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
-import {
-  AppError,
-  AppErrorCode,
-  type EvidenceDirection,
-  type PaperAnnotation,
-  type PaperNoteView
-} from '@researchos/shared'
+import type { EvidenceDirection, PaperAnnotation } from '@researchos/shared'
 
 import {
   Badge,
@@ -30,17 +24,24 @@ import {
   Page,
   PageHeader,
   SelectField,
-  Skeleton
+  Skeleton,
+  Tabs
 } from '../../../design/components'
 import { iconFor } from '../../../app/icons'
 import { useCurrentProject } from '../../../app/useCurrentProject'
 import { useT } from '../../../i18n'
 import { queryKeys } from '../../../lib/query'
+import { readStorage, writeStorage } from '../../../lib/storage'
+import { rememberWork, useWorkspaceStatus } from '../../../lib/work-resume'
 import { routeHref } from '../../../routes'
 import { pushToast } from '../../../state/toasts'
 import { paperApi } from '../api'
+import { resolveEvidenceHref } from '../../ideas/evidence-link'
 import { rosAssetUrl } from '../../literature/model'
 import type { PdfFit, PdfSelection } from './PdfCanvas'
+import type { PageSearch } from './PdfFind'
+import { PdfNote, usePdfNote } from './PdfNote'
+import { PdfSplit } from './PdfSplit'
 import styles from '../paper.module.css'
 
 const PdfCanvas = lazy(() => import('./PdfCanvas'))
@@ -49,6 +50,35 @@ const ZOOM_STEP = 0.25
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 4
 
+function sameSelection(left: PdfSelection, right: PdfSelection): boolean {
+  return left.pageNo === right.pageNo && left.quote === right.quote &&
+    left.rects.length === right.rects.length && left.rects.every((rect, index) => {
+      const other = right.rects[index]
+      return other !== undefined && Math.abs(rect.x - other.x) < 0.001 && Math.abs(rect.y - other.y) < 0.001 &&
+        Math.abs(rect.width - other.width) < 0.001 && Math.abs(rect.height - other.height) < 0.001
+    })
+}
+
+function pageHint(params: URLSearchParams): number | null {
+  const page = Number(params.get('page'))
+  return Number.isSafeInteger(page) && page > 0 ? page : null
+}
+
+function readProgress(key: string): { page: number; zoom: number; fit: PdfFit } {
+  const defaults = { page: 1, zoom: 1, fit: 'width' } as const
+  try {
+    const saved = JSON.parse(readStorage(key) ?? 'null')
+    if (!saved || !Number.isFinite(Date.parse(saved.at))) return defaults
+    return {
+      page: Number.isSafeInteger(saved.page) && saved.page > 0 ? saved.page : defaults.page,
+      zoom: Number.isFinite(saved.zoom) ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, saved.zoom)) : defaults.zoom,
+      fit: saved.fit === 'none' || saved.fit === 'page' ? saved.fit : defaults.fit
+    }
+  } catch {
+    return defaults
+  }
+}
+
 export default function PdfPage({
   projectId,
   entityId
@@ -56,34 +86,68 @@ export default function PdfPage({
   readonly projectId?: string
   readonly entityId?: string
 }): JSX.Element {
-  const t = useT()
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const { projectId: currentProjectId, archived } = useCurrentProject()
   const resolvedProjectId = projectId ?? currentProjectId
   const paperId = entityId ?? ''
+  const workspace = useWorkspaceStatus()
+  if (workspace.isPending) return <Page><Skeleton rows={8} /></Page>
+  const root = workspace.data?.open ? workspace.data.root : null
+  const progressKey = 'researchos.pdf.v1:' + JSON.stringify([root, resolvedProjectId, paperId])
+  return (
+    <PdfReader
+      key={progressKey}
+      root={root}
+      progressKey={progressKey}
+      resolvedProjectId={resolvedProjectId}
+      paperId={paperId}
+      archived={archived}
+    />
+  )
+}
+
+function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: {
+  root: string | null
+  progressKey: string
+  resolvedProjectId: string | null
+  paperId: string
+  archived: boolean
+}): JSX.Element {
+  const t = useT()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const [pageNo, setPageNoState] = useState(1)
-  const [pageInput, setPageInput] = useState('1')
+  const [initial] = useState(() => readProgress(progressKey))
+  const [pageNo, setPageNoState] = useState(() => pageHint(searchParams) ?? initial.page)
+  const [pageInput, setPageInput] = useState<string | null>(null)
   const [pageCount, setPageCount] = useState(0)
-  const [zoom, setZoom] = useState(1)
-  const [fit, setFit] = useState<PdfFit>('width')
+  const [zoom, setZoom] = useState(initial.zoom)
+  const [fit, setFit] = useState(initial.fit)
   const [scale, setScale] = useState(1)
   const [rendering, setRendering] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selection, setSelection] = useState<PdfSelection | null>(null)
-  const [focusAnnotationId, setFocusAnnotationId] = useState<string | null>(null)
+  const [focusAnnotation, setFocusAnnotation] = useState<{ id: string } | null>(null)
+  const [search, setSearch] = useState<PageSearch | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [busyAction, setBusyAction] = useState<'highlight' | 'excerpt' | 'evidence' | null>(null)
+  const [busyAction, setBusyAction] = useState<'highlight' | 'excerpt' | 'savingExcerpt' | 'evidence' | null>(null)
+  const [panel, setPanel] = useState('highlights')
+  const [expanded, setExpanded] = useState(true)
+  const noteModel = usePdfNote(resolvedProjectId, paperId, archived || !root)
+  const pendingExcerpt = useRef<{
+    selection: PdfSelection
+    annotation: PaperAnnotation
+    noteId: string
+  } | null>(null)
+  const lastAnnotation = useRef<{ selection: PdfSelection; annotation: PaperAnnotation } | null>(null)
 
   const [evidenceOpen, setEvidenceOpen] = useState(false)
   const [evidenceIdeaId, setEvidenceIdeaId] = useState('')
   const [evidenceDirection, setEvidenceDirection] = useState<EvidenceDirection>('support')
   const [evidenceContent, setEvidenceContent] = useState('')
   const [evidenceError, setEvidenceError] = useState<string | null>(null)
+  const unlinkedEvidence = useRef<{ key: string; id: string } | null>(null)
 
-  const consumedPageHints = useRef(new Set<string>())
   const viewerRef = useRef<HTMLElement>(null)
 
   const paperQuery = useQuery({
@@ -98,50 +162,99 @@ export default function PdfPage({
     enabled: resolvedProjectId !== null && paperId !== ''
   })
 
-  const contextQuery = useQuery({
-    queryKey: ['project', resolvedProjectId ?? 'none', 'context', 'paper', paperId],
-    queryFn: () => paperApi.context(resolvedProjectId as string, paperId),
-    enabled: resolvedProjectId !== null && paperId !== ''
-  })
-
   const ideasQuery = useQuery({
     queryKey: ['ideas', resolvedProjectId ?? 'none', 'list', { pdfEvidence: true }],
     queryFn: () => paperApi.ideas(resolvedProjectId as string),
     enabled: resolvedProjectId !== null && evidenceOpen
   })
 
-  const setPageNo = useCallback((next: number) => {
-    setPageNoState(next)
-    setPageInput(String(next))
+  const clearSelection = useCallback(() => {
+    setSelection(null)
+    window.getSelection()?.removeAllRanges()
   }, [])
+
+  const setPageNo = useCallback((next: number) => {
+    if (next !== pageNo) clearSelection()
+    setPageNoState(next)
+    setPageInput(null)
+  }, [clearSelection, pageNo])
 
   const jumpToPage = useCallback(
     (next: number) => {
-      const clamped = Math.max(1, pageCount === 0 ? next : Math.min(pageCount, next))
+      if (pageCount === 0) return
+      const clamped = Math.max(1, Math.min(pageCount, next))
       setPageNo(clamped)
-      setFocusAnnotationId(null)
+      setFocusAnnotation(null)
+      if (clamped !== pageNo) setSearch((prev) => prev && { ...prev, offset: 0 })
     },
-    [pageCount, setPageNo]
+    [pageCount, pageNo, setPageNo]
   )
 
-  useEffect(() => {
-    const raw = searchParams.get('page')
-    if (raw === null || pageCount === 0) return
-    const parsed = Number.parseInt(raw, 10)
-    if (!Number.isFinite(parsed) || parsed < 1) return
-    const key = `${paperId}:${parsed}`
-    if (consumedPageHints.current.has(key)) return
-    consumedPageHints.current.add(key)
-    setPageNo(Math.min(pageCount, parsed))
-    const next = new URLSearchParams(searchParams)
-    next.delete('page')
-    setSearchParams(next, { replace: true })
-  }, [paperId, pageCount, searchParams, setPageNo, setSearchParams])
+  const openReference = (page: number, id?: string): void => {
+    if (pageCount === 0) return
+    setPageNo(Math.min(page, pageCount))
+    setSearch(null)
+    setFocusAnnotation(id ? { id } : null)
+  }
+
+  const showPanel = (next: string): void => {
+    if (next === 'note') noteModel.open()
+    setPanel(next)
+    setExpanded(true)
+  }
 
   useEffect(() => {
+    const parsed = pageHint(searchParams)
+    const query = searchParams.get('q')?.trim()
+    if ((parsed === null && !query) || pageCount === 0) return
+    if (parsed !== null) setPageNo(Math.min(pageCount, parsed))
+    const id = searchParams.get('annotation')
+    setFocusAnnotation(id ? { id } : null)
+    const offset = Number(searchParams.get('offset'))
+    setSearch(query && !id ? { query, offset: Number.isSafeInteger(offset) && offset > 0 ? offset : 0 } : null)
+    const next = new URLSearchParams(searchParams)
+    next.delete('page')
+    next.delete('annotation')
+    next.delete('q')
+    next.delete('offset')
+    setSearchParams(next, { replace: true })
+  }, [pageCount, searchParams, setPageNo, setSearchParams])
+
+  useEffect(() => {
+    if (!root || !resolvedProjectId || !paperQuery.data || pageCount === 0 ||
+        pageNo > pageCount || pageHint(searchParams) !== null || loadError !== null) return
+    writeStorage(progressKey, JSON.stringify({ page: pageNo, zoom, fit, at: new Date().toISOString() }))
+    rememberWork(root, {
+      kind: 'pdf', projectId: resolvedProjectId, entityId: paperId,
+      title: paperQuery.data.title || t('pages.paper.untitled'), page: pageNo
+    })
+  }, [root, resolvedProjectId, paperId, progressKey, pageCount, pageNo, zoom, fit, loadError, paperQuery.data, searchParams, t])
+
+  useEffect(() => {
+    if (pageCount === 0 || loadError !== null || evidenceOpen) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.defaultPrevented || event.altKey) return
       const target = event.target
+      const viewer = viewerRef.current
+      if (
+        viewer === null ||
+        (target instanceof Node && target !== document.body && !viewer.contains(target))
+      ) {
+        return
+      }
+      if (event.ctrlKey || event.metaKey) {
+        if (event.key.toLowerCase() !== 'f' || event.shiftKey) return
+        event.preventDefault()
+        const input = viewer.querySelector<HTMLInputElement>('input[type="search"]')
+        if (input) {
+          input.focus()
+          input.select()
+        } else {
+          setFocusAnnotation(null)
+          setSearch({ query: '', offset: 0 })
+        }
+        return
+      }
       if (
         target instanceof HTMLElement &&
         (target.isContentEditable ||
@@ -150,15 +263,6 @@ export default function PdfPage({
           target.tagName === 'SELECT' ||
           target.tagName === 'BUTTON' ||
           target.tagName === 'A')
-      ) {
-        return
-      }
-      const viewer = viewerRef.current
-      if (
-        viewer !== null &&
-        target instanceof Node &&
-        target !== document.body &&
-        !viewer.contains(target)
       ) {
         return
       }
@@ -177,20 +281,18 @@ export default function PdfPage({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [jumpToPage, pageNo])
+  }, [jumpToPage, pageNo, pageCount, loadError, evidenceOpen])
 
-  const onPageCount = useCallback((count: number) => setPageCount(count), [])
+  const onPageCount = useCallback((count: number) => {
+    setPageCount(count)
+    if (count > 0) setPageNoState((current) => Math.min(current, count))
+  }, [])
   const onScale = useCallback((next: number) => setScale(next), [])
   const onSelection = useCallback((next: PdfSelection | null) => setSelection(next), [])
   const onRendering = useCallback((next: boolean) => setRendering(next), [])
   const onError = useCallback((message: string) => {
     setLoadError(message)
     setRendering(false)
-  }, [])
-
-  const clearSelection = useCallback(() => {
-    setSelection(null)
-    window.getSelection()?.removeAllRanges()
   }, [])
 
   const invalidateAnnotations = useCallback(() => {
@@ -200,17 +302,36 @@ export default function PdfPage({
     })
   }, [paperId, queryClient, resolvedProjectId])
 
-  const createAnnotation = async (
-    current: PdfSelection,
-    extra: { noteId?: string; evidenceId?: string } = {}
-  ): Promise<PaperAnnotation> => {
+  const ensureAnnotation = async (current: PdfSelection, evidence = false): Promise<PaperAnnotation> => {
     if (resolvedProjectId === null) throw new Error('no project')
-    return paperApi.createAnnotation(resolvedProjectId, paperId, {
-      pageNo: current.pageNo,
-      rects: current.rects,
-      quote: current.quote,
-      ...extra
-    })
+    const previous = lastAnnotation.current
+    if (previous && sameSelection(previous.selection, current) && (!evidence || !previous.annotation.evidenceId)) {
+      return previous.annotation
+    }
+    const matches = (item: PaperAnnotation): boolean =>
+      (!evidence || !item.evidenceId) && sameSelection(item, current)
+    const known = annotationsQuery.isPending ? (await annotationsQuery.refetch()).data : annotationsQuery.data
+    let annotation = known?.find(matches)
+    if (!annotation) {
+      try {
+        annotation = await paperApi.createAnnotation(resolvedProjectId, paperId, current)
+      } catch (cause) {
+        // A lost response is ambiguous. Check the persisted selection before asking for a retry.
+        const refreshed = await annotationsQuery.refetch()
+        annotation = refreshed.data?.find(matches)
+        if (!annotation) throw cause
+      }
+      // Keep a confirmed highlight visible even when saving the excerpt or its link fails.
+      const confirmed = annotation
+      queryClient.setQueryData<PaperAnnotation[]>(
+        ['literature', resolvedProjectId, 'annotations', paperId],
+        (items = []) => items.some((item) => item.id === confirmed.id)
+          ? items
+          : [...items, confirmed].sort((a, b) => a.pageNo - b.pageNo)
+      )
+    }
+    lastAnnotation.current = { selection: current, annotation }
+    return annotation
   }
 
   const highlight = async (): Promise<void> => {
@@ -218,7 +339,7 @@ export default function PdfPage({
     setBusyAction('highlight')
     setActionError(null)
     try {
-      await createAnnotation(selection)
+      await ensureAnnotation(selection)
       invalidateAnnotations()
       clearSelection()
     } catch (cause) {
@@ -229,47 +350,56 @@ export default function PdfPage({
   }
 
   const appendExcerpt = async (): Promise<void> => {
-    if (selection === null || resolvedProjectId === null) return
+    if (selection === null || !resolvedProjectId || noteModel.readOnly || busyAction !== null) return
     setBusyAction('excerpt')
     setActionError(null)
+    showPanel('note')
     try {
-      const annotation = await createAnnotation(selection)
-      let note: PaperNoteView | null = await paperApi.note(resolvedProjectId, paperId)
-      if (note === null) note = await paperApi.createNote(resolvedProjectId, paperId)
-      const quoted = selection.quote
-        .split(/\r?\n/u)
-        .map((line) => `> ${line}`)
-        .join('\n')
-      const link = `ros://paper/${paperId}#page=${selection.pageNo}`
-      const addition = `\n\n${quoted}\n\n[${t('pages.pdf.page_marker', { page: selection.pageNo })}](${link})\n`
-      let markdown = `${note.bodyMd.trimEnd()}${addition}`
-      try {
-        await paperApi.saveBody(resolvedProjectId, paperId, markdown, note.bodyHash ?? '')
-      } catch (cause) {
-        if (!(cause instanceof AppError) || cause.code !== AppErrorCode.Conflict) throw cause
-        // The note changed outside this viewer; adopt its disk body and append
-        // there rather than overwrite the user's other edits.
-        const fresh = await paperApi.note(resolvedProjectId, paperId)
-        if (fresh === null) throw cause
-        markdown = `${fresh.bodyMd.trimEnd()}${addition}`
-        await paperApi.saveBody(resolvedProjectId, paperId, markdown, fresh.bodyHash ?? '')
-      }
-      await paperApi.updateAnnotation(resolvedProjectId, annotation.id, {
-        noteId: note.note.id
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ['literature', resolvedProjectId, 'paperNote', paperId]
-      })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.notes.all(resolvedProjectId) })
-      invalidateAnnotations()
-      clearSelection()
-      pushToast({ tone: 'success', title: t('pages.pdf.excerpt_saved') })
+      const note = await noteModel.ensureNote()
+      const annotation = await ensureAnnotation(selection)
+      pendingExcerpt.current = { selection, annotation, noteId: note.note.id }
+      setBusyAction('savingExcerpt')
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
       setBusyAction(null)
     }
   }
+
+  // Note creation and annotation IPC can finish after the user has typed again.
+  // Append to the connected editor's latest buffer, once, using the ID as a retry marker.
+  const { editor, readOnly } = noteModel
+  useEffect(() => {
+    if (!pendingExcerpt.current || !resolvedProjectId || busyAction !== 'savingExcerpt') return
+    if (readOnly || noteModel.query.isError || (editor.ready && editor.noteId !== pendingExcerpt.current.noteId)) {
+      pendingExcerpt.current = null
+      setBusyAction(null)
+      setActionError(t('pages.paper.banner_save_fail'))
+      return
+    }
+    if (!editor.ready) return
+    const { annotation, noteId, selection: selected } = pendingExcerpt.current
+    pendingExcerpt.current = null
+    const link = `ros://paper/${paperId}#page=${selected.pageNo}&annotation=${encodeURIComponent(annotation.id)}`
+    if (!editor.text.includes(`(${link})`)) {
+      const quoted = selected.quote.split(/\r?\n/u).map((line) => `> ${line}`).join('\n')
+      const marker = t('pages.pdf.page_marker', { page: selected.pageNo })
+      const separator = editor.text === '' || editor.text.endsWith('\n\n') ? '' : editor.text.endsWith('\n') ? '\n' : '\n\n'
+      editor.change(`${editor.text}${separator}${quoted}\n\n[${marker}](${link})\n`)
+    }
+    void editor.flush().then(async (saved) => {
+      if (!saved) return
+      if (annotation.noteId !== noteId) {
+        const updated = await paperApi.updateAnnotation(resolvedProjectId, annotation.id, { noteId })
+        lastAnnotation.current = { selection: selected, annotation: updated }
+      }
+      invalidateAnnotations()
+      clearSelection()
+      pushToast({ tone: 'success', title: t('pages.pdf.excerpt_saved') })
+    }).catch((cause: unknown) => {
+      setActionError(cause instanceof Error ? cause.message : String(cause))
+    }).finally(() => setBusyAction(null))
+  }, [busyAction, resolvedProjectId, readOnly, noteModel.query.isError, editor.ready, editor.noteId,
+    editor.text, editor.change, editor.flush, paperId, t, clearSelection, invalidateAnnotations])
 
   const openEvidence = (): void => {
     if (selection === null) return
@@ -289,22 +419,30 @@ export default function PdfPage({
     setBusyAction('evidence')
     setEvidenceError(null)
     try {
-      const annotation = await createAnnotation(selection)
-      const evidence = await paperApi.createEvidence({
-        projectId: resolvedProjectId,
-        ideaId: evidenceIdeaId,
-        direction: evidenceDirection,
-        content: evidenceContent.trim() === '' ? selection.quote : evidenceContent.trim(),
-        source: {
-          type: 'paper',
-          id: paperId,
-          locator: { pageNo: selection.pageNo, rects: selection.rects }
-        }
+      const annotation = await ensureAnnotation(selection, true)
+      const content = evidenceContent.trim() || selection.quote
+      const key = JSON.stringify([annotation.id, evidenceIdeaId, evidenceDirection, content])
+      if (unlinkedEvidence.current?.key !== key) {
+        const evidence = await paperApi.createEvidence({
+          projectId: resolvedProjectId,
+          ideaId: evidenceIdeaId,
+          direction: evidenceDirection,
+          content,
+          source: {
+            type: 'paper',
+            id: paperId,
+            locator: { pageNo: selection.pageNo, rects: selection.rects }
+          }
+        })
+        unlinkedEvidence.current = { key, id: evidence.id }
+      }
+      const updated = await paperApi.updateAnnotation(resolvedProjectId, annotation.id, {
+        evidenceId: unlinkedEvidence.current.id
       })
-      await paperApi.updateAnnotation(resolvedProjectId, annotation.id, {
-        evidenceId: evidence.id
-      })
+      unlinkedEvidence.current = null
+      lastAnnotation.current = { selection, annotation: updated }
       void queryClient.invalidateQueries({ queryKey: queryKeys.ideas.all(resolvedProjectId) })
+      void queryClient.invalidateQueries({ queryKey: ['project', resolvedProjectId, 'context', 'paper', paperId] })
       invalidateAnnotations()
       setEvidenceOpen(false)
       clearSelection()
@@ -316,16 +454,22 @@ export default function PdfPage({
     }
   }
 
-  const evidenceIdea = useMemo(() => {
-    const evidenceToIdea = new Map<string, string>()
-    for (const evidence of contextQuery.data?.evidences ?? []) {
-      evidenceToIdea.set(evidence.id, evidence.ideaId)
+  const followEvidence = async (evidenceId: string): Promise<void> => {
+    if (!resolvedProjectId) return
+    setActionError(null)
+    try {
+      const path = await resolveEvidenceHref(resolvedProjectId, evidenceId)
+      if (path) navigate(path)
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause))
     }
-    return evidenceToIdea
-  }, [contextQuery.data])
+  }
 
   const annotations = annotationsQuery.data ?? []
-  const pageAnnotations = annotations.filter((annotation) => annotation.pageNo === pageNo)
+  const pageAnnotations = useMemo(
+    () => annotationsQuery.data?.filter((annotation) => annotation.pageNo === pageNo) ?? [],
+    [annotationsQuery.data, pageNo]
+  )
   const ideas = ideasQuery.data?.items ?? []
 
   if (resolvedProjectId === null || paperId === '') {
@@ -370,7 +514,6 @@ export default function PdfPage({
     <Page>
       <PageHeader
         title={paperTitle}
-        description={t('pages.pdf.subtitle')}
         actions={
           <Button
             variant="secondary"
@@ -411,7 +554,7 @@ export default function PdfPage({
           }
         />
       ) : (
-        <div className={styles.pdfShell}>
+        <PdfSplit expanded={expanded}>
           <section
             ref={viewerRef}
             className={styles.viewerCard}
@@ -429,18 +572,19 @@ export default function PdfPage({
                 className={styles.pageInput}
                 aria-label={t('pages.pdf.page_label')}
                 inputMode="numeric"
-                value={pageInput}
+                disabled={pageCount === 0}
+                value={pageInput ?? String(pageNo)}
                 onChange={(event) => setPageInput(event.target.value.replace(/[^\d]/gu, ''))}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter') return
-                  const parsed = Number.parseInt(pageInput, 10)
+                  const parsed = Number.parseInt(event.currentTarget.value, 10)
                   if (Number.isFinite(parsed)) jumpToPage(parsed)
-                  else setPageInput(String(pageNo))
+                  else setPageInput(null)
                 }}
-                onBlur={() => {
-                  const parsed = Number.parseInt(pageInput, 10)
+                onBlur={(event) => {
+                  const parsed = Number.parseInt(event.currentTarget.value, 10)
                   if (Number.isFinite(parsed)) jumpToPage(parsed)
-                  else setPageInput(String(pageNo))
+                  else setPageInput(null)
                 }}
               />
               <span className={styles.pageTotal}>
@@ -495,6 +639,23 @@ export default function PdfPage({
               >
                 {t('pages.pdf.fit_page')}
               </Button>
+              <IconButton
+                icon={iconFor('search')}
+                label={t('pages.pdf.find')}
+                size="sm"
+                active={search !== null}
+                onClick={() => {
+                  setFocusAnnotation(null)
+                  setSearch(search ? null : { query: '', offset: 0 })
+                }}
+              />
+              <IconButton
+                icon={iconFor('sidebar')}
+                label={t(expanded ? 'pages.pdf.hide_sidebar' : 'pages.pdf.show_sidebar')}
+                size="sm"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              />
               {rendering && <span className={styles.muted}>{t('pages.pdf.rendering')}</span>}
             </div>
 
@@ -504,6 +665,7 @@ export default function PdfPage({
                   title={t('pages.pdf.load_fail')}
                   message={loadError}
                   onRetry={() => {
+                    setPageCount(0)
                     setLoadError(null)
                     void paperQuery.refetch()
                   }}
@@ -524,7 +686,9 @@ export default function PdfPage({
                   zoom={zoom}
                   fit={fit}
                   annotations={pageAnnotations}
-                  focusAnnotationId={focusAnnotationId}
+                  focusAnnotation={focusAnnotation}
+                  search={search}
+                  onSearchChange={setSearch}
                   onPageCount={onPageCount}
                   onScale={onScale}
                   onSelection={onSelection}
@@ -550,7 +714,7 @@ export default function PdfPage({
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={archived || busyAction !== null}
+                  disabled={noteModel.readOnly || noteModel.busy || !!editor.conflict || busyAction !== null}
                   onClick={() => void appendExcerpt()}
                 >
                   {t('pages.pdf.create_excerpt')}
@@ -567,11 +731,22 @@ export default function PdfPage({
             )}
           </section>
 
-          <aside className={styles.sidebar} aria-label={t('pages.pdf.highlights')}>
+          <aside className={styles.sidebar} aria-label={t('pages.pdf.sidebar')}>
             <div className={styles.sidebarHead}>
-              <h2 className={styles.sidebarTitle}>{t('pages.pdf.highlights')}</h2>
-              <Badge tone="neutral">{annotations.length}</Badge>
+              <Tabs
+                label={t('pages.pdf.sidebar')}
+                value={panel}
+                onChange={showPanel}
+                items={[
+                  { id: 'highlights', label: t('pages.pdf.highlights') },
+                  { id: 'note', label: t('pages.pdf.link_note') }
+                ]}
+              />
+              {panel === 'highlights' && <Badge tone="neutral">{annotations.length}</Badge>}
             </div>
+            {panel === 'note' ? (
+              <PdfNote projectId={resolvedProjectId} paperId={paperId} model={noteModel} onJump={openReference} />
+            ) : (
             <div className={styles.sidebarBody}>
               {annotationsQuery.isPending ? (
                 <Skeleton rows={4} />
@@ -586,23 +761,14 @@ export default function PdfPage({
                           projectId: resolvedProjectId,
                           entityId: annotation.noteId
                         })
-                  const linkedIdeaId =
-                    annotation.evidenceId === null
-                      ? undefined
-                      : evidenceIdea.get(annotation.evidenceId)
-                  const ideaHref =
-                    linkedIdeaId === undefined
-                      ? undefined
-                      : routeHref('idea', { projectId: resolvedProjectId, entityId: linkedIdeaId })
+                  const evidenceId = annotation.evidenceId
                   return (
                     <article key={annotation.id} className={styles.annotation}>
                       <button
                         type="button"
                         className={styles.annotationButton}
-                        onClick={() => {
-                          setPageNo(annotation.pageNo)
-                          setFocusAnnotationId(annotation.id)
-                        }}
+                        disabled={pageCount === 0 || annotation.pageNo > pageCount}
+                        onClick={() => openReference(annotation.pageNo, annotation.id)}
                       >
                         {annotation.quote}
                       </button>
@@ -614,16 +780,16 @@ export default function PdfPage({
                           <button
                             type="button"
                             className={styles.linkBadge}
-                            onClick={() => navigate(noteHref)}
+                            onClick={() => navigate(noteHref + '?annotation=' + encodeURIComponent(annotation.id))}
                           >
                             {t('pages.pdf.link_note')}
                           </button>
                         )}
-                        {ideaHref !== undefined && (
+                        {evidenceId && (
                           <button
                             type="button"
                             className={styles.linkBadge}
-                            onClick={() => navigate(ideaHref)}
+                            onClick={() => void followEvidence(evidenceId)}
                           >
                             {t('pages.pdf.link_evidence')}
                           </button>
@@ -634,8 +800,9 @@ export default function PdfPage({
                 })
               )}
             </div>
+            )}
           </aside>
-        </div>
+        </PdfSplit>
       )}
 
       <Modal

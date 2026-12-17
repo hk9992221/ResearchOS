@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import type { IdeaDetail, IdeaStatus } from '@researchos/shared'
 
@@ -44,7 +44,8 @@ import {
 } from './model'
 import styles from './ideas.module.css'
 
-type TabId = 'overview' | 'evidence' | 'relations' | 'history' | 'lineage' | 'backlinks' | 'readiness'
+const tabIds = ['overview', 'evidence', 'relations', 'history', 'lineage', 'backlinks', 'readiness'] as const
+type TabId = typeof tabIds[number]
 
 export default function IdeaDetailPage({
   projectId: routeProjectId,
@@ -59,7 +60,16 @@ export default function IdeaDetailPage({
   const { projectId: currentProjectId, archived } = useCurrentProject()
   const projectId = routeProjectId ?? currentProjectId
 
-  const [tab, setTab] = useState<TabId>('overview')
+  const [params, setParams] = useSearchParams()
+  const evidenceId = params.get('evidence')
+  const tab = tabIds.find((id) => id === params.get('view')) ?? 'overview'
+  const setTab = (id: TabId): void => {
+    const next = new URLSearchParams(params)
+    if (id === 'overview') next.delete('view')
+    else next.set('view', id)
+    if (id !== 'evidence') next.delete('evidence')
+    setParams(next, { replace: true })
+  }
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [dirty, setDirty] = useState(false)
@@ -84,10 +94,6 @@ export default function IdeaDetailPage({
   })
 
   const detail: IdeaDetail | undefined = detailQuery.data
-
-  useEffect(() => {
-    setTab('overview')
-  }, [entityId])
 
   // The local title/description track the loaded idea; switching ideas resets
   // the buffer so a save can never write one idea's text onto another.
@@ -426,7 +432,7 @@ export default function IdeaDetailPage({
       )}
 
       {tab === 'evidence' && (
-        <EvidencePanel projectId={projectId} idea={detail} archived={archived} />
+        <EvidencePanel projectId={projectId} idea={detail} archived={archived} focusId={evidenceId} />
       )}
       {tab === 'relations' && <LinksPanel projectId={projectId} idea={detail} archived={archived} />}
       {tab === 'history' && <HistoryTimeline projectId={projectId} ideaId={entityId} />}

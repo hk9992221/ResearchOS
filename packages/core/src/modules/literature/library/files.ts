@@ -13,6 +13,7 @@ import {
   openSync,
   readSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeSync
@@ -130,7 +131,11 @@ export class PaperFileStore {
       for (;;) {
         const read = readSync(src, buffer, 0, buffer.length, null)
         if (read === 0) break
-        writeSync(out, buffer, 0, read)
+        for (let offset = 0; offset < read;) {
+          const n = writeSync(out, buffer, offset, read - offset)
+          if (!n) throw appError(AppErrorCode.Integrity, '无法写入 PDF 副本')
+          offset += n
+        }
         hash.update(buffer.subarray(0, read))
         written += read
       }
@@ -227,7 +232,12 @@ export class PaperFileStore {
     const dir = this.paperDir(paperId)
     rmSync(path.join(dir, SOURCE_NAME), { force: true })
     rmSync(`${path.join(dir, SOURCE_NAME)}.bak`, { force: true })
-    rmSync(dir, { recursive: false, force: true })
+    try {
+      rmdirSync(dir)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY') throw error
+    }
   }
 
   move(fromPaperId: string, toPaperId: string): void {

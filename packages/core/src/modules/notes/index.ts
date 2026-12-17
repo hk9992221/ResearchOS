@@ -18,6 +18,8 @@ import {
   detachRecord,
   getNote,
   listNotes,
+  listNoteVersions,
+  readNoteVersion,
   loadNoteBody,
   noteToDto,
   promoteNote,
@@ -129,6 +131,14 @@ export class NotesModule {
 
   loadBody(noteId: string): NoteBody {
     return loadNoteBody(this.ctx, noteId)
+  }
+
+  history(noteId: string) {
+    return listNoteVersions(this.ctx, noteId)
+  }
+
+  version(noteId: string, versionId: number) {
+    return readNoteVersion(this.ctx, noteId, versionId)
   }
 
   saveBody(noteId: string, markdown: string, baseHash: string, actor: Actor = 'user'): NoteSaveResult {

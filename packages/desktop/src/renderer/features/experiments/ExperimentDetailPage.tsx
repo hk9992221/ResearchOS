@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { FlaskConical, RefreshCw } from 'lucide-react'
@@ -69,8 +69,9 @@ export default function ExperimentDetailPage({
   const queryClient = useQueryClient()
   const { projectId: currentProjectId, archived, isLoading: projectLoading } = useCurrentProject()
   const resolvedProjectId = projectId ?? currentProjectId
-  const [searchParams] = useSearchParams()
-  const [tab, setTab] = useState<DetailTab>(() => initialTab(searchParams.get('view')))
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = initialTab(searchParams.get('view'))
+  const setTab = (view: DetailTab): void => setSearchParams({ view })
   const [relinkOpen, setRelinkOpen] = useState(false)
   const [scanSelection, setScanSelection] = useState<string | null>(null)
   const { toasts, notify, dismiss } = useFeatureToasts()
@@ -87,11 +88,6 @@ export default function ExperimentDetailPage({
     [entityId]
   )
 
-  useEffect(() => {
-    const view = searchParams.get('view')
-    if (view !== null) setTab(initialTab(view))
-  }, [searchParams])
-
   const goToList = (): void => {
     const href = routeHref('experiments', { projectId: resolvedProjectId ?? undefined })
     if (href !== undefined) navigate(href)
@@ -101,11 +97,6 @@ export default function ExperimentDetailPage({
     if (resolvedProjectId === null) return
     const parsed = parseRosTarget(href)
     if (parsed === null) return
-    if (parsed.type === 'run') {
-      const runHref = routeHref('run', { projectId: resolvedProjectId, entityId: parsed.id })
-      if (runHref !== undefined) navigate(`${runHref}?experiment=${encodeURIComponent(entityId ?? '')}`)
-      return
-    }
     const target = rosHrefFor(parsed, resolvedProjectId)
     if (target !== null) navigate(target)
   }
@@ -279,10 +270,6 @@ export default function ExperimentDetailPage({
           experiment={experiment}
           archived={archived}
           onOpenReference={openReference}
-          onOpenSource={(path) => {
-            setScanSelection(path)
-            setTab('scan')
-          }}
           notify={notify}
         />
       )}
@@ -293,12 +280,9 @@ export default function ExperimentDetailPage({
           target={target}
           mode="results"
           experiment={experiment}
+          runs={detail.runs}
           archived={archived}
           onOpenReference={openReference}
-          onOpenSource={(path) => {
-            setScanSelection(path)
-            setTab('scan')
-          }}
           notify={notify}
         />
       )}

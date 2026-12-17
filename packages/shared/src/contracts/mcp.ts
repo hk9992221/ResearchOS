@@ -10,6 +10,8 @@ import type {
 } from '../types/mcp'
 import type { JobState } from '../types/common'
 
+export type CliTarget = 'codex' | 'claude'
+
 export interface McpClientCreateInput {
   name: string
   enabled?: boolean
@@ -39,6 +41,7 @@ export interface McpConfirmationFilter {
  * desktop approval path; MCP itself has list/get/cancel only.
  */
 export interface McpCommands {
+  'mcp.cli.install': { req: { target: CliTarget }; res: { script: string } }
   'mcp.status': { req: void; res: McpStatus }
   'mcp.probe': { req: void; res: McpConnectionReport }
   'mcp.retention.get': { req: void; res: { days: number } }

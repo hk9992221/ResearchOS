@@ -84,7 +84,7 @@ export class WeeklyService {
       ai: options.ai,
       logger: options.logger,
       fileSystem: options.fileSystem ?? NODE_FILE_SYSTEM,
-      skills: new SkillRegistry({
+      skills: options.skillRegistry ?? new SkillRegistry({
         settings,
         clock,
         pluginSkills: options.pluginSkills

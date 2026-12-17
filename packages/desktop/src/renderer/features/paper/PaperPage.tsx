@@ -6,7 +6,7 @@
  * forward. Structured fields save with `expectedUpdatedAt`.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 
@@ -33,12 +33,11 @@ import { useCurrentProject } from '../../app/useCurrentProject'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
-import { pushToast } from '../../state/toasts'
+import { NoteHistory } from '../notes/NoteHistory'
 import { paperApi } from './api'
 import { paperDisplay } from '../literature/model'
+import { useBodyEditor } from '../notes/useBodyEditor'
 import styles from './paper.module.css'
-
-const BODY_DEBOUNCE_MS = 600
 
 const FIELD_KEYS = [
   'summary',
@@ -58,13 +57,6 @@ const FIELD_LABEL: Readonly<Record<FieldKey, string>> = {
   contribution: 'pages.paper.field_contribution',
   limitations: 'pages.paper.field_limitations',
   understanding: 'pages.paper.field_understanding'
-}
-
-type ConflictKind = 'fields' | 'body'
-
-interface ConflictState {
-  readonly kind: ConflictKind
-  readonly message: string
 }
 
 interface RelatedProps {
@@ -154,12 +146,27 @@ export default function PaperPage({
   readonly projectId?: string
   readonly entityId?: string
 }): JSX.Element {
-  const t = useT()
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const { projectId: currentProjectId, archived } = useCurrentProject()
   const resolvedProjectId = projectId ?? currentProjectId
   const paperId = entityId ?? ''
+  return (
+    <PaperDetail
+      key={`${resolvedProjectId}:${paperId}`}
+      resolvedProjectId={resolvedProjectId}
+      paperId={paperId}
+      archived={archived}
+    />
+  )
+}
+
+function PaperDetail({ resolvedProjectId, paperId, archived }: {
+  resolvedProjectId: string | null
+  paperId: string
+  archived: boolean
+}): JSX.Element {
+  const t = useT()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
 
   const paperQuery = useQuery({
     queryKey: queryKeys.literature.paper(resolvedProjectId ?? 'none', paperId),
@@ -173,96 +180,62 @@ export default function PaperPage({
     enabled: resolvedProjectId !== null && paperId !== ''
   })
 
-  const [fields, setFields] = useState<PaperNoteFields>({ ...EMPTY_PAPER_NOTE_FIELDS })
-  const [body, setBody] = useState('')
-  const [bodyHash, setBodyHash] = useState<string | null>(null)
-  const [fieldsDirty, setFieldsDirty] = useState(false)
-  const [bodyDirty, setBodyDirty] = useState(false)
-  const [savingFields, setSavingFields] = useState(false)
-  const [savingBody, setSavingBody] = useState(false)
-  const [savedFieldsAt, setSavedFieldsAt] = useState<string | null>(null)
-  const [savedBodyAt, setSavedBodyAt] = useState<string | null>(null)
-  const [conflict, setConflict] = useState<ConflictState | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
-  const loadedKey = useRef<string | null>(null)
-
   const note: PaperNoteView | null = noteQuery.data ?? null
-  const noteKey = note === null ? '' : `${note.note.id}:${note.note.updatedAt}`
-
-  useEffect(() => {
-    if (noteQuery.data === undefined) return
-    if (fieldsDirty || bodyDirty) return
-    if (loadedKey.current === noteKey) return
-    loadedKey.current = noteKey
-    setFields(noteQuery.data?.fields ?? { ...EMPTY_PAPER_NOTE_FIELDS })
-    setBody(noteQuery.data?.bodyMd ?? '')
-    setBodyHash(noteQuery.data?.bodyHash ?? null)
-    setConflict(null)
-    setSaveError(null)
-  }, [noteQuery.data, noteKey, fieldsDirty, bodyDirty])
-
-  const saveBody = async (hash?: string): Promise<void> => {
-    if (resolvedProjectId === null || note === null) return
-    const base = hash ?? bodyHash
-    if (base === null || base === '') {
-      setSaveError(t('pages.paper.banner_save_fail'))
-      return
+  const noteDeleted = note !== null && note.note.deletedAt !== null
+  const readonly = archived || noteDeleted
+  const editor = useBodyEditor({
+    title: note?.note.title,
+    readOnly: readonly,
+    projectId: resolvedProjectId,
+    noteId: note?.note.id,
+    paperId,
+    markdown: note?.bodyMd,
+    hash: note?.bodyHash,
+    save: async (markdown, baseHash) => {
+      if (resolvedProjectId === null || !baseHash) throw new Error(t('pages.paper.banner_save_fail'))
+      return paperApi.saveBody(resolvedProjectId, paperId, markdown, baseHash)
     }
-    setSavingBody(true)
-    setSaveError(null)
-    try {
-      const saved = await paperApi.saveBody(resolvedProjectId, paperId, body, base)
-      setBodyHash(saved.fileHash)
-      setSavedBodyAt(saved.savedAt)
-      setBodyDirty(false)
-      setConflict(null)
-    } catch (cause) {
-      if (cause instanceof AppError && cause.code === AppErrorCode.Conflict) {
-        setConflict({ kind: 'body', message: cause.message })
-      } else {
-        setSaveError(cause instanceof Error ? cause.message : String(cause))
+  })
+  const structured = useBodyEditor({
+    kind: 'fields',
+    projectId: resolvedProjectId,
+    noteId: note?.note.id,
+    paperId,
+    title: note?.note.title,
+    readOnly: readonly,
+    markdown: note ? JSON.stringify(note.fields) : undefined,
+    hash: note?.note.updatedAt,
+    save: async (value, stamp, original) => {
+      if (!resolvedProjectId || !stamp) throw new Error(t('pages.paper.banner_save_fail'))
+      const next = JSON.parse(value) as PaperNoteFields
+      const write = (version: string) => paperApi.saveFields(resolvedProjectId, paperId, next, version)
+      let saved: PaperNoteView
+      try {
+        saved = await write(stamp)
+      } catch (error) {
+        // The body can advance updatedAt while the fields are still being edited.
+        if (!(error instanceof AppError) || error.code !== AppErrorCode.Conflict || !original) throw error
+        const fresh = await paperApi.note(resolvedProjectId, paperId)
+        if (fresh?.note.id !== note?.note.id || !fresh || JSON.stringify(fresh.fields) !== original) throw error
+        saved = await write(fresh.note.updatedAt)
       }
-    } finally {
-      setSavingBody(false)
+      queryClient.setQueryData<PaperNoteView | null>(['literature', resolvedProjectId, 'paperNote', paperId], (prev) => {
+        if (!prev || prev.note.id !== saved.note.id) return prev
+        if (prev.note.updatedAt > saved.note.updatedAt) return { ...prev, fields: saved.fields }
+        return saved
+      })
+      return { fileHash: saved.note.updatedAt, savedAt: saved.note.updatedAt }
     }
-  }
-
-  useEffect(() => {
-    if (!bodyDirty || conflict !== null) return
-    const timer = window.setTimeout(() => void saveBody(), BODY_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-    // The debounce is per keystroke; saveBody reads the latest body.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [body, bodyDirty, conflict])
-
-  const saveFields = async (force = false): Promise<void> => {
-    if (resolvedProjectId === null || note === null) return
-    setSavingFields(true)
-    setSaveError(null)
-    try {
-      const saved = await paperApi.saveFields(
-        resolvedProjectId,
-        paperId,
-        fields,
-        force ? undefined : note.note.updatedAt
-      )
-      setFields(saved.fields)
-      queryClient.setQueryData(['literature', resolvedProjectId, 'paperNote', paperId], saved)
-      setFieldsDirty(false)
-      setSavedFieldsAt(saved.note.updatedAt)
-      setConflict(null)
-      pushToast({ tone: 'success', title: t('pages.paper.toast_fields_saved') })
-    } catch (cause) {
-      if (cause instanceof AppError && cause.code === AppErrorCode.Conflict) {
-        setConflict({ kind: 'fields', message: cause.message })
-      } else {
-        setSaveError(cause instanceof Error ? cause.message : String(cause))
-      }
-    } finally {
-      setSavingFields(false)
-    }
-  }
+  })
+  const fields = structured.text ? JSON.parse(structured.text) as PaperNoteFields : EMPTY_PAPER_NOTE_FIELDS
+  const fieldsDirty = structured.state !== 'saved'
+  const savingFields = structured.state === 'saving'
+  const fieldsConflict = structured.conflict !== null
+  const bodyDirty = editor.state !== 'saved'
+  const savingBody = editor.state === 'saving'
+  const hasConflict = fieldsConflict || editor.conflict !== null
 
   const createNote = async (): Promise<void> => {
     if (resolvedProjectId === null) return
@@ -271,12 +244,6 @@ export default function PaperPage({
     try {
       const created = await paperApi.createNote(resolvedProjectId, paperId)
       queryClient.setQueryData(['literature', resolvedProjectId, 'paperNote', paperId], created)
-      loadedKey.current = `${created.note.id}:${created.note.updatedAt}`
-      setFields(created.fields)
-      setBody(created.bodyMd)
-      setBodyHash(created.bodyHash)
-      setFieldsDirty(false)
-      setBodyDirty(false)
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : t('pages.paper.banner_create_fail'))
     } finally {
@@ -286,24 +253,31 @@ export default function PaperPage({
 
   const reloadNote = async (): Promise<void> => {
     const fresh = await noteQuery.refetch()
-    setFields(fresh.data?.fields ?? { ...EMPTY_PAPER_NOTE_FIELDS })
-    setBody(fresh.data?.bodyMd ?? '')
-    setBodyHash(fresh.data?.bodyHash ?? null)
-    setFieldsDirty(false)
-    setBodyDirty(false)
-    setConflict(null)
+    if (fresh.isError || !fresh.data) {
+      setSaveError(fresh.error?.message ?? t('pages.paper.banner_save_fail'))
+      return
+    }
+    if (fieldsConflict) {
+      structured.acceptDisk(JSON.stringify(fresh.data.fields), fresh.data.note.updatedAt)
+    } else {
+      editor.acceptDisk(fresh.data.bodyMd, fresh.data.bodyHash ?? '')
+    }
     setSaveError(null)
   }
 
   const overwrite = async (): Promise<void> => {
-    if (conflict?.kind === 'fields') {
-      await saveFields(true)
-      return
+    if (resolvedProjectId === null) return
+    try {
+      const fresh = await paperApi.note(resolvedProjectId, paperId)
+      if (fieldsConflict && fresh && fresh.note.id === note?.note.id) {
+        await structured.overwrite(fresh.note.updatedAt)
+        return
+      }
+      if (!fresh?.bodyHash) throw new Error(t('pages.paper.banner_save_fail'))
+      await editor.overwrite(fresh.bodyHash)
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause))
     }
-    const fresh = await paperApi.note(resolvedProjectId as string, paperId)
-    const hash = fresh?.bodyHash ?? null
-    setBodyHash(hash)
-    await saveBody(hash ?? undefined)
   }
 
   if (resolvedProjectId === null || paperId === '') {
@@ -344,8 +318,6 @@ export default function PaperPage({
   const citation = [display.authors, display.year === null ? '' : String(display.year), display.venue]
     .filter((part) => part !== '')
     .join(' · ')
-  const noteDeleted = note !== null && note.note.deletedAt !== null
-  const readonly = archived || noteDeleted
   const pdfHref = routeHref('pdf', { projectId: resolvedProjectId, entityId: paperId })
 
   return (
@@ -383,7 +355,7 @@ export default function PaperPage({
           {t('pages.paper.note_deleted_message')}
         </Banner>
       )}
-      {conflict !== null && (
+      {hasConflict && (
         <Banner
           tone="warning"
           title={t('pages.paper.conflict_title')}
@@ -401,9 +373,9 @@ export default function PaperPage({
           {t('pages.paper.conflict_message')}
         </Banner>
       )}
-      {saveError !== null && conflict === null && (
+      {(saveError !== null || editor.error !== null || structured.error !== null) && (
         <Banner tone="danger" title={t('pages.paper.banner_save_fail')}>
-          {saveError}
+          {saveError ?? structured.error ?? editor.error}
         </Banner>
       )}
 
@@ -418,14 +390,14 @@ export default function PaperPage({
                   {!savingFields && fieldsDirty && (
                     <span className={styles.saveState}>{t('pages.paper.state_unsaved')}</span>
                   )}
-                  {!savingFields && !fieldsDirty && savedFieldsAt !== null && (
+                  {!savingFields && !fieldsDirty && structured.savedAt !== null && (
                     <span className={styles.saveState}>{t('pages.paper.state_saved')}</span>
                   )}
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={readonly || savingFields || !fieldsDirty}
-                    onClick={() => void saveFields()}
+                    disabled={readonly || savingFields || !fieldsDirty || fieldsConflict}
+                    onClick={() => void structured.flush()}
                   >
                     {t('pages.paper.btn_save_fields')}
                   </Button>
@@ -456,10 +428,9 @@ export default function PaperPage({
                       className={styles.textarea}
                       aria-label={t(FIELD_LABEL[field])}
                       value={fields[field]}
-                      disabled={readonly}
+                      disabled={readonly || !structured.ready}
                       onChange={(event) => {
-                        setFields((current) => ({ ...current, [field]: event.target.value }))
-                        setFieldsDirty(true)
+                        structured.change(JSON.stringify({ ...fields, [field]: event.target.value }))
                         setSaveError(null)
                       }}
                     />
@@ -474,18 +445,19 @@ export default function PaperPage({
               title={t('pages.paper.field_body')}
               actions={
                 <div className={styles.cardActions}>
+                  <NoteHistory editor={editor} readOnly={readonly} />
                   {savingBody && <span className={styles.saveState}>{t('pages.paper.state_saving')}</span>}
                   {!savingBody && bodyDirty && (
                     <span className={styles.saveState}>{t('pages.paper.state_unsaved')}</span>
                   )}
-                  {!savingBody && !bodyDirty && savedBodyAt !== null && (
+                  {!savingBody && !bodyDirty && editor.savedAt !== null && (
                     <span className={styles.saveState}>{t('pages.paper.state_saved')}</span>
                   )}
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={readonly || savingBody || !bodyDirty}
-                    onClick={() => void saveBody()}
+                    disabled={readonly || savingBody || !bodyDirty || editor.conflict !== null}
+                    onClick={() => void editor.flush()}
                   >
                     {t('pages.paper.btn_save_note')}
                   </Button>
@@ -497,13 +469,9 @@ export default function PaperPage({
                 <textarea
                   className={`${styles.textarea} ${styles.bodyTextarea}`}
                   aria-label={t('pages.paper.field_body')}
-                  value={body}
-                  disabled={readonly}
-                  onChange={(event) => {
-                    setBody(event.target.value)
-                    setBodyDirty(true)
-                    setSaveError(null)
-                  }}
+                  value={editor.text}
+                  disabled={readonly || !editor.ready}
+                  onChange={(event) => editor.change(event.target.value)}
                 />
               </label>
             </Card>

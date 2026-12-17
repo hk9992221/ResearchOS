@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 
 import type {
   AiOutput,
   ExperimentView,
+  RunSummary,
   SnapshotDetail,
   SnapshotSummary,
   TargetRef
@@ -25,7 +27,9 @@ import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { experimentsApi } from './api'
 import { ExperimentMarkdown } from './ExperimentMarkdown'
-import { formatTime, parseRosTarget, readJobFailure, type JobFailure } from './model'
+import { ResultContext } from './ResultContext'
+import { ResultSummary, RunResults } from './ResultSummary'
+import { formatTime, parseRosTarget, readJobFailure, snapshotSources, type JobFailure, type SourceHref } from './model'
 import { useJobOutcome } from './useJobOutcome'
 import styles from './experiments.module.css'
 
@@ -34,9 +38,10 @@ export interface AnalysisTabProps {
   readonly target: TargetRef
   readonly mode: 'outline' | 'results'
   readonly experiment: ExperimentView
+  readonly run?: RunSummary
+  readonly runs?: readonly RunSummary[]
   readonly archived: boolean
   readonly onOpenReference: (href: string) => void
-  readonly onOpenSource: (path: string) => void
   readonly notify: (input: {
     tone: 'success' | 'error' | 'warning' | 'info'
     title: string
@@ -63,9 +68,10 @@ export function AnalysisTab({
   target,
   mode,
   experiment,
+  run,
+  runs,
   archived,
   onOpenReference,
-  onOpenSource,
   notify
 }: AnalysisTabProps): JSX.Element {
   const t = useT()
@@ -145,8 +151,9 @@ export function AnalysisTab({
   }
 
   const detail = detailQuery.data
+  const sourceHref = useMemo(() => snapshotSources(detail, experiment.id), [detail, experiment.id])
   const analysis = detail?.aiAnalysis ?? null
-  const outputId = analysis?.aiOutputId ?? null
+  const outputId = analysis?.aiOutputId || null
 
   const toggleEdit = (): void => {
     if (editing) {
@@ -204,7 +211,7 @@ export function AnalysisTab({
   const aiAvailable = availability.data?.available === true
   const title = mode === 'outline'
     ? t('pages.experiments.tab_outline')
-    : t('pages.experiments.tab_results')
+    : t('pages.experiments.snapshot_ai_section')
   const emptyTitle = mode === 'outline'
     ? t('pages.experiments.outline_empty_title')
     : t('pages.experiments.results_empty_title')
@@ -273,6 +280,31 @@ export function AnalysisTab({
 
   return (
     <div className={styles.panel}>
+      {mode === 'results' && (
+        <>
+          {listQuery.isSuccess && (current === null || detail !== undefined) && (
+            <>
+              <ResultSummary
+                projectId={projectId}
+                target={target}
+                experiment={experiment}
+                run={run}
+                snapshot={detail ?? null}
+                sourceHref={sourceHref}
+              />
+              {runs !== undefined && (
+                <RunResults
+                  projectId={projectId}
+                  experimentId={experiment.id}
+                  captured={detail?.aiAnalysis?.config.comparison}
+                  runs={runs}
+                />
+              )}
+            </>
+          )}
+          <ResultContext projectId={projectId} target={target} />
+        </>
+      )}
       <Card
         title={title}
         actions={
@@ -306,7 +338,7 @@ export function AnalysisTab({
           {!aiAvailable && !availability.isPending && (
             <p className={styles.reason}>{t('pages.experiments.err_ai_unavailable')}</p>
           )}
-          <p className={styles.reason}>{t('pages.experiments.outline_desc')}</p>
+          {mode === 'outline' && <p className={styles.reason}>{t('pages.experiments.outline_desc')}</p>}
 
           {failure !== null && (
             <Banner tone="danger" title={t('pages.experiments.banner_ai_failed')}>
@@ -358,7 +390,7 @@ export function AnalysisTab({
           onEditText={setEditText}
           onSave={() => void saveDraft()}
           onOpenReference={onOpenReference}
-          onOpenSource={onOpenSource}
+          sourceHref={sourceHref}
         />
       )}
 
@@ -385,7 +417,7 @@ function AnalysisDetail({
   onEditText,
   onSave,
   onOpenReference,
-  onOpenSource
+  sourceHref
 }: {
   readonly detail: SnapshotDetail
   readonly summary: SnapshotSummary | null
@@ -395,7 +427,7 @@ function AnalysisDetail({
   readonly onEditText: (text: string) => void
   readonly onSave: () => void
   readonly onOpenReference: (href: string) => void
-  readonly onOpenSource: (path: string) => void
+  readonly sourceHref: SourceHref
 }): JSX.Element {
   const t = useT()
   const analysis = detail.aiAnalysis
@@ -455,17 +487,17 @@ function AnalysisDetail({
                 </div>
                 {section.sources.length > 0 && (
                   <div className={styles.sectionSources}>
-                    {section.sources.map((source) => (
-                      <button
-                        key={`${source.path}-${source.sha256 ?? ''}`}
-                        type="button"
-                        className={styles.sourceButton}
-                        title={source.sha256}
-                        onClick={() => onOpenSource(source.path)}
-                      >
-                        {source.path}
-                      </button>
-                    ))}
+                    {section.sources.map((source) => {
+                      const href = sourceHref(source)
+                      const key = `${source.path}-${source.sha256 ?? ''}`
+                      return href === undefined ? (
+                        <span key={key} className={styles.mono} title={source.sha256}>{source.path}</span>
+                      ) : (
+                        <Link key={key} className={styles.sourceButton} title={source.sha256} to={href}>
+                          {source.path}
+                        </Link>
+                      )
+                    })}
                   </div>
                 )}
               </div>

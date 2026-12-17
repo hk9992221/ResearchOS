@@ -203,6 +203,12 @@ export class PluginService {
     return this.store.list().map(toPluginInfo)
   }
 
+  runningIds(): string[] {
+    return this.store.list()
+      .filter((record) => record.enabled && this.runtime.isRunning(record.id))
+      .map((record) => record.id)
+  }
+
   get(pluginId: string): PluginInfo {
     return toPluginInfo(this.store.require(pluginId))
   }

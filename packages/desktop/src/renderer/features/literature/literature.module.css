@@ -19,6 +19,7 @@
 }
 
 .tabPanel {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -107,6 +108,7 @@
 }
 
 .batchRow {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -116,6 +118,132 @@
 .mono {
   font-family: var(--font-mono);
   font-size: var(--text-caption-size);
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--component-gap);
+  max-width: 65vw;
+}
+
+.libraryGrid {
+  display: grid;
+  grid-template-columns: clamp(190px, 20%, 280px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.folders {
+  position: sticky;
+  top: var(--space-3);
+  min-width: 0;
+  border-inline-end: var(--border-width) solid var(--border-default);
+  padding-inline-end: var(--space-3);
+}
+
+.folderBar, .folderRow, .folderButton, .scope, .folderActions {
+  display: flex;
+  align-items: center;
+}
+
+.folderBar {
+  padding: var(--space-1) 0 var(--space-2) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.folderBar strong {
+  margin-inline-end: auto;
+}
+
+.folderList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  max-height: calc(100vh - 260px);
+  min-height: 120px;
+  overflow: auto;
+}
+
+.scope, .folderButton {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  border: 0;
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-body-size);
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.scope, .folderRow {
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+
+.folderRow:hover, .scope:hover {
+  background: var(--bg-hover);
+}
+
+.folderRow[data-active='true'], .scope[aria-pressed='true'], .folderRow[data-drop='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent-default);
+}
+
+.folderRow[data-drop='true'] {
+  box-shadow: inset 0 0 0 1px var(--accent-default);
+}
+
+.folderRow > button:first-child, .leaf {
+  width: 22px;
+  flex: none;
+}
+
+.folderButton {
+  padding-inline-start: 2px;
+}
+
+.folderButton svg {
+  flex: none;
+}
+
+.folderButton span, .paperFolders {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.folderButton small {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.paperFolders {
+  max-width: min(33vw, 440px);
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.folderActions {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.failedFile {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 940px) {
+  .libraryGrid { grid-template-columns: minmax(0, 1fr); }
+  .folders { position: static; border-inline-end: 0; padding-inline-end: 0; }
+  .folderList { max-height: 190px; min-height: 0; }
 }
 
 /* ----------------------------------------------------------- import */

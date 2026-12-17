@@ -217,6 +217,7 @@ export interface WeeklyServiceOptions {
   /** Test seam for permission/disk failures (default: node:fs). */
   fileSystem?: WeeklyFileSystem
   logger?: WeeklyLog
+  skillRegistry?: SkillRegistry
   pluginSkills?: WeeklySkill[]
 }
 

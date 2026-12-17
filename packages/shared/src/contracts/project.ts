@@ -137,6 +137,20 @@ export interface ActivityPage {
 
 /* --------------------------------------------------------------- dashboard */
 
+interface DashboardWorkItem {
+  id: EntityId
+  title: string
+  updatedAt: IsoDateTime
+}
+
+/** Small per-project lists, merged across the workspace by the home page. */
+export interface DashboardResume {
+  notes: DashboardWorkItem[]
+  ideas: DashboardWorkItem[]
+  runs: Array<DashboardWorkItem & { experimentId: EntityId; experimentTitle: string }>
+  tasks: Array<{ id: EntityId; title: string; deadline: string }>
+}
+
 export interface DashboardProjectCard {
   project: Project
   stats: ProjectStats
@@ -144,6 +158,8 @@ export interface DashboardProjectCard {
   archived: boolean
   /** Statistics could not be read inside the per-project budget. */
   degraded: boolean
+  /** Omitted on archived or unavailable projects. */
+  resume?: DashboardResume
 }
 
 export interface DashboardTotals {

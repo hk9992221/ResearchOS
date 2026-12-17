@@ -50,6 +50,7 @@ const TABLES: Readonly<Record<string, string>> = {
   note: 'notes',
   idea: 'ideas',
   experiment: 'experiments',
+  run: 'runs',
   task: 'tasks',
   db_record: 'db_records',
   evidence: 'evidence'
@@ -721,13 +722,19 @@ export class ContextGraphService {
       if (note.body.includes(token) || (target.type === 'note' && note.id === target.id)) ids.add(note.paperId)
     }
     if (ideas.length > 0) {
+      const ideaIds = ideas.map((idea) => idea.id)
+      const placeholders = ideaIds.map(() => '?').join(',')
       const rows = db
         .prepare(
           `SELECT DISTINCT source_id FROM evidence
             WHERE deleted_at IS NULL AND source_type = 'paper'
-              AND idea_id IN (${ideas.map(() => '?').join(',')})`
+              AND idea_id IN (${placeholders})
+           UNION SELECT dst_id FROM entity_relations
+            WHERE src_type = 'idea' AND dst_type = 'paper' AND src_id IN (${placeholders})
+           UNION SELECT src_id FROM entity_relations
+            WHERE dst_type = 'idea' AND src_type = 'paper' AND dst_id IN (${placeholders})`
         )
-        .all(...ideas.map((idea) => idea.id)) as Array<{ source_id: string }>
+        .all(...ideaIds, ...ideaIds, ...ideaIds) as Array<{ source_id: string }>
       for (const row of rows) ids.add(row.source_id)
     }
     const items: ContextPaperItem[] = []

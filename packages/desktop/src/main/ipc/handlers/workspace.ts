@@ -20,7 +20,7 @@ import { appError } from '@researchos/core/errors'
 import { WorkspaceManager } from '@researchos/core/workspace/index'
 import { dbFilesSize, dirSize, diskSpace } from '@researchos/core/workspace/disk'
 import { readMarker } from '@researchos/core/workspace/marker'
-import { WorkspaceService, migrationErrorKind } from '@researchos/core/workspace/migration'
+import { WorkspaceService, migrationErrorKind, type MigrationJob } from '@researchos/core/workspace/migration'
 import { workspaceValidators } from '@researchos/core/validation/workspace'
 
 import type { CommandRouter } from '../router'
@@ -42,6 +42,8 @@ export interface WorkspaceHandlerDeps {
   createManager?: (root: string) => WorkspaceManager
   /** Defaults to `WorkspaceManager.open`. */
   openManager?: (root: string) => WorkspaceManager
+  beforeMigrationClose?: () => void | Promise<void>
+  afterMigrationReopen?: () => void | Promise<void>
   /** Fires after a successful migration commit + reopen (oldRoot, newRoot). */
   onMoved?: (oldRoot: string, newRoot: string) => void | Promise<void>
 }
@@ -263,40 +265,35 @@ export function registerWorkspaceHandlers(router: CommandRouter, deps: Workspace
     return toSharedConfig(next)
   }
 
-  let plannedService: WorkspaceService | null = null
-  const plannedIds = new Map<string, string>()
+  let activeMigration: MigrationJob | null = null
   const migrations = new Map<string, MigrationTrack>()
 
-  const migrationService = (manager: WorkspaceManager): WorkspaceService => {
-    if (plannedService === null) {
-      plannedService = new WorkspaceService(manager, {
-        ...(deps.onMoved === undefined ? {} : { onMoved: deps.onMoved })
+  const checkIdle = (): void => {
+    if (activeMigration !== null) {
+      throw appError(AppErrorCode.Conflict, 'workspace: migration in progress', {
+        details: { kind: 'WORKSPACE_BUSY' }
       })
     }
-    return plannedService
   }
 
-  const ensurePlan = (manager: WorkspaceManager, targetRoot: string): { service: WorkspaceService; planId: string } => {
-    const service = migrationService(manager)
-    const existing = plannedIds.get(targetRoot)
-    if (existing !== undefined) return { service, planId: existing }
+  // A preview owns no reservation. Always recheck the target and free space at start.
+  const prepareMigration = (manager: WorkspaceManager, targetRoot: string) => {
+    checkIdle()
+    const service = new WorkspaceService(manager, {
+      beforeClose: deps.beforeMigrationClose,
+      afterReopen: deps.afterMigrationReopen,
+      onMoved: async (oldRoot, newRoot) => {
+        persistRoot(newRoot)
+        await deps.onMoved?.(oldRoot, newRoot)
+      }
+    })
     const plan = service.planMigration({
       newRoot: targetRoot,
       includeExports: true,
       keepSource: true,
       verify: 'fast'
     })
-    plannedIds.set(targetRoot, plan.id)
-    migrations.set(plan.id, {
-      state: 'queued',
-      currentStep: 'probe',
-      processedBytes: 0,
-      totalBytes: plan.bytes,
-      error: null,
-      startedAt: null,
-      finishedAt: null
-    })
-    return { service, planId: plan.id }
+    return { service, plan }
   }
 
   const requireManager = (channel: string): WorkspaceManager => {
@@ -314,6 +311,7 @@ export function registerWorkspaceHandlers(router: CommandRouter, deps: Workspace
   )
 
   router.registerHandler('workspace.create', workspaceValidators['workspace.create'], (request) => {
+    checkIdle()
     const root = path.resolve(request.root)
     const previous = deps.getManager()
     const manager = createManager(root)
@@ -325,25 +323,23 @@ export function registerWorkspaceHandlers(router: CommandRouter, deps: Workspace
   })
 
   router.registerHandler('workspace.open', workspaceValidators['workspace.open'], (request) => {
+    checkIdle()
     const root = path.resolve(request.root)
     const previous = deps.getManager()
     const manager = openManager(root)
     if (previous !== null && previous !== manager && previous.isOpen) previous.close()
     deps.setManager(manager)
-    plannedService = null
-    plannedIds.clear()
     trackedOpen.clear()
     persistRoot(manager.root)
     return statusOf(manager)
   })
 
   router.registerHandler('workspace.close', workspaceValidators['workspace.close'], () => {
+    checkIdle()
     const manager = deps.getManager()
     if (manager !== null && manager.isOpen) manager.close()
     deps.setManager(null)
     trackedOpen.clear()
-    plannedService = null
-    plannedIds.clear()
     return closedStatus()
   })
 
@@ -365,9 +361,9 @@ export function registerWorkspaceHandlers(router: CommandRouter, deps: Workspace
   router.registerHandler('workspace.migrate.plan', workspaceValidators['workspace.migrate.plan'], (request) => {
     const manager = requireManager('workspace.migrate.plan')
     const targetRoot = path.resolve(request.targetRoot)
-    const { planId } = ensurePlan(manager, targetRoot)
+    const { plan } = prepareMigration(manager, targetRoot)
     const space = diskSpace(existingAncestor(targetRoot))
-    const requiredBytes = migrations.get(planId)?.totalBytes ?? 0
+    const requiredBytes = plan.bytes
     const items = planItems(manager.root)
     const required = requiredBytes + Math.ceil(requiredBytes / 10)
     const shared: MigratePlan = {
@@ -385,45 +381,40 @@ export function registerWorkspaceHandlers(router: CommandRouter, deps: Workspace
   router.registerHandler('workspace.migrate.start', workspaceValidators['workspace.migrate.start'], (request) => {
     const manager = requireManager('workspace.migrate.start')
     const targetRoot = path.resolve(request.targetRoot)
-    const { service, planId } = ensurePlan(manager, targetRoot)
-    const track = migrations.get(planId)
-    if (track === undefined) {
-      throw appError(AppErrorCode.NotFound, `workspace.migrate.start: unknown plan ${planId}`, {
-        details: { jobId: planId }
-      })
+    const { service, plan } = prepareMigration(manager, targetRoot)
+    const track: MigrationTrack = {
+      state: 'running',
+      currentStep: 'probe',
+      processedBytes: 0,
+      totalBytes: plan.bytes,
+      error: null,
+      startedAt: isoTimestamp(),
+      finishedAt: null
     }
-    const job = service.migrate(planId)
-    track.state = 'running'
-    track.startedAt = isoTimestamp()
+    const job = service.migrate(plan.id)
+    activeMigration = job
+    migrations.set(plan.id, track)
     job.subscribe((progress) => {
-      const current = migrations.get(planId)
-      if (current === undefined) return
-      current.currentStep = progress.current ?? progress.phase
-      current.processedBytes = progress.bytesDone
-      current.totalBytes = progress.bytesTotal
+      track.currentStep = progress.current ?? progress.phase
+      track.processedBytes = progress.bytesDone
+      track.totalBytes = progress.bytesTotal
     })
     void job.done.then(
       () => {
-        const current = migrations.get(planId)
-        if (current === undefined) return
-        current.state = 'succeeded'
-        current.finishedAt = isoTimestamp()
-        current.processedBytes = current.totalBytes
-        current.currentStep = 'done'
-        plannedIds.delete(targetRoot)
-        const moved = deps.getManager()
-        if (moved !== null && moved.isOpen) persistRoot(moved.root)
+        activeMigration = null
+        track.state = 'succeeded'
+        track.finishedAt = isoTimestamp()
+        track.processedBytes = track.totalBytes
+        track.currentStep = 'done'
       },
       (error: unknown) => {
-        const current = migrations.get(planId)
-        if (current === undefined) return
-        const kind = migrationErrorKind(error)
-        current.state = kind === 'CANCELLED' ? 'cancelled' : 'failed'
-        current.finishedAt = isoTimestamp()
-        current.error = error instanceof Error ? error.message : String(error)
+        activeMigration = null
+        track.state = migrationErrorKind(error) === 'CANCELLED' ? 'cancelled' : 'failed'
+        track.finishedAt = isoTimestamp()
+        track.error = error instanceof Error ? error.message : String(error)
       }
     )
-    return { jobId: planId } satisfies JobRef
+    return { jobId: plan.id } satisfies JobRef
   })
 
   router.registerHandler('workspace.migrate.progress', workspaceValidators['workspace.migrate.progress'], (request) => {
@@ -452,12 +443,7 @@ export function registerWorkspaceHandlers(router: CommandRouter, deps: Workspace
         details: { jobId: request.jobId }
       })
     }
-    // Cancelling an unknown or finished job is a no-op in the core service.
-    plannedService?.cancelMigration(request.jobId)
-    if (track.state === 'queued') {
-      track.state = 'cancelled'
-      track.finishedAt = isoTimestamp()
-    }
+    if (activeMigration?.planId === request.jobId) activeMigration.cancel()
   })
 
   /* -------------------------------------------------------------- projects */

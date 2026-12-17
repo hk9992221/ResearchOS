@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 
 import type { TargetRef } from '@researchos/shared'
 
@@ -41,7 +42,7 @@ export function SnapshotsTab({
   onOpenReference
 }: SnapshotsTabProps): JSX.Element {
   const t = useT()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
   const [selection, setSelection] = useState<readonly string[]>([])
   const [compareOpen, setCompareOpen] = useState(false)
 
@@ -51,13 +52,16 @@ export function SnapshotsTab({
   })
 
   const snapshots = listQuery.data ?? []
-  const current = snapshots.find((snapshot) => snapshot.id === selectedId) ?? snapshots[0] ?? null
+  const selectedId = searchParams.get('snapshot') || snapshots[0]?.id
 
   const detailQuery = useQuery({
-    queryKey: ['experiments', projectId, 'snapshot', current?.id ?? 'none'],
-    queryFn: () => experimentsApi.snapshot(projectId, current?.id as string),
-    enabled: current !== null
+    queryKey: ['experiments', projectId, 'snapshot', selectedId ?? 'none'],
+    queryFn: () => experimentsApi.snapshot(projectId, selectedId as string),
+    enabled: selectedId !== undefined
   })
+  const detail = detailQuery.data
+  const matches = detail !== undefined && detail.id === selectedId &&
+    detail.targetType === target.kind && detail.targetId === target.id
 
   const toggleSelection = (id: string): void => {
     setSelection((currentSelection) => {
@@ -82,7 +86,7 @@ export function SnapshotsTab({
     )
   }
 
-  if (snapshots.length === 0) {
+  if (selectedId === undefined) {
     return (
       <EmptyState
         title={t('pages.experiments.history_empty_title')}
@@ -111,7 +115,7 @@ export function SnapshotsTab({
             key={snapshot.id}
             className={[
               styles.snapshotRow,
-              snapshot.id === current?.id ? styles.snapshotRowActive : ''
+              snapshot.id === selectedId ? styles.snapshotRowActive : ''
             ].join(' ')}
           >
             <input
@@ -123,7 +127,14 @@ export function SnapshotsTab({
             <button
               type="button"
               className={styles.crumbLink}
-              onClick={() => setSelectedId(snapshot.id)}
+              aria-pressed={snapshot.id === selectedId}
+              onClick={() => {
+                const next = new URLSearchParams(searchParams)
+                next.set('view', 'snapshots')
+                next.set('snapshot', snapshot.id)
+                next.delete('source')
+                setSearchParams(next)
+              }}
             >
               <span className={styles.cellStack}>
                 <span>
@@ -146,8 +157,8 @@ export function SnapshotsTab({
         ))}
       </div>
 
-      {current !== null && detailQuery.isPending && <Skeleton rows={6} />}
-      {current !== null && detailQuery.isError && (
+      {detailQuery.isPending && <Skeleton rows={6} />}
+      {(detailQuery.isError || (detailQuery.isSuccess && !matches)) && (
         <ErrorState
           title={t('pages.experiments.toast_history_failed')}
           message={detailQuery.error instanceof Error ? detailQuery.error.message : undefined}
@@ -155,9 +166,13 @@ export function SnapshotsTab({
           retryLabel={t('pages.experiments.btn_refresh')}
         />
       )}
-      {detailQuery.data !== undefined && (
+      {matches && (
         <Card>
-          <SnapshotDetailPanel detail={detailQuery.data} onOpenReference={onOpenReference} />
+          <SnapshotDetailPanel
+            detail={detail}
+            sourcePath={searchParams.get('source')}
+            onOpenReference={onOpenReference}
+          />
         </Card>
       )}
 

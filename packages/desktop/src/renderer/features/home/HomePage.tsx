@@ -35,11 +35,12 @@ import {
 } from '../../design/components'
 import { useI18n, useT, type Translations } from '../../i18n'
 import { iconFor } from '../../app/icons'
-import { isBridgeUnavailable } from '../../lib/ipc'
+import { ipc, isBridgeUnavailable } from '../../lib/ipc'
 import { routeHref } from '../../routes'
 import { useShellStore } from '../../state/shell'
 import { DASHBOARD_FEED, homeApi } from './api'
 import { activityHref, activityIcon, relativeTime } from './format'
+import { WorkCards } from './WorkCards'
 import styles from './home.module.css'
 
 const DASHBOARD_KEY = ['projects', 'dashboard'] as const
@@ -50,8 +51,8 @@ interface KnownCard {
 }
 
 /**
- * Home is the workspace workspace dashboard: the statistics strip, the
- * project cards and the merged cross-project feed. The query lives under the
+ * Home combines recent work, the statistics strip, project cards and a
+ * merged cross-project feed. The query lives under the
  * `['projects']` root so any project write invalidates it together with the
  * list.
  */
@@ -72,9 +73,28 @@ export default function HomePage(): JSX.Element {
 
   const query = useQuery({
     queryKey: DASHBOARD_KEY,
-    queryFn: () => homeApi.dashboard()
+    queryFn: () => homeApi.dashboard(),
+    // Recheck the main process cache when coming back from an editor.
+    staleTime: 0
   })
   const snapshot: DashboardSnapshot | undefined = query.data
+
+  // An editor can finish saving after Home has mounted. Project changes are
+  // already handled by the shell; coalesce the other events from one write.
+  useEffect(() => {
+    let timer: number | undefined
+    const off = ipc.on('entity.changed', ({ entityType }) => {
+      if (entityType === 'project') return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: DASHBOARD_KEY })
+      }, 100)
+    })
+    return () => {
+      off()
+      window.clearTimeout(timer)
+    }
+  }, [queryClient])
 
   // Until a degraded card recovers, its last known numbers stay on screen:
   // the domain returns zero statistics for a degraded project, and showing
@@ -265,6 +285,8 @@ export default function HomePage(): JSX.Element {
           {refreshError}
         </Banner>
       )}
+
+      <WorkCards snapshot={snapshot} />
 
       <div className={styles.stats}>
         <Stat icon={FolderOpen} label={t('shell.home.stat_active')} value={snapshot.totals.active} />

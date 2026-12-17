@@ -61,6 +61,14 @@ export function registerNotesHandlers(router: CommandRouter, deps: NotesHandlerD
     deps.notes(request.projectId).loadBody(request.noteId)
   )
 
+  register(router, 'notes.history.list', notesSchemas.noteIdSchema, (request) =>
+    deps.notes(request.projectId).history(request.noteId)
+  )
+
+  register(router, 'notes.history.get', notesSchemas.noteVersionSchema, (request) =>
+    deps.notes(request.projectId).version(request.noteId, request.versionId)
+  )
+
   register(router, 'notes.create', notesSchemas.noteCreateSchema, (request) => {
     requireWritable(deps, request.projectId)
     return deps.notes(request.projectId).createNote({

@@ -243,12 +243,19 @@ export class WorkspaceManager {
     return this.projects.size
   }
 
+  /** Resolve an activity against open handles without disturbing the LRU. */
+  projectIdForConnection(db: ProjectHandle['db']): string | undefined {
+    for (const [id, handle] of this.projects) if (handle.db === db) return id
+    return undefined
+  }
+
   /**
    * Opens (and caches) the project database, migrating it on first open. The
    * cache holds at most `maxOpenProjects` (default 8) handles and evicts the
    * least recently used one, closing its connection.
    */
   project(projectId: string): ProjectHandle {
+    if (!this.isOpen) throw appError(AppErrorCode.NotWorkspace, 'workspace is closed')
     if (!isValidId(projectId)) {
       throw appError(AppErrorCode.BadEntityId, `workspace: invalid project id ${JSON.stringify(projectId)}`)
     }

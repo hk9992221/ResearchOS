@@ -69,8 +69,9 @@ export function assertModeAllows(definition: ToolDefinition<never> | ToolDefinit
 export const ARCHIVED_GATE_EXEMPT: Readonly<Record<string, true>> = {
   project_unarchive: true,
   project_delete: true,
-  // Produces a read-only bundle; the catalog marks it allowArchived.
-  project_export: true
+  // Saving exports leaves the archived project unchanged.
+  project_export: true,
+  paper_save_bibtex: true
 }
 
 export function isArchivedGateExempt(toolName: string): boolean {

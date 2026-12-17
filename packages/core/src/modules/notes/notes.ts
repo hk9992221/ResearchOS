@@ -300,6 +300,14 @@ export function saveNoteBody(
         expected_hash: baseHash
       })
     }
+    if (file !== null && disk.body !== markdown) {
+      ctx.db.prepare('INSERT INTO note_versions(note_id, markdown, saved_at) VALUES (?, ?, ?)')
+        .run(noteId, disk.body, file.stat.mtime)
+      ctx.db.prepare(
+        `DELETE FROM note_versions WHERE note_id = ? AND id IN
+          (SELECT id FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT -1 OFFSET 10)`
+      ).run(noteId, noteId)
+    }
     const stat = writeNoteFile(ctx, noteId, submitted, actor)
     const after = loadNoteRow(ctx, noteId)
     return {
@@ -309,6 +317,22 @@ export function saveNoteBody(
       savedAt: after?.updatedAt ?? nowStamp(ctx)
     }
   })
+}
+
+export function listNoteVersions(ctx: NotesContext, noteId: string) {
+  requireNoteRow(ctx, noteId)
+  return ctx.db.prepare(
+    `SELECT id, saved_at AS savedAt, substr(markdown,1,100) AS preview
+       FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 10`
+  ).all(noteId) as Array<{ id: number; savedAt: string; preview: string }>
+}
+
+export function readNoteVersion(ctx: NotesContext, noteId: string, versionId: number) {
+  requireNoteRow(ctx, noteId)
+  const result = ctx.db.prepare('SELECT markdown FROM note_versions WHERE note_id = ? AND id = ?')
+    .get(noteId, versionId) as { markdown: string } | undefined
+  if (!result) throw notFound('note version not found')
+  return result
 }
 
 export function deleteNote(ctx: NotesContext, noteId: string, actor: Actor = 'user'): { deleted: boolean } {

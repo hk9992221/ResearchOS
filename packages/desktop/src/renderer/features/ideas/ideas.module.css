@@ -746,3 +746,7 @@
     grid-template-columns: 1fr;
   }
 }
+.evidenceCard[data-focused='true'] {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}

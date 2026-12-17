@@ -1,14 +1,16 @@
 import type { SnapshotDetail } from '@researchos/shared'
 
-import { Badge, Card, EmptyState, Rows, Row } from '../../design/components'
+import { Badge, Card, Rows, Row } from '../../design/components'
 import { useT } from '../../i18n'
 import { formatBytes } from '../../lib/bytes'
 import { ExperimentMarkdown } from './ExperimentMarkdown'
+import { CapturedParams, MetricTable } from './ResultSummary'
 import { formatTime, shortSha } from './model'
 import styles from './experiments.module.css'
 
 export interface SnapshotDetailPanelProps {
   readonly detail: SnapshotDetail
+  readonly sourcePath?: string | null
   readonly onOpenReference: (href: string) => void
 }
 
@@ -19,10 +21,15 @@ export interface SnapshotDetailPanelProps {
  */
 export function SnapshotDetailPanel({
   detail,
+  sourcePath,
   onOpenReference
 }: SnapshotDetailPanelProps): JSX.Element {
   const t = useT()
   const analysis = detail.aiAnalysis
+  const selected = sourcePath ? detail.fileManifest.find((entry) => entry.path === sourcePath) : undefined
+  const entries = selected
+    ? [selected, ...detail.fileManifest.filter((entry) => entry !== selected)]
+    : detail.fileManifest
 
   return (
     <div className={styles.stack}>
@@ -43,8 +50,12 @@ export function SnapshotDetailPanel({
           <p className={styles.muted}>{t('pages.experiments.value_none')}</p>
         ) : (
           <div className={styles.manifest}>
-            {detail.fileManifest.slice(0, 2000).map((entry) => (
-              <span key={entry.path}>
+            {entries.slice(0, 2000).map((entry) => (
+              <span
+                key={entry.path}
+                title={entry.sha256 ?? undefined}
+                aria-current={entry === selected ? 'true' : undefined}
+              >
                 {entry.path} · {entry.kind} · {formatBytes(entry.size, t)} ·{' '}
                 {entry.sha256 === null
                   ? t('pages.experiments.file_hash_skipped', { reason: entry.hashSkipped ?? '—' })
@@ -69,28 +80,8 @@ export function SnapshotDetailPanel({
       </Card>
 
       <Card title={t('pages.experiments.metrics_title')}>
-        {detail.metrics.metrics.length === 0 ? (
-          <EmptyState
-            title={t('pages.experiments.metrics_empty_title')}
-            description={t('pages.experiments.metrics_empty_reason')}
-            compact
-          />
-        ) : (
-          <Rows>
-            {detail.metrics.metrics.map((metric) => (
-              <Row
-                key={`${metric.key}-${metric.source.path}-${metric.source.line ?? 0}`}
-                label={metric.label || metric.key}
-                value={
-                  <span className={styles.mono}>
-                    {metric.raw}
-                    {metric.unit === null ? '' : ` ${metric.unit}`}
-                  </span>
-                }
-              />
-            ))}
-          </Rows>
-        )}
+        <CapturedParams params={analysis?.config.runParams} />
+        <MetricTable key={detail.id} data={detail.metrics} />
       </Card>
 
       <Card title={t('pages.experiments.snapshot_ai_section')}>

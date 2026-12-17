@@ -174,7 +174,7 @@ export async function syncCheck(ctx: LiteratureContext, scope: SyncScope): Promi
       cause: error
     })
   }
-  const papers = scopePapers(ctx, scope)
+  const papers = scopePapers(ctx, scope).filter(({ row }) => row.zoteroLibraryId !== 'local')
   const items: SyncItem[] = []
   for (const paper of papers) {
     items.push(await compareOne(ctx, reader, paper.row))
@@ -365,7 +365,7 @@ export async function refreshMetadata(
       cause: error
     })
   }
-  const papers = scopePapers(ctx, scope)
+  const papers = scopePapers(ctx, scope).filter(({ row }) => row.zoteroLibraryId !== 'local')
   const result: MetadataRefreshReport = {
     updated: [],
     missing: [],

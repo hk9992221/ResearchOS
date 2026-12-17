@@ -79,6 +79,7 @@ function validator<T>(schema: z.ZodType<T>): CommandValidator<T> {
 export const mcpValidators: {
   [C in keyof McpCommands]: CommandValidator<McpCommands[C]['req']>
 } = {
+  'mcp.cli.install': validator(z.strictObject({ target: z.enum(['codex', 'claude']) })),
   'mcp.status': noPayload,
   'mcp.probe': noPayload,
   'mcp.retention.get': noPayload,

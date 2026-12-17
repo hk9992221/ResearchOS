@@ -271,6 +271,7 @@ export interface IdeaCommands {
   }
 
   'ideas.evidence.list': { req: EvidenceListQuery; res: EvidencePage }
+  'ideas.evidence.get': { req: { projectId: string; evidenceId: string }; res: EvidenceView }
   'ideas.evidence.create': { req: EvidenceCreateInput; res: EvidenceView }
   'ideas.evidence.update': {
     req: { projectId: string; evidenceId: string; patch: EvidencePatch; expectedUpdatedAt?: IsoDateTime }

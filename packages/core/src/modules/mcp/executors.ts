@@ -6,10 +6,7 @@
  * requested → approved → executing → executed|failed CAS, so a double click or
  * a restart cannot execute a destructive action twice.
  *
- * The seven executor names are frozen. `trash_empty` is implemented here on the
- * W1 foundation services; the other six delegate to the owning module service
- * through the injected effects (project/literature/ideas/weekly/kanban/export),
- * so this file stays a dispatcher rather than a second business layer.
+ * The trash executor lives here. Each other effect delegates to the owning module.
  */
 import type { JsonObject, McpConfirmation } from '@researchos/shared'
 import { AppErrorCode, isAppError } from '@researchos/shared'
@@ -27,6 +24,7 @@ export const CONFIRMATION_TOOLS = [
   'project_delete',
   'trash_empty',
   'paper_sync_apply',
+  'paper_folder_delete',
   'evidence_confirm',
   'report_confirm',
   'column_delete',
@@ -47,10 +45,11 @@ export type ConfirmationEffect = (
 
 export type ConfirmationEffectMap = Partial<Record<ConfirmationTool, ConfirmationEffect>>
 
-/** The six effects owned by other modules; wired by W17. */
+/** Effects supplied by domain modules. */
 export interface DomainConfirmationEffects {
   projectDelete?: ConfirmationEffect
   paperSyncApply?: ConfirmationEffect
+  paperFolderDelete?: ConfirmationEffect
   evidenceConfirm?: ConfirmationEffect
   reportConfirm?: ConfirmationEffect
   columnDelete?: ConfirmationEffect
@@ -141,7 +140,7 @@ export function createTrashEmptyExecutor(deps: TrashEmptyExecutorDeps): Confirma
   }
 }
 
-/** Assembles the seven-name registry from the trash effect plus domain ones. */
+/** Combine built-in and domain confirmation handlers. */
 export function createConfirmationEffects(
   trashEmpty: ConfirmationEffect,
   domain: DomainConfirmationEffects = {}
@@ -149,6 +148,7 @@ export function createConfirmationEffects(
   const effects: ConfirmationEffectMap = { trash_empty: trashEmpty }
   if (domain.projectDelete !== undefined) effects.project_delete = domain.projectDelete
   if (domain.paperSyncApply !== undefined) effects.paper_sync_apply = domain.paperSyncApply
+  if (domain.paperFolderDelete !== undefined) effects.paper_folder_delete = domain.paperFolderDelete
   if (domain.evidenceConfirm !== undefined) effects.evidence_confirm = domain.evidenceConfirm
   if (domain.reportConfirm !== undefined) effects.report_confirm = domain.reportConfirm
   if (domain.columnDelete !== undefined) effects.column_delete = domain.columnDelete

@@ -51,6 +51,7 @@ const importSelection = z.discriminatedUnion('kind', [
   z
     .strictObject({
       kind: z.literal('items'),
+      folderId: id.optional(),
       libraryId,
       itemKeys: z.array(z.string().min(1)).min(1)
     })
@@ -58,6 +59,7 @@ const importSelection = z.discriminatedUnion('kind', [
   z
     .strictObject({
       kind: z.literal('collection'),
+      folderId: id.optional(),
       libraryId,
       collectionKey: z.string().min(1),
       includeSubcollections: z.boolean().optional()
@@ -77,6 +79,14 @@ const annotationInput = z
   })
   .strict()
 
+const paperFilters = {
+  folderId: id.nullable().optional(),
+  q: z.string().optional(),
+  fileState: z.enum(['ok', 'missing']).optional(),
+  sourceState: z.enum(['ok', 'missing', 'unreadable']).optional(),
+  hasNote: z.boolean().optional()
+}
+
 const validators = {
   'literature.zotero.status': z.strictObject({ refresh: z.boolean().optional() }),
   'literature.zotero.libraries': z.undefined(),
@@ -89,16 +99,27 @@ const validators = {
     offset: z.number().int().min(0).optional()
   }),
 
+  'literature.folders.list': z.strictObject({ projectId }),
+  'literature.folders.create': z.strictObject({ projectId, name: z.string(), parentId: id.nullable() }),
+  'literature.folders.update': z.strictObject({
+    projectId, id, name: z.string().optional(), parentId: id.nullable().optional()
+  }).refine((value) => value.name !== undefined || value.parentId !== undefined),
+  'literature.folders.delete': z.strictObject({ projectId, id }),
+  'literature.folders.file': z.strictObject({
+    projectId, folderId: id, paperIds: z.array(id).min(1), action: z.enum(['add', 'move', 'remove'])
+  }),
+  'literature.folders.import': z.strictObject({ projectId, folderId: id.optional() }),
   'literature.import.preview': z.strictObject({ projectId, selection: importSelection }),
   'literature.import.start': z.strictObject({ projectId, selection: importSelection }),
   'literature.import.report': z.strictObject({ jobId: z.string().min(1) }),
 
+  'literature.papers.bibtex': z.union([
+    z.strictObject({ projectId, paperIds: z.array(id).min(1) }),
+    z.strictObject({ projectId, filters: z.strictObject(paperFilters) })
+  ]),
   'literature.papers.list': z.strictObject({
     projectId,
-    q: z.string().optional(),
-    fileState: z.enum(['ok', 'missing']).optional(),
-    sourceState: z.enum(['ok', 'missing', 'unreadable']).optional(),
-    hasNote: z.boolean().optional(),
+    ...paperFilters,
     limit: z.number().int().min(1).max(200).optional(),
     offset: z.number().int().min(0).optional()
   }),

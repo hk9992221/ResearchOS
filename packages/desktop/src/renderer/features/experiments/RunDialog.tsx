@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import type { RunStatus, RunSummary } from '@researchos/shared'
+import type { RunParams, RunStatus, RunSummary } from '@researchos/shared'
 
 import { Button, Modal, SelectField, TextInput } from '../../design/components'
 import { useT } from '../../i18n'
@@ -21,8 +21,9 @@ export interface RunDialogProps {
   readonly experimentDirRef: string | null
   /** null creates a run; a summary edits it. */
   readonly run: RunSummary | null
+  readonly initialParams?: RunParams
   readonly onClose: () => void
-  readonly onSaved: () => void
+  readonly onSaved: (runId: string) => void
   readonly notify: (input: {
     tone: 'success' | 'error' | 'warning' | 'info'
     title: string
@@ -42,6 +43,7 @@ export function RunDialog({
   experimentId,
   experimentDirRef,
   run,
+  initialParams,
   onClose,
   onSaved,
   notify
@@ -60,9 +62,9 @@ export function RunDialog({
     setTitle(run?.title ?? '')
     setDir(run?.dirRef ?? '')
     setStatus(run?.status ?? 'unknown')
-    setRows(paramsToRows(run?.params))
+    setRows(paramsToRows(run?.params ?? initialParams))
     setError(null)
-  }, [open, run])
+  }, [open, run, initialParams])
 
   const close = (): void => {
     if (busy) return
@@ -81,28 +83,30 @@ export function RunDialog({
   }
 
   const submit = async (): Promise<void> => {
-    const parsed = parseParamRows(rows)
+    const parsed = parseParamRows(rows, run?.params)
     if (parsed.error !== undefined) {
       setError(parsed.error)
       return
     }
     const trimmedTitle = title.trim()
-    if (run !== null && trimmedTitle === '') {
+    if (trimmedTitle === '') {
       setError('title_required')
       return
     }
     setError(null)
     setBusy(true)
     try {
+      let savedId: string
       if (run === null) {
-        await experimentsApi.createRun({
+        const created = await experimentsApi.createRun({
           projectId,
           experimentId,
-          ...(trimmedTitle === '' ? {} : { title: trimmedTitle }),
+          title: trimmedTitle,
           ...(dir.trim() === '' ? {} : { dirRef: dir.trim() }),
           ...(parsed.params === undefined ? {} : { params: parsed.params }),
           status
         })
+        savedId = created.id
         notify({ tone: 'success', title: t('pages.experiments.toast_run_created') })
       } else {
         await experimentsApi.updateRun(projectId, run.id, {
@@ -111,10 +115,11 @@ export function RunDialog({
           ...(parsed.params === undefined ? {} : { params: parsed.params }),
           status
         })
+        savedId = run.id
         notify({ tone: 'success', title: t('pages.experiments.toast_run_saved') })
       }
       await queryClient.invalidateQueries({ queryKey: queryKeys.experiments.all(projectId) })
-      onSaved()
+      onSaved(savedId)
     } catch (cause) {
       notify({
         tone: 'error',
@@ -149,7 +154,12 @@ export function RunDialog({
         <TextInput
           label={t('pages.experiments.field_title')}
           value={title}
-          onChange={setTitle}
+          onChange={(value) => {
+            setTitle(value)
+            if (error === 'title_required') setError(null)
+          }}
+          error={error === 'title_required' ? t('pages.experiments.title_required') : undefined}
+          maxLength={200}
           placeholder={t('pages.experiments.run_unnamed')}
         />
         <div className={styles.dirRow}>
@@ -173,8 +183,7 @@ export function RunDialog({
           onChange={(value) => setStatus(value as RunStatus)}
           options={STATUSES.map((value) => ({ value, label: t(runStatusKey(value)) }))}
         />
-        <ParamsEditor rows={rows} onChange={setRows} error={error} />
-        <p className={styles.reason}>{t('pages.experiments.run_dialog_desc')}</p>
+        <ParamsEditor rows={rows} onChange={setRows} error={error === 'title_required' ? null : error} />
       </div>
     </Modal>
   )

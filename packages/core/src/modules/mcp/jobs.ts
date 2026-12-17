@@ -355,7 +355,7 @@ class JobCancelled extends Error {
   }
 }
 
-function cancelled(): JobCancelled {
+export function cancelled(): JobCancelled {
   return new JobCancelled()
 }
 

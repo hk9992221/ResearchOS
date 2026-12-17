@@ -8,6 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "researchos": "node packages/core/dist/cli/researchos.js",
     "dev": "pnpm run build:libs && pnpm --filter @researchos/desktop dev",
     "build": "pnpm run build:libs && pnpm --filter @researchos/desktop build",
     "dist": "pnpm run build && electron-builder --win --x64 --publish never",

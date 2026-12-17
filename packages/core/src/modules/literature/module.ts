@@ -4,6 +4,7 @@
  * call this class; neither reaches into the libraries directly.
  */
 import type {
+  BibTeXRequest,
   ImportPreview,
   ImportReport,
   ImportSelection,
@@ -13,6 +14,7 @@ import type {
   PaperNoteFields,
   PaperNoteView,
   PaperPage,
+  PaperListQuery,
   PaperView,
   ReferenceResolution,
   SyncApplyResult,
@@ -69,6 +71,9 @@ import {
 } from './library/import'
 import { refreshMetadata, syncApply, syncCheck, type MetadataRefreshReport } from './library/sync'
 import { LiteratureJobStore } from './jobs'
+import { PaperFolders, requireFolder } from './library/folders'
+import { exportBibTeX } from './library/bibtex'
+import { importDirectory } from './library/directory'
 import { authorsOf, type ZoteroAttachmentRecord, type ZoteroItemRecord, type ZoteroReader } from './types'
 import { toPaperMetadata } from './zotero/metadata'
 import type { ZoteroConnection } from './zotero/connection'
@@ -96,6 +101,7 @@ function toPublicSelection(selection: ImportSelection): ImportSelectionInternal 
   if (selection.kind === 'items') {
     return {
       libraryId: selection.libraryId,
+      folderId: selection.folderId,
       collectionKeys: [],
       includeSubcollections: false,
       itemKeys: [...selection.itemKeys],
@@ -104,6 +110,8 @@ function toPublicSelection(selection: ImportSelection): ImportSelectionInternal 
   }
   return {
     libraryId: selection.libraryId,
+    folderId: selection.folderId,
+    preserveFolders: true,
     collectionKeys: [selection.collectionKey],
     includeSubcollections: selection.includeSubcollections === true,
     itemKeys: [],
@@ -139,10 +147,12 @@ function itemView(
 export class LiteratureModule {
   readonly ctx: LiteratureContext
   readonly jobs: LiteratureJobStore
+  readonly folders: PaperFolders
   private readonly connection: ZoteroConnection | undefined
 
   constructor(options: LiteratureModuleOptions) {
     this.ctx = new LiteratureContext(options)
+    this.folders = new PaperFolders(this.ctx)
     this.connection = options.connection
     this.jobs = options.jobs ?? new LiteratureJobStore(this.ctx.clock)
   }
@@ -217,6 +227,23 @@ export class LiteratureModule {
 
   /* ------------------------------------------------------------- import */
 
+  private async pickImportFolder(projectId: string, folderId: string | undefined, pick: (projectName: string) => Promise<string | null>) {
+    const project = this.ctx.requireActive(projectId)
+    if (folderId) requireFolder(this.ctx.project(projectId).db, folderId)
+    const path = await pick(project.name)
+    if (path) this.ctx.requireActive(projectId)
+    return path
+  }
+
+  async importFolder(projectId: string, folderId: string | undefined, pick: () => Promise<string | null>) {
+    const path = await this.pickImportFolder(projectId, folderId, () => pick())
+    if (!path) return null
+    const jobId = this.jobs.startImport((progress) =>
+      importDirectory(this.ctx, projectId, folderId ?? null, path, progress)
+    )
+    return { jobId }
+  }
+
   previewImport(projectId: string, selection: ImportSelection): Promise<ImportPreview> {
     return previewImport(this.ctx, projectId, toPublicSelection(selection))
   }
@@ -233,42 +260,36 @@ export class LiteratureModule {
     return this.jobs.report(jobId)
   }
 
-  /** MCP import shape: item keys and collections may be combined. */
-  startMcpImport(
+  /** MCP already owns the job, cancellation and progress reporting. */
+  runMcpImport(
     projectId: string,
-    input: {
-      libraryId: string
-      collectionKeys: string[]
-      includeSubcollections: boolean
-      itemKeys: string[]
-      attachmentChoices: Record<string, string>
-    },
-    actor: Actor = 'mcp'
-  ): { jobId: string } {
-    const selection: ImportSelectionInternal = {
-      libraryId: input.libraryId === '' ? '0' : input.libraryId,
-      collectionKeys: input.collectionKeys,
-      includeSubcollections: input.includeSubcollections,
-      itemKeys: input.itemKeys,
-      attachmentChoices: input.attachmentChoices
-    }
-    const jobId = this.jobs.startImport((progress) =>
-      runImport(this.ctx, projectId, selection, actor, progress)
-    )
-    return { jobId }
+    selection: ImportSelectionInternal,
+    progress: (percent: number, stage: string) => void,
+    signal: AbortSignal
+  ): Promise<ImportReport> {
+    return runImport(this.ctx, projectId, selection, 'mcp', progress, signal)
+  }
+
+  async runMcpFolderImport(
+    projectId: string,
+    folderId: string | undefined,
+    pick: (projectName: string) => Promise<string | null>,
+    progress: (percent: number, stage: string) => void,
+    signal: AbortSignal
+  ): Promise<ImportReport | null> {
+    const path = await this.pickImportFolder(projectId, folderId, pick)
+    signal.throwIfAborted()
+    if (!path) return null
+    return importDirectory(this.ctx, projectId, folderId ?? null, path, progress, 'mcp', signal)
   }
 
   /* ------------------------------------------------------------- papers */
 
-  listPapers(query: {
-    projectId: string
-    q?: string
-    fileState?: 'ok' | 'missing'
-    sourceState?: 'ok' | 'missing' | 'unreadable'
-    hasNote?: boolean
-    limit?: number
-    offset?: number
-  }): PaperPage {
+  bibtex(request: BibTeXRequest) {
+    return exportBibTeX(this.ctx, request)
+  }
+
+  listPapers(query: PaperListQuery): PaperPage {
     return projectPapers(this.ctx, query)
   }
 

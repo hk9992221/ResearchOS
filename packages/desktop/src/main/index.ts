@@ -1,4 +1,6 @@
 import * as nodePath from 'node:path'
+import { homedir } from 'node:os'
+import { installCli } from './cli/install'
 
 import {
   app,
@@ -26,7 +28,7 @@ import {
 
 import { FlushCoordinator } from './flush'
 import { AppIntegration } from './wire/app'
-import { registerAppHandlers } from './ipc/handlers/app'
+import { registerAppHandlers, saveTextFile } from './ipc/handlers/app'
 import { CommandRouter } from './ipc/router'
 import { installApplicationMenu } from './menu'
 import { installRosAssetProtocol, rosAssetSchemePrivileges } from './protocol/ros-asset'
@@ -108,6 +110,28 @@ function attachWindowLifecycle(window: BrowserWindow): void {
 async function createIntegration(router: CommandRouter): Promise<void> {
   integration = await AppIntegration.create({
     appVersion: app.getVersion(),
+    installCli: (target, port) => installCli(target, port, {
+      home: homedir(),
+      skill: app.isPackaged
+        ? nodePath.join(process.resourcesPath, 'skills/researchos')
+        : nodePath.resolve(__dirname, '../../../../resources/skills/researchos'),
+      cli: app.isPackaged
+        ? nodePath.join(process.resourcesPath, 'cli')
+        : nodePath.resolve(__dirname, '../../../core/dist/cli')
+    }),
+    pickLiteratureFolder: async (title) => {
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, { title, properties: ['openDirectory'] })
+        : await dialog.showOpenDialog({ title, properties: ['openDirectory'] })
+      return result.canceled ? null : result.filePaths[0] ?? null
+    },
+    saveLiteratureBibTeX: async (content) => {
+      const result = await saveTextFile(mainWindow, {
+        title: 'MCP · 保存 BibTeX', defaultPath: 'references.bib',
+        filters: [{ name: 'BibTeX', extensions: ['bib'] }], content
+      })
+      return !result.canceled
+    },
     publish: (event) => {
       if (mainWindow !== null) sendAppEvent(mainWindow, event)
     }
@@ -118,10 +142,13 @@ async function createIntegration(router: CommandRouter): Promise<void> {
 }
 
 /** Rebuilds the plugin runtime whenever a workspace is opened or replaced. */
-function mountPlugins(manager: import('@researchos/core/workspace/index').WorkspaceManager | null): void {
+function mountPlugins(manager: import('@researchos/core/workspace/index').WorkspaceManager | null): void | Promise<void> {
   if (pluginBundle !== null) {
-    void pluginBundle.shutdown()
+    const stopping = pluginBundle.shutdown().catch((error: unknown) => {
+      console.error('plugin runtime shutdown failed', error)
+    })
     pluginBundle = null
+    if (manager === null) return stopping
   }
   if (manager === null || integration === null) return
   const app = integration

@@ -200,10 +200,24 @@ export const MIGRATION_SOURCES: Readonly<Record<MigrationKind, readonly Migratio
       band: "rewrite",
       sql: "-- ============================================================\n-- Rewrite addition (0500, project.db) — PDF annotations.\n-- SPEC-04 extension: page-precise highlights/notes over an imported PDF copy.\n-- A row links a paper (and therefore a project) to a page, normalized rects, a\n-- quote and optional Paper Note / Idea Evidence jump targets. It is not a note\n-- body: no Markdown file is involved.\n--\n-- Version 0500 is the first free slot above the Go migration history (0400);\n-- this file has no Go counterpart by design (rewrite additions band).\n-- ============================================================\n\nCREATE TABLE paper_annotations (\n  id          TEXT    NOT NULL PRIMARY KEY,\n  project_id  TEXT    NOT NULL,\n  paper_id    TEXT    NOT NULL,\n  note_id     TEXT    REFERENCES notes(id)    ON DELETE SET NULL,\n  evidence_id TEXT    REFERENCES evidence(id) ON DELETE SET NULL,\n  page_no     INTEGER NOT NULL CHECK (page_no > 0),\n  rects       TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(rects)),\n  quote       TEXT    NOT NULL DEFAULT '',\n  color       TEXT,\n  locator     TEXT    CHECK (locator IS NULL OR json_valid(locator)),\n  created_at  TEXT    NOT NULL,\n  updated_at  TEXT    NOT NULL\n);\n\nCREATE INDEX idx_paper_annotations_paper\n  ON paper_annotations(paper_id);\n\nCREATE INDEX idx_paper_annotations_project_paper\n  ON paper_annotations(project_id, paper_id, page_no);\n\nCREATE INDEX idx_paper_annotations_note\n  ON paper_annotations(note_id)\n  WHERE note_id IS NOT NULL;"
     },
+    {
+      version: 501,
+      name: "note_versions",
+      checksum: "95555dee6bcd1443ecdb8d29a1b790460c1596a29e8f86ba0acdbebd8294b243",
+      band: "rewrite",
+      sql: "CREATE TABLE note_versions (\n  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,\n  note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,\n  markdown TEXT NOT NULL,\n  saved_at TEXT NOT NULL\n);\nCREATE INDEX idx_note_versions_note ON note_versions(note_id, id);\n"
+    },
+    {
+      version: 502,
+      name: "paper_folders",
+      checksum: "97dc04968210a1afce1c72421cbba2e0741dbe9cbed736cbe02af1db938a4957",
+      band: "rewrite",
+      sql: "CREATE TABLE paper_folders (\n  id TEXT NOT NULL PRIMARY KEY,\n  parent_id TEXT REFERENCES paper_folders(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  name_key TEXT NOT NULL\n);\nCREATE UNIQUE INDEX ux_paper_folders_sibling ON paper_folders(parent_id, name_key);\nCREATE UNIQUE INDEX ux_paper_folders_root ON paper_folders(name_key) WHERE parent_id IS NULL;\n\nCREATE TABLE paper_folder_items (\n  folder_id TEXT NOT NULL REFERENCES paper_folders(id) ON DELETE CASCADE,\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  PRIMARY KEY (folder_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_paper_folder_items_paper ON paper_folder_items(paper_id);\n"
+    },
   ],
 }
 
 export const TARGET_VERSIONS: Readonly<Record<MigrationKind, number>> = {
   global: 510,
-  project: 500,
+  project: 502,
 }

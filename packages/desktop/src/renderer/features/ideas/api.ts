@@ -124,6 +124,9 @@ export const ideasApi = {
   },
 
   evidence: {
+    get: (projectId: string, evidenceId: EntityId): Promise<EvidenceView> =>
+      ipc.invoke('ideas.evidence.get', { projectId, evidenceId }),
+
     list: (
       projectId: string,
       ideaId: EntityId,

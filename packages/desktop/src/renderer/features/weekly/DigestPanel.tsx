@@ -1,4 +1,9 @@
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import type { WeeklyDigest } from '@researchos/shared'
+import { ipc } from '../../lib/ipc'
+import { resolveEvidenceHref } from '../ideas/evidence-link'
+import { entityRoute } from '../ideas/model'
 
 import { Badge, Banner, EmptyState, ErrorState, Mono, Skeleton, Table } from '../../design/components'
 import { useI18n, useT } from '../../i18n'
@@ -6,6 +11,7 @@ import { formatInstant } from './weekly-format'
 import styles from './weekly.module.css'
 
 export interface DigestPanelProps {
+  readonly projectId: string
   readonly digest: WeeklyDigest | undefined
   readonly loading: boolean
   readonly error: unknown
@@ -23,9 +29,36 @@ const ACTOR_KEYS: Readonly<Record<string, string>> = {
  * generator reads, with the blocked tasks and next-week candidates that feed
  * the Checks panel. Nothing here is recomputed from the body.
  */
-export function DigestPanel({ digest, loading, error, onRetry }: DigestPanelProps): JSX.Element {
+export function DigestPanel({ projectId, digest, loading, error, onRetry }: DigestPanelProps): JSX.Element {
   const t = useT()
   const { language } = useI18n()
+  const navigate = useNavigate()
+  const [sourceError, setSourceError] = useState<string | null>(null)
+
+  const openSource = async (type: string, id: string) => {
+    setSourceError(null)
+    try {
+      if (type === 'snapshot') {
+        const snapshot = await ipc.invoke('experiments.snapshots.get', { projectId, snapshotId: id })
+        const path = entityRoute({ type: snapshot.targetType, id: snapshot.targetId }, projectId)
+        if (path) navigate(path + '?view=snapshots&snapshot=' + encodeURIComponent(id))
+      } else {
+        const path = await resolveEvidenceHref(projectId, id)
+        if (path) navigate(path)
+      }
+    } catch (cause) {
+      setSourceError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  const source = (ref: { type: string; id: string; broken?: boolean }, label: string) => {
+    if (ref.broken || !ref.id) return label
+    if (ref.type === 'evidence' || ref.type === 'snapshot') {
+      return <button type="button" className={styles.digestLink} onClick={() => void openSource(ref.type, ref.id)}>{label}</button>
+    }
+    const path = entityRoute(ref, projectId)
+    return path ? <Link className={styles.digestLink} to={path}>{label}</Link> : label
+  }
 
   if (error !== null && error !== undefined) {
     return (
@@ -55,6 +88,7 @@ export function DigestPanel({ digest, loading, error, onRetry }: DigestPanelProp
 
   return (
     <div className={styles.dialogGrid}>
+      {sourceError && <Banner tone="danger">{sourceError}</Banner>}
       <div className={styles.row}>
         <Badge tone="info">{t('pages.weekly_review.metric_events')}</Badge>
         <span className={styles.mono}>{digest.eventCount}</span>
@@ -79,7 +113,7 @@ export function DigestPanel({ digest, loading, error, onRetry }: DigestPanelProp
             </td>
             <td>{sectionTitles.get(section) ?? section}</td>
             <td>
-              {item.summary}
+              {source(item, item.summary)}
               {item.detail !== '' && <span className={styles.excerpt}> {item.detail}</span>}
             </td>
             <td>{t(ACTOR_KEYS[item.actor] ?? 'pages.weekly_review.actor_user')}</td>
@@ -93,7 +127,7 @@ export function DigestPanel({ digest, loading, error, onRetry }: DigestPanelProp
         ) : (
           <ul className={styles.list}>
             {digest.blocked.map((task) => (
-              <li key={`${task.type}:${task.id}`}>{task.title}</li>
+              <li key={`${task.type}:${task.id}`}>{source(task, task.title)}</li>
             ))}
           </ul>
         )}
@@ -106,7 +140,7 @@ export function DigestPanel({ digest, loading, error, onRetry }: DigestPanelProp
           <ul className={styles.list}>
             {digest.planned.map((task) => (
               <li key={`${task.type}:${task.id}`}>
-                {task.title}
+                {source(task, task.title)}
                 {task.deadline !== null && <span className={styles.mono}> · {task.deadline}</span>}
               </li>
             ))}

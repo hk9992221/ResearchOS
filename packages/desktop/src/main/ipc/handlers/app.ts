@@ -172,6 +172,31 @@ function optionalObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+export async function saveTextFile(
+  window: BrowserWindow | null, request: SaveFileRequest & { content: string }
+): Promise<SavePathResult> {
+  const options: SaveDialogOptions = {
+    title: request.title,
+    defaultPath: request.defaultPath,
+    filters: asElectronFilters(request.filters)
+  }
+  const result = window === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(window, options)
+  if (result.canceled || result.filePath === undefined || result.filePath === '') {
+    return { canceled: true }
+  }
+  const temporary = `${result.filePath}.tmp-${process.pid}`
+  writeFileSync(temporary, request.content, 'utf8')
+  try {
+    const { renameSync } = await import('node:fs')
+    renameSync(temporary, result.filePath)
+  } catch (error) {
+    const { rmSync } = await import('node:fs')
+    rmSync(temporary, { force: true })
+    throw error
+  }
+  return { canceled: false, path: result.filePath }
+}
+
 export function registerAppHandlers(router: CommandRouter, deps: AppHandlerDeps): void {
   router.registerHandler('app.info', noPayloadValidator, (): AppInfo => {
     return {
@@ -220,29 +245,9 @@ export function registerAppHandlers(router: CommandRouter, deps: AppHandlerDeps)
     shell.showItemInFolder(request.path)
   })
 
-  router.registerHandler('app.saveTextFile', saveTextValidator, async (request): Promise<SavePathResult> => {
-    const options: SaveDialogOptions = {
-      title: request.title,
-      defaultPath: request.defaultPath,
-      filters: asElectronFilters(request.filters)
-    }
-    const window = deps.getMainWindow()
-    const result = window === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(window, options)
-    if (result.canceled || result.filePath === undefined || result.filePath === '') {
-      return { canceled: true }
-    }
-    const temporary = `${result.filePath}.tmp-${process.pid}`
-    writeFileSync(temporary, request.content, 'utf8')
-    try {
-      const { renameSync } = await import('node:fs')
-      renameSync(temporary, result.filePath)
-    } catch (error) {
-      const { rmSync } = await import('node:fs')
-      rmSync(temporary, { force: true })
-      throw error
-    }
-    return { canceled: false, path: result.filePath }
-  })
+  router.registerHandler('app.saveTextFile', saveTextValidator, (request) =>
+    saveTextFile(deps.getMainWindow(), request)
+  )
 
   router.registerHandler('app.pickFolder', pickFolderValidator, async (request): Promise<OpenPathResult> => {
     const properties: OpenDialogOptions['properties'] = ['openDirectory']

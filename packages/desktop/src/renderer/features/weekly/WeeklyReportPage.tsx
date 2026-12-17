@@ -629,6 +629,7 @@ export default function WeeklyReportPage({
 
       {tab === 'digest' && (
         <DigestPanel
+          projectId={projectId}
           digest={digestQuery.data}
           loading={digestQuery.isPending}
           error={digestQuery.error}

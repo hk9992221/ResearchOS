@@ -1,9 +1,4 @@
-/**
- * The 19 literature MCP tools of docs/mcp-tools-catalog.json (plan §1.4):
- * Zotero browsing, import, project papers, Paper Notes, Overview and sync.
- * `writeTool`/`confirmTool`/`jobTool` inject the required idempotency key
- * (defect 5); handlers never map a domain AppError to INTERNAL.
- */
+/** Literature tools available from the workspace MCP server. */
 import { z } from 'zod'
 
 import type {
@@ -16,70 +11,14 @@ import type {
 import { AppErrorCode } from '@researchos/shared'
 
 import { appError } from '../../errors'
-import { Confirmations } from '../mcp/confirmations'
 import { argsHash } from '../mcp/idempotency'
 import { jobQueued, jobTool, ok, pending, readTool, writeTool, confirmTool } from '../mcp/tools'
-import type { HandlerContext, ProgressReporter, ToolDefinition } from '../mcp/types'
-import type { LiteratureModule } from './module'
+import type { ToolDefinition } from '../mcp/types'
+import { createLibraryTools, filterFields, paperFilters } from './mcp-library'
+import { confirmationsOf, runtimeOf, serviceOf, submitJob } from './mcp-runtime'
 
-export const LITERATURE_RUNTIME_KEY = 'literature.runtime'
-
-export interface LiteratureJobRequest {
-  tool: string
-  projectId: string | null
-  clientId: string
-  readOnly: boolean
-  params: Record<string, unknown>
-  traceId: string
-  signal: AbortSignal
-  run: (context: { signal: AbortSignal; progress: ProgressReporter }) => Promise<unknown>
-}
-
-export interface LiteratureJobPort {
-  submit(request: LiteratureJobRequest): Promise<{ jobId: string }>
-}
-
-export interface LiteratureMcpRuntime {
-  service(): LiteratureModule
-  jobs: LiteratureJobPort
-}
-
-function runtimeOf(ctx: HandlerContext): LiteratureMcpRuntime {
-  const value = ctx.services[LITERATURE_RUNTIME_KEY]
-  if (value === undefined) {
-    throw appError(AppErrorCode.Internal, 'literature runtime is not wired', {
-      details: { traceId: ctx.traceId }
-    })
-  }
-  // The composition root installs exactly this shape; the bag is string-keyed.
-  const runtime: LiteratureMcpRuntime = value as LiteratureMcpRuntime
-  return runtime
-}
-
-function serviceOf(ctx: HandlerContext): LiteratureModule {
-  return runtimeOf(ctx).service()
-}
-
-async function submitJob(
-  ctx: HandlerContext,
-  runtime: LiteratureMcpRuntime,
-  tool: string,
-  projectId: string | null,
-  readOnly: boolean,
-  params: Record<string, unknown>,
-  run: (context: { signal: AbortSignal; progress: ProgressReporter }) => Promise<unknown>
-): Promise<{ jobId: string }> {
-  return runtime.jobs.submit({
-    tool,
-    projectId,
-    clientId: ctx.principal.clientId,
-    readOnly,
-    params,
-    traceId: ctx.traceId,
-    signal: ctx.signal,
-    run
-  })
-}
+export { LITERATURE_RUNTIME_KEY } from './mcp-runtime'
+export type { LiteratureJobRequest, LiteratureJobPort, LiteratureMcpRuntime } from './mcp-runtime'
 
 /* ---------------------------------------------------------- projections */
 
@@ -135,6 +74,9 @@ function paperMdv(paper: PaperView | ProjectPaper): Record<string, unknown> {
     updated_at: paper.updatedAt,
     linked_at: paper.linkedAt,
     note_id: paper.noteId,
+    ...('folderIds' in paper ? { folder_ids: paper.folderIds ?? [] } : {}),
+    file_state: paper.fileState,
+    source_state: paper.sourceState,
     broken: paper.broken
   }
 }
@@ -221,16 +163,6 @@ const bodyMd = z.string().max(5 * 1024 * 1024).describe('Markdown 正文')
 const fieldsSchema = z
   .record(z.string(), z.unknown())
   .describe('结构化字段 {summary, problem, method, contribution, limitations, understanding}')
-
-function confirmationsOf(ctx: HandlerContext): Confirmations {
-  const value = ctx.services['confirmations']
-  if (!(value instanceof Confirmations)) {
-    throw appError(AppErrorCode.Internal, 'confirmation service is not wired', {
-      details: { traceId: ctx.traceId }
-    })
-  }
-  return value
-}
 
 /* ---------------------------------------------------------------- tools */
 
@@ -328,23 +260,19 @@ export function createLiteratureTools(): ToolDefinition[] {
       description: '列出全局文献，或某项目关联的文献。',
       inputSchema: {
         project_id: z.string().optional().describe('项目 ID（可选；提供时列出项目关联文献）'),
-        q: z.string().optional().describe('标题/作者关键字'),
+        ...filterFields,
         imported_after: z.string().optional().describe('导入时间下界 RFC3339（实现不支持时忽略）'),
         limit: z.number().int().min(1).max(200).optional().describe('返回条数，默认 50，上限 200'),
         cursor: z.string().optional().describe('上一页返回的 next_cursor')
       },
       handler: (ctx, args) => {
-        const input = z
-          .object({
-            project_id: z.string().optional(),
-            q: z.string().optional(),
-            imported_after: z.string().optional(),
-            limit: z.number().int().min(1).max(200).optional(),
-            cursor: z.string().optional()
-          })
-          .parse(args)
+        const input = args
         const offset = input.cursor === undefined ? 0 : Number.parseInt(input.cursor, 10)
         if (input.project_id === undefined || input.project_id === '') {
+          if (input.folder_id !== undefined || input.file_state !== undefined ||
+              input.has_note !== undefined || input.source_state !== undefined) {
+            throw appError(AppErrorCode.InvalidArgument, '文献筛选需要 project_id')
+          }
           const page = serviceOf(ctx).listGlobalPapers({
             ...(input.q === undefined ? {} : { q: input.q }),
             ...(input.imported_after === undefined ? {} : { importedAfter: input.imported_after }),
@@ -355,13 +283,14 @@ export function createLiteratureTools(): ToolDefinition[] {
         }
         const page = serviceOf(ctx).listPapers({
           projectId: input.project_id,
-          ...(input.q === undefined ? {} : { q: input.q }),
+          ...paperFilters(input),
           ...(input.limit === undefined ? {} : { limit: input.limit }),
           offset: Number.isFinite(offset) && offset >= 0 ? offset : 0
         })
         const next = page.offset + page.items.length
         return ok({
-          items: page.items.map((paper) => paperMdv(paper)),
+          items: page.items.map(paperMdv),
+          total: page.total,
           next_cursor: page.total > next ? String(next) : null
         })
       }
@@ -425,106 +354,7 @@ export function createLiteratureTools(): ToolDefinition[] {
       }
     }),
 
-    jobTool({
-      name: 'paper_import',
-      title: '导入文献',
-      description:
-        '从 Zotero 批量导入文献到项目（按 zotero_key 去重，固定复制 PDF）。条目与分类可同时给出，合并去重。返回 job_id。',
-      readOnly: false,
-      inputSchema: {
-        project_id: projectId,
-        library_id: libraryId,
-        collection_keys: z.array(z.string()).optional().describe('分类 key；与 item_keys 合并去重'),
-        include_subcollections: z.boolean().optional().describe('分类导入是否包含子分类，默认 false'),
-        item_keys: z.array(z.string()).optional().describe('条目 key'),
-        attachment_choices: z
-          .array(
-            z.object({ item_key: z.string().min(1), attachment_key: z.string().min(1) })
-          )
-          .optional()
-          .describe('多 PDF 条目的附件选择'),
-        copy_pdfs: z.boolean().optional().describe('是否复制 PDF（仅允许 true）')
-      },
-      handler: async (ctx, args) => {
-        const input = z
-          .object({
-            project_id: projectId,
-            library_id: libraryId,
-            collection_keys: z.array(z.string()).optional(),
-            include_subcollections: z.boolean().optional(),
-            item_keys: z.array(z.string()).optional(),
-            attachment_choices: z
-              .array(z.object({ item_key: z.string(), attachment_key: z.string() }))
-              .optional(),
-            copy_pdfs: z.boolean().optional()
-          })
-          .parse(args)
-        if (input.copy_pdfs === false) {
-          throw appError(AppErrorCode.InvalidArgument, 'copy_pdfs 只能为 true')
-        }
-        const service = serviceOf(ctx)
-        const runtime = runtimeOf(ctx)
-        const choices: Record<string, string> = {}
-        for (const choice of input.attachment_choices ?? []) {
-          choices[choice.item_key] = choice.attachment_key
-        }
-        const params = {
-          project_id: input.project_id,
-          library_id: input.library_id ?? '0',
-          collection_keys: input.collection_keys ?? [],
-          item_keys: input.item_keys ?? []
-        }
-        const job = await submitJob(
-          ctx,
-          runtime,
-          'paper_import',
-          input.project_id,
-          false,
-          params,
-          async ({ progress }) => {
-            const started = service.startMcpImport(
-              input.project_id,
-              {
-                libraryId: input.library_id ?? '0',
-                collectionKeys: input.collection_keys ?? [],
-                includeSubcollections: input.include_subcollections === true,
-                itemKeys: input.item_keys ?? [],
-                attachmentChoices: choices
-              },
-              'mcp'
-            )
-            progress(5, '读取 Zotero')
-            await service.jobs.wait(started.jobId)
-            const report = service.jobs.report(started.jobId)
-            progress(100, '完成')
-            return {
-              imported: report.outcomes
-                .filter((outcome) => outcome.status === 'imported')
-                .map((outcome) => ({ key: outcome.key, paper_id: outcome.paperId })),
-              reused: report.outcomes
-                .filter((outcome) => outcome.status === 'reused')
-                .map((outcome) => ({ key: outcome.key, paper_id: outcome.paperId })),
-              skipped: report.outcomes
-                .filter((outcome) => outcome.status === 'skipped' || outcome.status === 'needs_attachment')
-                .map((outcome) => ({ key: outcome.key, status: outcome.status })),
-              unsatisfied: report.outcomes
-                .filter((outcome) => outcome.status === 'needs_attachment')
-                .map((outcome) => ({ key: outcome.key })),
-              failed: report.outcomes
-                .filter((outcome) => outcome.status === 'failed')
-                .map((outcome) => ({ key: outcome.key, error: outcome.error })),
-              counts: {
-                imported: report.imported,
-                linked: report.reused,
-                skipped: report.skipped,
-                failed: report.failed
-              }
-            }
-          }
-        )
-        return jobQueued({ job_id: job.jobId, poll_after_ms: 1000 })
-      }
-    }),
+    ...createLibraryTools(),
 
     jobTool({
       name: 'paper_sync_check',
@@ -872,6 +702,14 @@ export const LITERATURE_TOOL_NAMES = [
   'paper_get',
   'paper_link',
   'paper_unlink',
+  'paper_folder_list',
+  'paper_folder_create',
+  'paper_folder_update',
+  'paper_folder_delete',
+  'paper_folder_file',
+  'paper_export_bibtex',
+  'paper_save_bibtex',
+  'paper_folder_import',
   'paper_import',
   'paper_sync_check',
   'paper_sync_apply',
