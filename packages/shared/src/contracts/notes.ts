@@ -12,6 +12,12 @@ export interface NoteBodyView {
 
 export interface NotePage extends Page<Note> {}
 
+export interface NoteVersion {
+  id: number
+  savedAt: IsoDateTime
+  preview: string
+}
+
 export interface NoteCreateInput {
   projectId: string
   title?: string
@@ -191,6 +197,8 @@ export interface NotesCommands {
   }
   'notes.get': { req: { projectId: string; noteId: string }; res: Note }
   'notes.body.get': { req: { projectId: string; noteId: string }; res: NoteBodyView }
+  'notes.history.list': { req: { projectId: string; noteId: string }; res: NoteVersion[] }
+  'notes.history.get': { req: { projectId: string; noteId: string; versionId: number }; res: { markdown: string } }
   'notes.create': { req: NoteCreateInput; res: Note }
   'notes.updateMeta': {
     req: { projectId: string; noteId: string; patch: NoteMetaPatch; expectedUpdatedAt?: IsoDateTime }

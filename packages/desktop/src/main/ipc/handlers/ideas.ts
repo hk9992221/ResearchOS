@@ -82,6 +82,10 @@ export function registerIdeasHandlers(router: CommandRouter, deps: IdeasHandlerD
     )
   )
 
+  router.registerHandler('ideas.evidence.get', validators['ideas.evidence.get'], (request) =>
+    service.evidenceById(request.projectId, request.evidenceId)
+  )
+
   router.registerHandler('ideas.evidence.list', validators['ideas.evidence.list'], (request) =>
     service.listEvidence(request.projectId, {
       ideaId: request.ideaId,

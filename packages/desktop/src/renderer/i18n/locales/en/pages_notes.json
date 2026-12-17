@@ -1,4 +1,12 @@
 {
+  "pages.notes.draft_unavailable": "Local draft storage is unavailable. Save before leaving.",
+  "pages.notes.draft_recovered": "Recovered an unsaved draft",
+  "pages.notes.history": "Version history",
+  "pages.notes.history_restore": "Restore version",
+  "pages.notes.history_empty": "No earlier versions",
+  "pages.notes.match_next": "Next match",
+  "pages.notes.match_prev": "Previous match",
+  "pages.notes.match_close": "Close search",
   "pages.notes.banner_problem": "The notes module reported a problem",
   "pages.notes.btn_accept_disk": "Use the file's content",
   "pages.notes.btn_back": "All notes",

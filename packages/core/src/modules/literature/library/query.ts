@@ -3,22 +3,15 @@
  * live in global.db; the project link lives in `project_papers`. A missing
  * local copy never drops the paper from a listing: it is reported as broken.
  */
-import type { PaperSourceState, PaperView, ProjectPaper } from '@researchos/shared'
+import type { PaperListQuery, PaperView, ProjectPaper } from '@researchos/shared'
+import { requireFolder, SUBTREE } from './folders'
 import { appError, AppErrorCode } from '../../../errors'
 import { isValidId } from '../../../ids'
 import type { LiteratureContext } from '../context'
 import { paperMetadataOf, type PaperRow } from '../types'
 import { hashFile } from './files'
 
-export interface ProjectPaperQuery {
-  projectId: string
-  q?: string
-  fileState?: 'ok' | 'missing'
-  sourceState?: PaperSourceState
-  hasNote?: boolean
-  limit?: number
-  offset?: number
-}
+export type ProjectPaperQuery = PaperListQuery
 
 const PAPER_COLUMNS = `id, zotero_library_id, zotero_key, attachment_key, metadata, file_path,
   file_hash, file_size, file_state, source_state, last_synced_at, imported_at, updated_at`
@@ -111,10 +104,10 @@ export function noteIdsByPaper(
 export function paperView(
   ctx: LiteratureContext,
   row: PaperRow,
-  options: { projectId?: string; linkedAt?: string | null; noteId?: string | null } = {}
+  options: { projectId?: string; linkedAt?: string | null; noteId?: string | null; broken?: boolean } = {}
 ): PaperView {
   const meta = paperMetadataOf(row)
-  const broken = ctx.files.missing(row.id)
+  const broken = options.broken ?? ctx.files.missing(row.id)
   return {
     id: row.id,
     zoteroLibraryId: row.zoteroLibraryId,
@@ -148,52 +141,60 @@ export function paperView(
   }
 }
 
+/** Shared, unpaged result stream. Off-page copies only need a stat when filtering by file state. */
+export function* matchingPapers(ctx: LiteratureContext, query: ProjectPaperQuery, includeNotes = false) {
+  ctx.requireProject(query.projectId)
+  const handle = ctx.workspace.project(query.projectId)
+  const { folderId } = query
+  if (folderId) requireFolder(handle.db, folderId)
+  const filter = folderId === undefined ? '' : folderId === null
+    ? 'AND NOT EXISTS (SELECT 1 FROM paper_folder_items i WHERE i.paper_id = p.paper_id)'
+    : 'AND p.paper_id IN (SELECT paper_id FROM paper_folder_items WHERE folder_id IN (SELECT id FROM subtree))'
+  const links = handle.db.prepare(
+    `${folderId ? SUBTREE : ''} SELECT p.paper_id, p.linked_at FROM project_papers p
+       WHERE p.project_id = ? ${filter} ORDER BY p.linked_at DESC, p.paper_id`
+  ).all(...(folderId ? [folderId, query.projectId] : [query.projectId])) as Array<{ paper_id: string; linked_at: string }>
+  const notes = includeNotes || query.hasNote !== undefined
+    ? noteIdsByPaper(ctx, query.projectId, links.map((link) => link.paper_id))
+    : undefined
+  const term = query.q?.trim().toLowerCase() ?? ''
+  const lookup = ctx.global().db.prepare(`SELECT ${PAPER_COLUMNS} FROM papers WHERE id = ?`)
+  for (const link of links) {
+    if (!isValidId(link.paper_id)) continue
+    const noteId = notes?.get(link.paper_id) ?? null
+    if (query.hasNote !== undefined && (noteId !== null) !== query.hasNote) continue
+    const data = lookup.get(link.paper_id) as Record<string, unknown> | undefined
+    if (!data) continue
+    const row = paperRow(data)
+    if (term !== '' && !row.metadata.toLowerCase().includes(term)) continue
+    if (query.sourceState !== undefined && row.sourceState !== query.sourceState) continue
+    const broken = query.fileState === undefined ? undefined : ctx.files.missing(row.id)
+    if (query.fileState !== undefined && (broken ? 'missing' : row.fileState) !== query.fileState) continue
+    yield { row, noteId, linkedAt: link.linked_at, broken }
+  }
+}
+
 export function projectPapers(
   ctx: LiteratureContext,
   query: ProjectPaperQuery
 ): { items: ProjectPaper[]; total: number; limit: number; offset: number } {
-  ctx.requireProject(query.projectId)
   const limit = Math.min(Math.max(1, Math.trunc(query.limit ?? 50)), 200)
   const offset = Math.max(0, Math.trunc(query.offset ?? 0))
-  const handle = ctx.workspace.project(query.projectId)
-  const links = handle.db
-    .prepare(
-      `SELECT paper_id, linked_at FROM project_papers
-        WHERE project_id = ? ORDER BY linked_at DESC, paper_id`
-    )
-    .all(query.projectId) as Array<{ paper_id: string; linked_at: string }>
-  const notes = noteIdsByPaper(
-    ctx,
-    query.projectId,
-    links.map((link) => link.paper_id)
-  )
-  const term = query.q?.trim().toLowerCase() ?? ''
-  const candidates: ProjectPaper[] = []
-  for (const link of links) {
-    let row: PaperRow
-    try {
-      row = getPaperRow(ctx, link.paper_id)
-    } catch {
-      continue
+  const items: ProjectPaper[] = []
+  let total = 0
+  for (const { row, noteId, linkedAt, broken } of matchingPapers(ctx, query, true)) {
+    if (total >= offset && items.length < limit) {
+      const view = paperView(ctx, row, { projectId: query.projectId, linkedAt, noteId, broken })
+      items.push({ ...view, noteId, linkedAt })
     }
-    const view = paperView(ctx, row, {
-      projectId: query.projectId,
-      linkedAt: link.linked_at,
-      noteId: notes.get(row.id) ?? null
-    })
-    if (term !== '' && !row.metadata.toLowerCase().includes(term)) continue
-    if (query.fileState !== undefined && view.fileState !== query.fileState) continue
-    if (query.sourceState !== undefined && row.sourceState !== query.sourceState) continue
-    if (query.hasNote !== undefined && (view.noteId !== null) !== query.hasNote) continue
-    candidates.push({
-      ...view,
-      noteId: notes.get(row.id) ?? null,
-      linkedAt: link.linked_at
-    })
+    total++
   }
+  const memberships = ctx.workspace.project(query.projectId).db
+    .prepare('SELECT folder_id FROM paper_folder_items WHERE paper_id = ?').pluck()
+  for (const item of items) item.folderIds = memberships.all(item.id) as string[]
   return {
-    items: candidates.slice(offset, offset + limit),
-    total: candidates.length,
+    items,
+    total,
     limit,
     offset
   }

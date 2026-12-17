@@ -2,6 +2,7 @@ import { networkInterfaces } from 'node:os'
 
 import type {
   AppEvent,
+  CliTarget,
   McpAccessMode,
   McpConnectionReport,
   McpStatus,
@@ -57,6 +58,7 @@ export interface McpRuntimeAccess {
 }
 
 export interface McpHandlerDeps {
+  installCli?: (target: CliTarget, port: number) => { script: string }
   /** Live server status, or null when the workspace runtime is not open. */
   status(): McpStatus | null
   settings(): SettingsStore | null
@@ -155,6 +157,11 @@ export function registerMcpHandlers(router: CommandRouter, deps: McpHandlerDeps)
   }
 
   router.registerHandler('mcp.status', mcpValidators['mcp.status'], () => status())
+
+  router.registerHandler('mcp.cli.install', mcpValidators['mcp.cli.install'], ({ target }) => {
+    if (!deps.installCli) throw appError(AppErrorCode.ExternalUnavailable, 'CLI 安装资源不可用')
+    return deps.installCli(target, status().port)
+  })
 
   router.registerHandler('mcp.probe', mcpValidators['mcp.probe'], (): McpConnectionReport => {
     const current = status()

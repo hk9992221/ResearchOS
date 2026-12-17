@@ -14,6 +14,7 @@ import type {
   AnalysisKind,
   ComparisonTable,
   CompareRequest,
+  EntityContext,
   ExperimentDetail,
   ExperimentPatch,
   ExperimentSummary,
@@ -63,6 +64,9 @@ export const experimentsApi = {
 
   get: (projectId: string, experimentId: string): Promise<ExperimentDetail> =>
     ipc.invoke('experiments.get', { projectId, experimentId }),
+
+  context: (projectId: string, target: TargetRef): Promise<EntityContext> =>
+    ipc.invoke('project.context', { projectId, entityType: target.kind, entityId: target.id }),
 
   create: (
     projectId: string,
@@ -116,6 +120,9 @@ export const experimentsApi = {
 
   runs: (projectId: string, experimentId: string): Promise<RunSummary[]> =>
     ipc.invoke('experiments.runs.list', { projectId, experimentId }),
+
+  run: (projectId: string, runId: string): Promise<RunDetail> =>
+    ipc.invoke('experiments.runs.get', { projectId, runId }),
 
   createRun: (input: RunCreateInput): Promise<RunView> =>
     ipc.invoke('experiments.runs.create', input),

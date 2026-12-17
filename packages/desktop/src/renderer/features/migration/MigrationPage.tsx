@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 
 import type { MigratePlan, MigrateProgress } from '@researchos/shared'
 
 import { Banner, Button, Card, Page, PageHeader, Skeleton, TextInput } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
+import { queryKeys } from '../../lib/query'
 
 function bytes(value: number): string {
   if (value < 1024) return `${value} B`
@@ -21,6 +23,7 @@ function bytes(value: number): string {
 /** Workspace copy-migration: plan → copy/verify/commit progress → cancel. */
 export default function MigrationPage(): JSX.Element {
   const t = useT()
+  const client = useQueryClient()
   const [target, setTarget] = useState('')
   const [plan, setPlan] = useState<MigratePlan | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
@@ -28,19 +31,32 @@ export default function MigrationPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const changeTarget = (value: string): void => {
+    setTarget(value)
+    setPlan(null)
+    setProgress(null)
+    setError(null)
+  }
+
   const choose = async (): Promise<void> => {
     setError(null)
-    const picked = await ipc.invoke('app.pickFolder', {
-      title: t('pages.migration.field_target_label')
-    })
-    if (!picked.canceled && picked.paths[0] !== undefined) {
-      setTarget(picked.paths[0])
-      setPlan(null)
+    setBusy(true)
+    try {
+      const picked = await ipc.invoke('app.pickFolder', {
+        title: t('pages.migration.field_target_label')
+      })
+      if (!picked.canceled && picked.paths[0] !== undefined) changeTarget(picked.paths[0])
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
     }
   }
 
   const makePlan = async (): Promise<void> => {
     setError(null)
+    setProgress(null)
+    setPlan(null)
     setBusy(true)
     try {
       setPlan(await ipc.invoke('workspace.migrate.plan', { targetRoot: target }))
@@ -52,10 +68,13 @@ export default function MigrationPage(): JSX.Element {
   }
 
   const start = async (): Promise<void> => {
+    if (!plan?.canProceed) return
     setError(null)
     setBusy(true)
+    setPlan(null)
+    setTarget(plan.targetRoot)
     try {
-      const job = await ipc.invoke('workspace.migrate.start', { targetRoot: target })
+      const job = await ipc.invoke('workspace.migrate.start', { targetRoot: plan.targetRoot })
       setJobId(job.jobId)
       setProgress(null)
     } catch (cause) {
@@ -77,6 +96,7 @@ export default function MigrationPage(): JSX.Element {
   useEffect(() => {
     if (jobId === null) return
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const tick = async (): Promise<void> => {
       try {
         const next = await ipc.invoke('workspace.migrate.progress', { jobId })
@@ -84,19 +104,23 @@ export default function MigrationPage(): JSX.Element {
         setProgress(next)
         if (next.state === 'succeeded' || next.state === 'failed' || next.state === 'cancelled') {
           setJobId(null)
+          void client.invalidateQueries({ queryKey: queryKeys.workspace.all })
+          void client.invalidateQueries({ queryKey: queryKeys.config })
+          return
         }
+        timer = setTimeout(() => void tick(), 500)
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
+        if (cancelled) return
+        setError(cause instanceof Error ? cause.message : String(cause))
         setJobId(null)
       }
     }
     void tick()
-    const timer = setInterval(() => void tick(), 500)
     return () => {
       cancelled = true
-      clearInterval(timer)
+      clearTimeout(timer)
     }
-  }, [jobId])
+  }, [client, jobId])
 
   const running = jobId !== null
 
@@ -104,6 +128,9 @@ export default function MigrationPage(): JSX.Element {
     <Page>
       <PageHeader title={t('pages.migration.title')} />
       {error !== null && <Banner tone="danger">{error}</Banner>}
+      {progress?.state === 'failed' && (
+        <Banner tone="danger" title={t('pages.migration.banner_failed')}>{progress.error}</Banner>
+      )}
       {progress?.state === 'succeeded' && (
         <Banner tone="success">
           {t('pages.migration.done_message', { path: target })}
@@ -114,10 +141,11 @@ export default function MigrationPage(): JSX.Element {
           <TextInput
             label={t('pages.migration.field_target_label')}
             value={target}
-            onChange={setTarget}
+            onChange={changeTarget}
+            disabled={busy || running}
             hint={t('pages.migration.field_target_desc')}
           />
-          <Button variant="secondary" onClick={() => void choose()} disabled={running}>
+          <Button variant="secondary" onClick={() => void choose()} disabled={busy || running}>
             {t('pages.migration.btn_browse')}
           </Button>
         </div>

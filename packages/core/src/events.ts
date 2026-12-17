@@ -133,7 +133,7 @@ export interface EventBusOptions {
    */
   timeZone?: string
   /** Post-commit subscriber (renderer invalidation + index hook). */
-  publish?: (event: ActivityPublished) => void
+  publish?: (event: ActivityPublished, db: Db) => void
   /** Receives subscriber failures; they never break the write path. */
   onPublishError?: (error: unknown, event: ActivityPublished) => void
 }
@@ -303,7 +303,7 @@ interface PendingPublish {
 export class EventBus {
   private readonly clock: Clock
   private readonly timeZone: string
-  private readonly publish: ((event: ActivityPublished) => void) | undefined
+  private readonly publish: EventBusOptions['publish']
   private readonly onPublishError: ((error: unknown, event: ActivityPublished) => void) | undefined
   private pending: PendingPublish[] = []
   private flushScheduled = false
@@ -474,7 +474,7 @@ export class EventBus {
         if (!visible.has(item.published.activityId)) continue
         if (this.publish === undefined) continue
         try {
-          this.publish(item.published)
+          this.publish(item.published, db)
         } catch (error) {
           this.reportPublishError(error, item.published)
         }

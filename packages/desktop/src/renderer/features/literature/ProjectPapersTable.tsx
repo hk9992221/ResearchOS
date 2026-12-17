@@ -17,12 +17,15 @@ import styles from './literature.module.css'
 
 export interface ProjectPapersTableProps {
   readonly papers: readonly ProjectPaper[]
-  readonly selected: ReadonlySet<string>
-  readonly onToggle: (paperId: string) => void
+  readonly selected: ReadonlyMap<string, ProjectPaper>
+  readonly onToggle: (paper: ProjectPaper) => void
   readonly onTogglePage: (selected: boolean) => void
   readonly onOpenPaper: (paper: ProjectPaper) => void
   readonly onOpenPdf: (paper: ProjectPaper) => void
   readonly onUnlink: (paper: ProjectPaper) => void
+  readonly archived: boolean
+  readonly folderPaths: ReadonlyMap<string, string>
+  readonly onFile: (paperId: string) => void
 }
 
 function PageCheckbox({
@@ -59,6 +62,9 @@ export function ProjectPapersTable({
   onTogglePage,
   onOpenPaper,
   onOpenPdf,
+  archived,
+  folderPaths,
+  onFile,
   onUnlink
 }: ProjectPapersTableProps): JSX.Element {
   const t = useT()
@@ -91,16 +97,23 @@ export function ProjectPapersTable({
           {papers.map((paper) => {
             const display = paperDisplay(paper)
             const checked = selected.has(paper.id)
+            const paths = paper.folderIds?.map((id) => folderPaths.get(id)).filter(Boolean).join(' · ')
             const missing = paper.fileState === 'missing' || paper.broken
             return (
-              <tr key={paper.id} className={styles.row}>
+              <tr key={paper.id} className={styles.row}
+                draggable={!archived}
+                onDragStart={(event) => {
+                  const ids = checked ? [...selected.keys()] : [paper.id]
+                  event.dataTransfer.setData('application/x-researchos-papers', JSON.stringify(ids))
+                  event.dataTransfer.effectAllowed = 'copy'
+                }}>
                 <td className={styles.checkCell}>
                   <input
                     type="checkbox"
                     className={styles.checkbox}
                     aria-label={display.title === '' ? paper.id : display.title}
                     checked={checked}
-                    onChange={() => onToggle(paper.id)}
+                    onChange={() => onToggle(paper)}
                   />
                 </td>
                 <td>
@@ -112,6 +125,7 @@ export function ProjectPapersTable({
                     >
                       {display.title === '' ? t('pages.paper.untitled') : display.title}
                     </button>
+                    {paths && <span className={styles.paperFolders} title={paths}>{paths}</span>}
                     {paper.sourceState !== 'ok' && (
                       <span className={styles.subtle}>
                         {t(
@@ -161,7 +175,15 @@ export function ProjectPapersTable({
                       onClick={() => onOpenPdf(paper)}
                     />
                     <IconButton
+                      icon={iconFor('folderOpen')}
+                      label={t('pages.literature.file_paper')}
+                      size="sm"
+                      disabled={archived}
+                      onClick={() => onFile(paper.id)}
+                    />
+                    <IconButton
                       icon={iconFor('trash')}
+                      disabled={archived}
                       label={t('pages.literature.btn_unlink')}
                       size="sm"
                       onClick={() => onUnlink(paper)}

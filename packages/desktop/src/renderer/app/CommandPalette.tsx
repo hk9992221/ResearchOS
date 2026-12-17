@@ -120,7 +120,7 @@ export function CommandPalette({
   }
 
   const runHit = (hit: SearchHitView): void => {
-    const href = searchJumpHref(hit)
+    const href = searchJumpHref(hit, searchText)
     onClose()
     if (href !== undefined) navigate(href)
   }

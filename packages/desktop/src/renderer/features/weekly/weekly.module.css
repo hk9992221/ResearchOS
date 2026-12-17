@@ -357,3 +357,16 @@
   line-height: var(--line-height-body);
   resize: vertical;
 }
+.digestLink {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--accent-default);
+  background: none;
+  cursor: pointer;
+}
+
+.digestLink:hover {
+  text-decoration: underline;
+}

@@ -30,6 +30,7 @@ export interface NotesContext {
 export interface NotesContextOptions {
   clock?: Clock
   globalDb?: Db | null
+  assertWritable?: () => void
   /** Shared bus from the composition root; defaults to a project-local bus. */
   events?: EventBus
 }
@@ -53,7 +54,10 @@ export function createNotesContext(handle: ProjectHandle, options: NotesContextO
     events,
     trash,
     relations,
-    inTx: (fn) => inImmediateTransaction(handle.db, fn)
+    inTx: (fn) => {
+      options.assertWritable?.()
+      return inImmediateTransaction(handle.db, fn)
+    }
   }
 }
 

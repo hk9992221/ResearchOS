@@ -29,6 +29,12 @@ asarUnpack:
   - '**/*.node'
 
 extraResources:
+  - from: packages/core/dist/cli
+    to: cli
+    filter:
+      - '*.js'
+  - from: resources/skills/researchos
+    to: skills/researchos
   - from: resources/appicon.png
     to: appicon.png
   - from: LICENSE

@@ -17,6 +17,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 import type { PaperAnnotation, Rect } from '@researchos/shared'
 
+import { PdfFind, type PageSearch } from './PdfFind'
 import styles from '../paper.module.css'
 
 GlobalWorkerOptions.workerSrc = workerUrl
@@ -35,7 +36,9 @@ export interface PdfCanvasProps {
   readonly zoom: number
   readonly fit: PdfFit
   readonly annotations: readonly PaperAnnotation[]
-  readonly focusAnnotationId: string | null
+  readonly focusAnnotation: { id: string } | null
+  readonly search: PageSearch | null
+  readonly onSearchChange: (search: PageSearch | null) => void
   readonly onPageCount: (count: number) => void
   readonly onScale: (scale: number) => void
   readonly onSelection: (selection: PdfSelection | null) => void
@@ -58,7 +61,9 @@ export default function PdfCanvas({
   zoom,
   fit,
   annotations,
-  focusAnnotationId,
+  focusAnnotation,
+  search,
+  onSearchChange,
   onPageCount,
   onScale,
   onSelection,
@@ -71,7 +76,8 @@ export default function PdfCanvas({
   const pageFrameRef = useRef<HTMLDivElement>(null)
   const versionRef = useRef(0)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
-  const [page, setPage] = useState<PDFPageProxy | null>(null)
+  const [page, setPage] = useState<{ data: PDFPageProxy; number: number } | null>(null)
+  const [readyPage, setReadyPage] = useState<{ number: number; element: HTMLElement } | null>(null)
   const [container, setContainer] = useState({ width: 0, height: 0 })
   const [display, setDisplay] = useState({ width: 0, height: 0 })
   const [scale, setScale] = useState(1)
@@ -80,6 +86,7 @@ export default function PdfCanvas({
     let cancelled = false
     setDoc(null)
     setPage(null)
+    setReadyPage(null)
     const task = getDocument({
       url,
       // pdf.js 6 ships its JBIG2/OpenJPEG decoders and CMaps as separate static
@@ -134,7 +141,7 @@ export default function PdfCanvas({
     doc
       .getPage(pageNo)
       .then((loaded) => {
-        if (!cancelled) setPage(loaded)
+        if (!cancelled) setPage({ data: loaded, number: pageNo })
       })
       .catch((cause: unknown) => {
         if (!cancelled && !isCancelled(cause)) {
@@ -147,10 +154,11 @@ export default function PdfCanvas({
   }, [doc, pageNo, onError, onRendering])
 
   useEffect(() => {
-    if (page === null) return
+    if (page === null || page.number !== pageNo) return
     const version = ++versionRef.current
     let cancelled = false
-    const base = page.getViewport({ scale: 1 })
+    setReadyPage(null)
+    const base = page.data.getViewport({ scale: 1 })
     let scale = zoom
     if (fit === 'width' && base.width > 0) {
       scale = Math.max(0.25, (container.width - 48) / base.width)
@@ -163,7 +171,7 @@ export default function PdfCanvas({
     scale = Math.min(4, scale)
     setScale(scale)
     onScale(scale)
-    const viewport = page.getViewport({ scale })
+    const viewport = page.data.getViewport({ scale })
     const canvas = canvasRef.current
     const textLayer = textLayerRef.current
     if (canvas === null || textLayer === null) {
@@ -185,7 +193,8 @@ export default function PdfCanvas({
       }
     }
     onRendering(true)
-    const renderTask = page.render({
+    let layer: TextLayer | null = null
+    const renderTask = page.data.render({
       canvasContext: context,
       canvas,
       viewport,
@@ -195,12 +204,15 @@ export default function PdfCanvas({
       .then(async () => {
         if (cancelled || version !== versionRef.current) return
         textLayer.replaceChildren()
-        const layer = new TextLayer({
-          textContentSource: page.streamTextContent(),
+        layer = new TextLayer({
+          textContentSource: page.data.streamTextContent(),
           container: textLayer,
           viewport
         })
         await layer.render()
+        if (!cancelled && version === versionRef.current) {
+          setReadyPage({ number: page.number, element: textLayer })
+        }
       })
       .catch((cause: unknown) => {
         if (!isCancelled(cause) && !cancelled) {
@@ -214,29 +226,31 @@ export default function PdfCanvas({
       cancelled = true
       versionRef.current += 1
       renderTask.cancel()
+      layer?.cancel?.()
     }
-  }, [page, zoom, fit, container.width, container.height, onError, onRendering, onScale])
+  }, [page, pageNo, zoom, fit, container.width, container.height, onError, onRendering, onScale])
 
   useEffect(() => {
-    if (focusAnnotationId === null) return
+    if (focusAnnotation === null || readyPage?.number !== pageNo) return
     const frame = pageFrameRef.current
     if (frame === null) return
-    const element = frame.querySelector<HTMLElement>(
-      `[data-annotation-id="${CSS.escape(focusAnnotationId)}"]`
-    )
-    if (element === null) return
-    element.scrollIntoView?.({ block: 'center' })
+    const parts = Array.from(frame.querySelectorAll<HTMLElement>('[data-annotation-id]'))
+      .filter((element) => element.dataset.annotationId === focusAnnotation.id)
+    if (parts.length === 0) return
+    parts[0]?.scrollIntoView?.({ block: 'center', inline: 'center' })
     const flash = styles.highlightFlash ?? 'highlight-flash'
-    element.classList.add(flash)
-    const timer = window.setTimeout(() => {
-      element.classList.remove(flash)
-    }, 1200)
-    return () => window.clearTimeout(timer)
-  }, [focusAnnotationId, annotations, pageNo, display.width])
+    parts.forEach((part) => part.classList.add(flash))
+    const clear = (): void => parts.forEach((part) => part.classList.remove(flash))
+    const timer = window.setTimeout(clear, 1200)
+    return () => {
+      window.clearTimeout(timer)
+      clear()
+    }
+  }, [focusAnnotation, annotations, pageNo, readyPage])
 
   const captureSelection = useCallback((): void => {
     const frame = pageFrameRef.current
-    if (frame === null) return
+    if (frame === null || readyPage?.number !== pageNo) return
     const selection = window.getSelection()
     if (selection === null || selection.rangeCount === 0) {
       onSelection(null)
@@ -248,6 +262,10 @@ export default function PdfCanvas({
       return
     }
     const range = selection.getRangeAt(0)
+    if (!frame.contains(range.commonAncestorContainer)) {
+      onSelection(null)
+      return
+    }
     const pageRect = frame.getBoundingClientRect()
     const width = pageRect.width > 0 ? pageRect.width : display.width
     const height = pageRect.height > 0 ? pageRect.height : display.height
@@ -267,7 +285,7 @@ export default function PdfCanvas({
       return
     }
     onSelection({ pageNo, rects, quote: quote.slice(0, 20_000) })
-  }, [display.height, display.width, onSelection, pageNo])
+  }, [display.height, display.width, onSelection, pageNo, readyPage])
 
   const pageStyle: CSSProperties | undefined =
     display.width === 0
@@ -283,6 +301,15 @@ export default function PdfCanvas({
         } as CSSProperties)
 
   return (
+    <>
+    {search !== null && (
+      <PdfFind
+        key={pageNo}
+        search={search}
+        onChange={onSearchChange}
+        layer={readyPage?.number === pageNo ? readyPage : null}
+      />
+    )}
     <div ref={containerRef} className={styles.canvasArea} onMouseUp={captureSelection}>
       {page !== null && (
         <div ref={pageFrameRef} className={styles.pageFrame} style={pageStyle}>
@@ -311,5 +338,6 @@ export default function PdfCanvas({
         </div>
       )}
     </div>
+    </>
   )
 }

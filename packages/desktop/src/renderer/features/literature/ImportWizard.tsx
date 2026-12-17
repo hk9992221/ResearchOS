@@ -11,6 +11,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import type {
   ImportOutcomeStatus,
   ImportPreview,
+  ImportSelection,
   ImportReport,
   ZoteroCollection,
   ZoteroItem,
@@ -64,12 +65,15 @@ function sleep(ms: number): Promise<void> {
 export interface ImportWizardProps {
   readonly open: boolean
   readonly projectId: string
+  readonly folderId?: string
   readonly onClose: () => void
-  readonly onImported: () => void
+  readonly onImported: (root?: string) => void
 }
 
-export function ImportWizard({ open, projectId, onClose, onImported }: ImportWizardProps): JSX.Element {
+export function ImportWizard({ open, projectId, folderId, onClose, onImported }: ImportWizardProps): JSX.Element {
   const t = useT()
+  const [destination] = useState(folderId)
+  const [selection, setSelection] = useState<ImportSelection | null>(null)
   const [step, setStep] = useState<Step>('connection')
   const [status, setStatus] = useState<ZoteroStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
@@ -233,18 +237,19 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
     setItemsOffset(0)
   }
 
-  const goPreview = async (): Promise<void> => {
-    if (source === null || selected.size === 0) return
+  const goPreview = async (whole = false): Promise<void> => {
+    if (!source || (whole ? !source.collectionKey : selected.size === 0)) return
+    const target = { libraryId: source.libraryId, ...(destination ? { folderId: destination } : {}) }
+    const request: ImportSelection = whole && source.collectionKey
+      ? { ...target, kind: 'collection', collectionKey: source.collectionKey, includeSubcollections: true }
+      : { ...target, kind: 'items', itemKeys: [...selected] }
+    setSelection(request)
     setStep('preview')
     setPreviewLoading(true)
     setPreviewError(null)
     setPreview(null)
     try {
-      const next = await literatureApi.previewImport(projectId, {
-        kind: 'items',
-        libraryId: source.libraryId,
-        itemKeys: [...selected]
-      })
+      const next = await literatureApi.previewImport(projectId, request)
       setPreview(next)
     } catch (cause) {
       setPreviewError(cause instanceof Error ? cause.message : String(cause))
@@ -254,26 +259,22 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
   }
 
   const startImport = async (): Promise<void> => {
-    if (source === null || selected.size === 0) return
+    if (selection === null) return
     setStep('running')
     setRunError(null)
     setReport(null)
     try {
-      const started = await literatureApi.startImport(projectId, {
-        kind: 'items',
-        libraryId: source.libraryId,
-        itemKeys: [...selected]
-      })
+      const started = await literatureApi.startImport(projectId, selection)
       setJobId(started.jobId)
       for (;;) {
         const next = await literatureApi.importReport(started.jobId)
         setReport(next)
         if (next.state === 'succeeded' || next.state === 'failed' || next.state === 'cancelled') {
+          onImported(next.rootFolderId)
           break
         }
         await sleep(REPORT_INTERVAL_MS)
       }
-      onImported()
     } catch (cause) {
       setRunError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -282,6 +283,7 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
   }
 
   const selectedCount = selected.size
+  const readyCount = preview?.entries.filter((entry) => entry.pdfFound).length ?? 0
   const canContinue =
     step === 'connection'
       ? status !== null && status.available
@@ -290,7 +292,7 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
         : step === 'items'
           ? selectedCount > 0 && !itemsLoading
           : step === 'preview'
-            ? preview !== null && preview.importable > 0
+            ? preview !== null && (readyCount > 0 || (preview.folderCount ?? 0) > 0)
             : false
 
   const stepIndex = STEP_ORDER.indexOf(step === 'result' || step === 'running' ? 'preview' : step)
@@ -657,6 +659,7 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
         <div className={styles.stack}>
           <p className={styles.subtle}>{t('pages.literature.dialog_desc')}</p>
           <div className={styles.summaryRow}>
+            {!!preview.folderCount && <strong>{t('pages.literature.folder_count', { count: preview.folderCount })}</strong>}
             <span>{t('pages.literature.import_preview_summary', {
               importable: preview.importable,
               already: preview.alreadyPresent,
@@ -841,11 +844,16 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
                 variant="secondary"
                 onClick={() => {
                   if (step === 'items') setStep('choose')
-                  else if (step === 'preview') setStep('items')
+                  else if (step === 'preview') setStep(selection?.kind === 'collection' ? 'choose' : 'items')
                   else if (step === 'choose') setStep('connection')
                 }}
               >
                 {t('pages.literature.btn_back')}
+              </Button>
+            )}
+            {step === 'choose' && source?.collectionKey && (
+              <Button variant="secondary" onClick={() => void goPreview(true)}>
+                {t('pages.literature.btn_import_collection')}
               </Button>
             )}
             {step === 'preview' ? (
@@ -854,7 +862,9 @@ export function ImportWizard({ open, projectId, onClose, onImported }: ImportWiz
                 disabled={!canContinue || previewLoading}
                 onClick={() => void startImport()}
               >
-                {t('pages.literature.btn_import_count', { count: preview?.importable ?? 0 })}
+                {selection?.kind === 'collection'
+                  ? t('pages.literature.import_tree')
+                  : t('pages.literature.btn_import_count', { count: readyCount })}
               </Button>
             ) : (
               <Button

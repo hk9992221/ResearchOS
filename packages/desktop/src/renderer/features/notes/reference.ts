@@ -26,21 +26,25 @@ export interface ReferenceCandidate {
 export interface RosTarget {
   readonly type: string
   readonly id: string
-  /** Page hint from `?page=N`; papers only. */
+  /** Page hint from a query or fragment on a paper reference. */
   readonly page: number | null
+  readonly annotation?: string
 }
 
-const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-fA-F-]{36})(?:\?[^\s)]*page=(\d+))?/g
+const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-fA-F-]{36})(?:[?#][^\s)>\]]*page=\d+(?:&annotation=[\w%-]+)?)?/g
 
 /** parseRosTarget reads a `ros://` URL, or null for anything else. */
 export function parseRosTarget(href: string): RosTarget | null {
-  const match = /^ros:\/\/([a-z_]+)\/([0-9a-fA-F-]{36})(?:\?(.*))?$/u.exec(href)
+  const match = /^ros:\/\/([a-z_]+)\/([0-9a-fA-F-]{36})(?:[?#](.*))?$/u.exec(href)
   if (match === null) return null
   const type = match[1] ?? ''
   const id = match[2] ?? ''
   const query = match[3] ?? ''
-  const pageMatch = /(?:^|&)page=(\d+)/u.exec(query)
-  return { type, id, page: pageMatch === null ? null : Number(pageMatch[1]) }
+  const params = new URLSearchParams(query)
+  const pageNo = Number(params.get('page'))
+  const page = Number.isSafeInteger(pageNo) && pageNo > 0 ? pageNo : null
+  const annotation = params.get('annotation')
+  return { type, id, page, ...(annotation && type === 'paper' ? { annotation } : {}) }
 }
 
 export function rosHref(type: string, id: string, page: number | null = null): string {

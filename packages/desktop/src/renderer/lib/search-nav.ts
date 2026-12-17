@@ -20,7 +20,7 @@ const ENTITY_ROUTE: Readonly<Record<string, RouteKind>> = {
   db_record: 'notes'
 }
 
-export function searchJumpHref(hit: SearchHitView): string | undefined {
+export function searchJumpHref(hit: SearchHitView, queryText = ''): string | undefined {
   const projectId = hit.target.projectId
   const entityId = hit.target.entityId
   if (projectId === '' || entityId === '') return undefined
@@ -41,6 +41,7 @@ export function searchJumpHref(hit: SearchHitView): string | undefined {
     params.set('heading', locator.heading)
   }
   if (locator.charStart !== undefined) params.set('offset', String(locator.charStart))
+  if (queryText && (isPdf || routeKind === 'note')) params.set('q', queryText)
   if (hit.target.kind === 'db_record') params.set('record', entityId)
 
   const query = params.toString()

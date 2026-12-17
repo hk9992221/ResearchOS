@@ -12,6 +12,7 @@ import type {
 
 import { formatTimestamp, type Clock } from '../../clock'
 import type { ProjectService } from '../project/service'
+import { readResume } from './resume'
 
 /**
  * Global Dashboard: the project card grid, per-project statistics,
@@ -76,7 +77,9 @@ export class DashboardService {
     const generation = this.generation
     const snapshot = this.build()
     if (generation === this.generation) {
-      this.cache = { snapshot, expires: this.clock.now().getTime() + this.cacheTtlMs }
+      const now = this.clock.now()
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      this.cache = { snapshot, expires: Math.min(now.getTime() + this.cacheTtlMs, midnight.getTime()) }
     }
     return snapshot
   }
@@ -165,16 +168,21 @@ export class DashboardService {
           healthy: false
         }
       }
-      return {
-        card: {
-          project,
-          stats,
-          lastActivityAt: stats.lastActivityAt,
-          archived: project.status === 'archived',
-          degraded: false
-        },
-        healthy: true
+      const card: DashboardProjectCard = {
+        project,
+        stats,
+        lastActivityAt: stats.lastActivityAt,
+        archived: project.status === 'archived',
+        degraded: false
       }
+      if (!card.archived) {
+        try {
+          card.resume = readResume(this.project.workspace.project(project.id).db, this.clock.now())
+        } catch {
+          // A failed shortcut query must not erase the project's valid statistics.
+        }
+      }
+      return { card, healthy: true }
     } catch {
       return {
         card: {

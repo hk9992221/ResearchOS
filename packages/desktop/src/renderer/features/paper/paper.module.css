@@ -387,3 +387,136 @@
   color: var(--status-danger);
   font-size: var(--text-caption-size);
 }
+
+.pdfSearch {
+  flex: 1;
+  min-width: 80px;
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+/* PDF.js supplies per-run dimensions and transforms through CSS variables. */
+.textLayer {
+  --min-font-size: 1;
+  opacity: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+
+.textLayer :is(span, br) {
+  user-select: text;
+  position: absolute;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+
+.textLayer :global(.markedContent) {
+  display: contents;
+}
+
+.textLayer ::selection {
+  background: color-mix(in srgb, var(--accent-default) 35%, transparent);
+}
+
+.textLayer mark {
+  color: transparent;
+  background: color-mix(in srgb, var(--status-warning) 36%, transparent);
+}
+
+.textLayer mark[aria-current] {
+  background: color-mix(in srgb, var(--status-warning) 68%, transparent);
+  outline: 1px solid var(--status-warning);
+}
+
+.pdfShell.pdfSplit {
+  height: calc(100vh - 160px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.pdfSplit[data-expanded='true'] {
+  grid-template-columns: minmax(0, 1fr) var(--space-3) max(248px, var(--pdf-panel-width));
+}
+
+.pdfSplit .canvasArea {
+  justify-content: safe center;
+}
+
+.pdfSplit .pageFrame {
+  flex: none;
+}
+
+.pdfSplit .sidebarHead {
+  padding-block: 0;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.pdfHandle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.pdfHandle::after {
+  content: '';
+  width: 3px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--border-strong);
+}
+
+.pdfHandle:is(:hover, :focus-visible, :active)::after {
+  background: var(--accent-default);
+}
+
+.pdfNote {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pdfNote .conflictActions {
+  flex-wrap: wrap;
+}
+
+.pdfEditor {
+  flex: 1;
+  min-height: 128px;
+}
+
+.pdfEditor > div {
+  min-height: 0;
+}
+
+.pdfSave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-top: var(--border-width) solid var(--border-default);
+}
+
+@media (max-width: 760px) {
+  .pdfSplit[data-expanded='true'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(300px, 1fr) minmax(220px, 0.65fr);
+    min-height: 540px;
+    gap: var(--space-2);
+  }
+
+  .pdfHandle {
+    display: none;
+  }
+}

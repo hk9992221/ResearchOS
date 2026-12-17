@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
@@ -23,6 +23,8 @@ import {
 } from '../../design/components'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
+import { ipc } from '../../lib/ipc'
+import { routeHref } from '../../routes'
 import { ideasApi } from './api'
 import { EvidenceCreateDialog } from './EvidenceCreateDialog'
 import { ExtractDialog } from './ExtractDialog'
@@ -36,6 +38,7 @@ export interface EvidencePanelProps {
   readonly projectId: string
   readonly idea: IdeaDetail
   readonly archived: boolean
+  readonly focusId?: string | null
 }
 
 /**
@@ -43,7 +46,7 @@ export interface EvidencePanelProps {
  * the manual add form and the extraction job strip. Drafts never move the
  * counts until confirmed — the counts come from the confirmed query only.
  */
-export function EvidencePanel({ projectId, idea, archived }: EvidencePanelProps): JSX.Element {
+export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePanelProps): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -131,9 +134,43 @@ export function EvidencePanel({ projectId, idea, archived }: EvidencePanelProps)
   }
 
   const evidence = confirmed.data?.pages.flatMap((page) => page.items) ?? []
+  const draftItems = [...(drafts.data?.items ?? [])]
+  const loaded = evidence.some((item) => item.id === focusId) || draftItems.some((item) => item.id === focusId)
+  const focused = useQuery({
+    queryKey: ['ideas', projectId, 'evidence', idea.id, 'focused', focusId],
+    queryFn: () => ideasApi.evidence.get(projectId, focusId!),
+    enabled: !!focusId && !confirmed.isPending && !drafts.isPending && !loaded,
+    retry: false
+  })
+  const extra = focused.data
+  if (!loaded && extra && extra.ideaId === idea.id && !extra.deletedAt) {
+    if (extra.confirmed) evidence.unshift(extra)
+    else draftItems.unshift(extra)
+  }
   const support = evidence.filter((item) => item.direction === 'support')
   const oppose = evidence.filter((item) => item.direction === 'oppose')
-  const draftItems = drafts.data?.items ?? []
+  const focusRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    focusRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [focusId, loaded, extra])
+
+  const followSource = async (item: EvidenceView, destination: string): Promise<void> => {
+    if (item.source.type === 'paper') {
+      const paperId = item.source.id
+      try {
+        const annotations = await ipc.invoke('literature.annotations.list', { projectId, paperId })
+        const hit = annotations.find((entry) => entry.evidenceId === item.id)
+        const pdf = routeHref('pdf', { projectId, entityId: paperId })
+        if (hit && pdf) {
+          navigate(pdf + '?' + new URLSearchParams({ page: String(hit.pageNo), annotation: hit.id }))
+          return
+        }
+      } catch {
+        // A paper remains accessible even when its PDF annotation cannot be read.
+      }
+    }
+    navigate(destination)
+  }
 
   const sourceLink = (item: EvidenceView): JSX.Element => {
     const href = rosHref({ type: item.source.type, id: item.source.id })
@@ -153,7 +190,7 @@ export function EvidencePanel({ projectId, idea, archived }: EvidencePanelProps)
             className={styles.linkButton}
             onClick={(event) => {
               event.preventDefault()
-              navigate(destination)
+              void followSource(item, destination)
             }}
           >
             {label}
@@ -167,7 +204,8 @@ export function EvidencePanel({ projectId, idea, archived }: EvidencePanelProps)
   }
 
   const card = (item: EvidenceView): JSX.Element => (
-    <article key={item.id} className={styles.evidenceCard}>
+    <article key={item.id} className={styles.evidenceCard} data-focused={item.id === focusId}
+      ref={item.id === focusId ? focusRef : undefined}>
       <header className={styles.evidenceHead}>
         <Badge tone={item.direction === 'support' ? 'success' : 'danger'}>
           {t(item.direction === 'support' ? 'pages.ideas.direction_support' : 'pages.ideas.direction_oppose')}
@@ -213,6 +251,14 @@ export function EvidencePanel({ projectId, idea, archived }: EvidencePanelProps)
           {actionError}
         </Banner>
       )}
+      {!loaded && focused.isError && (
+        <ErrorState
+          title={t('pages.ideas.banner_problem')}
+          message={focused.error.message}
+          onRetry={() => void focused.refetch()}
+          retryLabel={t('pages.ideas.retry')}
+        />
+      )}
 
       {draftItems.length > 0 && (
         <section className={styles.drafts}>
@@ -220,7 +266,8 @@ export function EvidencePanel({ projectId, idea, archived }: EvidencePanelProps)
             {t('pages.ideas.drafts_card')} ({draftItems.length})
           </h3>
           {draftItems.map((draft) => (
-            <article key={draft.id} className={styles.evidenceCard}>
+            <article key={draft.id} className={styles.evidenceCard} data-focused={draft.id === focusId}
+              ref={draft.id === focusId ? focusRef : undefined}>
               <header className={styles.evidenceHead}>
                 <Badge tone="info">{t('pages.ideas.draft_marker')}</Badge>
                 {sourceLink(draft)}

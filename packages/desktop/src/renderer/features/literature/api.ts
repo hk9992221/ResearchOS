@@ -6,6 +6,9 @@
 
 import type {
   AnnotationInput,
+  BibTeXRequest,
+  FilePapersRequest,
+  PaperFolder,
   McpJob,
   ImportPreview,
   ImportReport,
@@ -37,6 +40,29 @@ export interface ZoteroItemsRequest {
 }
 
 export const literatureApi = {
+  bibtex: (request: BibTeXRequest) => ipc.invoke('literature.papers.bibtex', request),
+
+  saveBibTeX: (title: string, content: string) => ipc.invoke('app.saveTextFile', {
+    title, defaultPath: 'references.bib', filters: [{ name: 'BibTeX', extensions: ['bib'] }], content
+  }),
+
+  folders: (projectId: string): Promise<PaperFolder[]> =>
+    ipc.invoke('literature.folders.list', { projectId }),
+
+  createFolder: (projectId: string, name: string, parentId: string | null) =>
+    ipc.invoke('literature.folders.create', { projectId, name, parentId }),
+
+  updateFolder: (projectId: string, id: string, name: string, parentId: string | null) =>
+    ipc.invoke('literature.folders.update', { projectId, id, name, parentId }),
+
+  deleteFolder: (projectId: string, id: string) =>
+    ipc.invoke('literature.folders.delete', { projectId, id }),
+
+  filePapers: (request: FilePapersRequest) => ipc.invoke('literature.folders.file', request),
+
+  importFolder: (projectId: string, folderId?: string) =>
+    ipc.invoke('literature.folders.import', { projectId, ...(folderId ? { folderId } : {}) }),
+
   zoteroStatus: (refresh = false): Promise<ZoteroStatus> =>
     ipc.invoke('literature.zotero.status', { refresh }),
 

@@ -166,6 +166,7 @@ export const queryKeys = {
 const ENTITY_QUERY_ROOTS: Readonly<Record<string, readonly string[]>> = {
   project: ['projects', 'project'],
   paper: ['literature', 'project'],
+  paper_folder: ['literature', 'project'],
   note: ['notes', 'project'],
   research_database: ['notes', 'project'],
   db_field: ['notes', 'project'],

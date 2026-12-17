@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
 import type { AttachmentInfo, DbRecord } from '@researchos/shared'
 
@@ -19,9 +19,10 @@ import { useCurrentProject } from '../../app/useCurrentProject'
 import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
-import { queryKeys, registerFlushHandler } from '../../lib/query'
+import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
-import { createBodySaver, type BodySaver, type SaveConflict, type SaveState } from './body-saver'
+import { useBodyEditor } from './useBodyEditor'
+import { NoteHistory } from './NoteHistory'
 import { MarkdownEditor } from './MarkdownEditor'
 import { MarkdownPreview } from './MarkdownPreview'
 import { notesApi } from './notes-api'
@@ -53,10 +54,18 @@ export default function NoteEditorPage({
   const projectId = routeProjectId ?? current.projectId
   const noteId = entityId ?? ''
 
-  const [markdown, setMarkdown] = useState('')
   const [mode, setMode] = useState<EditorMode>('split')
-  const [saveState, setSaveState] = useState<SaveState>('saved')
-  const [conflict, setConflict] = useState<SaveConflict | null>(null)
+  const { key: locationKey } = useLocation()
+  const [params, setParams] = useSearchParams()
+  const jump = useMemo(() => {
+    if (!params.has('q') && !params.has('heading') && !params.has('offset') && !params.has('annotation')) return undefined
+    return { query: params.get('q') ?? '', heading: params.get('heading') ?? '',
+      annotation: params.get('annotation') ?? undefined,
+      offset: params.has('offset') ? Number(params.get('offset')) : undefined }
+  }, [params, locationKey])
+  useEffect(() => {
+    if (jump) setMode((current) => current === 'preview' ? 'split' : current)
+  }, [jump])
   const [conflictBusy, setConflictBusy] = useState(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -68,9 +77,7 @@ export default function NoteEditorPage({
   const [tagsOpen, setTagsOpen] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
   const [detachOpen, setDetachOpen] = useState(false)
-  const saverRef = useRef<BodySaver | null>(null)
   const loadedNoteRef = useRef<string | null>(null)
-  const loadedBodyRef = useRef<string | null>(null)
 
   const noteQuery = useQuery({
     queryKey: queryKeys.notes.detail(projectId ?? 'none', noteId),
@@ -84,6 +91,20 @@ export default function NoteEditorPage({
   })
   const note = noteQuery.data ?? null
   const body = bodyQuery.data ?? null
+  const archived = current.archived
+  const deleted = note?.deletedAt !== null && note?.deletedAt !== undefined
+  const missing = body?.state === 'missing' || note?.fileState === 'missing'
+  const readOnly = archived || deleted || missing
+  const editor = useBodyEditor({
+    projectId,
+    noteId: note === null ? undefined : body?.noteId,
+    paperId: note?.paperId,
+    title: note?.title,
+    readOnly,
+    markdown: body?.markdown,
+    hash: body?.hash
+  })
+  const { text: markdown, state: saveState, conflict, flush } = editor
 
   const linksQuery = useQuery({
     queryKey: ['notes', projectId ?? 'none', 'links', noteId],
@@ -111,11 +132,6 @@ export default function NoteEditorPage({
     retry: 0
   })
 
-  const archived = current.archived
-  const deleted = note?.deletedAt !== null && note?.deletedAt !== undefined
-  const missing = body?.state === 'missing' || note?.fileState === 'missing'
-  const readOnly = archived || deleted || missing
-
   useEffect(() => {
     if (note === null) return
     if (loadedNoteRef.current === note.id) return
@@ -125,54 +141,15 @@ export default function NoteEditorPage({
   }, [note])
 
   useEffect(() => {
-    if (body === null || loadedBodyRef.current === body.noteId) return
-    loadedBodyRef.current = body.noteId
-    setMarkdown(body.markdown)
-  }, [body])
-
-  useEffect(() => {
-    if (body === null || projectId === null || noteId === '') return
-    const saver = createBodySaver({
-      projectId,
-      noteId,
-      initialHash: body.hash,
-      onState: setSaveState,
-      onConflict: (next) => {
-        setConflict(next)
-      },
-      onSaved: () => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.notes.detail(projectId, noteId) })
-        void queryClient.invalidateQueries({ queryKey: ['notes', projectId, 'list'] })
-      }
-    })
-    saverRef.current = saver
-    const detachFlush = registerFlushHandler(() => saver.flush())
-    return () => {
-      detachFlush()
-      saver.dispose()
-      saverRef.current = null
-    }
-    // The token comes from the first successful body read; conflict recovery
-    // replaces it through acceptDisk/overwrite, never by rebuilding the saver.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [body?.noteId, projectId, noteId])
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
-        void saverRef.current?.flush()
+        void flush()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
-
-  const changeMarkdown = useCallback((next: string) => {
-    setMarkdown(next)
-    if (readOnly) return
-    saverRef.current?.schedule(next)
-  }, [readOnly])
+  }, [flush])
 
   const openEntity = useCallback(
     (type: string, id: string): void => {
@@ -195,13 +172,29 @@ export default function NoteEditorPage({
         setNotice(t('pages.notes.toast_link_missing'))
         return
       }
+      if (target.type === 'paper' && target.page !== null && projectId !== null) {
+        const pdf = routeHref('pdf', { projectId, entityId: target.id })
+        if (pdf !== undefined) {
+          const params = new URLSearchParams({ page: String(target.page) })
+          if (target.annotation) params.set('annotation', target.annotation)
+          navigate(pdf + '?' + params.toString())
+          return
+        }
+      }
       openEntity(target.type, target.id)
     },
-    [openEntity, t]
+    [navigate, openEntity, projectId, t]
   )
 
   const refreshNote = async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.notes.all(projectId ?? '') })
+  }
+
+  const refreshMetadata = async (): Promise<void> => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.notes.detail(projectId ?? '', noteId) }),
+      queryClient.invalidateQueries({ queryKey: ['notes', projectId, 'body', noteId] })
+    ])
   }
 
   const saveMeta = async (patch: { title?: string; description?: string }): Promise<void> => {
@@ -210,7 +203,7 @@ export default function NoteEditorPage({
       const updated = await notesApi.updateMeta(projectId, note.id, patch, note.updatedAt)
       setTitle(updated.title)
       setDescription(updated.description)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.notes.detail(projectId, note.id) })
+      await refreshMetadata()
       setNotice(t('pages.notes.toast_meta_saved'))
     } catch (cause) {
       setError(cause)
@@ -222,10 +215,8 @@ export default function NoteEditorPage({
     setConflictBusy(true)
     try {
       const fresh = await notesApi.body(projectId, noteId)
-      setMarkdown(fresh.markdown)
-      saverRef.current?.acceptDisk(fresh.markdown, fresh.hash)
+      editor.acceptDisk(fresh.markdown, fresh.hash)
       queryClient.setQueryData(['notes', projectId, 'body', noteId], fresh)
-      setConflict(null)
     } catch (cause) {
       setError(cause)
     } finally {
@@ -237,8 +228,7 @@ export default function NoteEditorPage({
     if (conflict === null) return
     setConflictBusy(true)
     try {
-      await saverRef.current?.overwrite(conflict)
-      setConflict(null)
+      await editor.overwrite()
     } catch (cause) {
       setError(cause)
     } finally {
@@ -259,8 +249,7 @@ export default function NoteEditorPage({
       const path = `../attachments/${noteId}/${attachment.fileName}`
       const image = `\n![${attachment.fileName}](${path})\n`
       const next = `${markdown}${image}`
-      setMarkdown(next)
-      saverRef.current?.schedule(next)
+      editor.change(next)
       await queryClient.invalidateQueries({
         queryKey: ['notes', projectId, 'attachments', noteId]
       })
@@ -300,6 +289,7 @@ export default function NoteEditorPage({
     setBusy(true)
     try {
       await notesApi.addTags(projectId, noteId, names)
+      await refreshMetadata()
       setTagDraft('')
       setTagsOpen(false)
       setNotice(t('pages.notes.toast_tags_saved'))
@@ -320,6 +310,7 @@ export default function NoteEditorPage({
     setBusy(true)
     try {
       await notesApi.removeTags(projectId, noteId, names)
+      await refreshMetadata()
       setTagDraft('')
       setTagsOpen(false)
       setNotice(t('pages.notes.toast_tags_saved'))
@@ -395,6 +386,7 @@ export default function NoteEditorPage({
   if (note === null) {
     return <EmptyState title={t('pages.notes.not_found_title')} description={t('pages.notes.not_found_reason')} />
   }
+  if (!editor.ready && !editor.error) return <Skeleton rows={8} />
 
   const unresolved = new Set(
     (linksQuery.data ?? []).filter((link) => !link.resolved).map((link) => link.href)
@@ -445,6 +437,7 @@ export default function NoteEditorPage({
           <Button variant="ghost" size="sm" icon={iconFor('fileText')} disabled={readOnly || busy} onClick={() => void insertImage()}>
             {t('pages.notes.image_insert')}
           </Button>
+          <NoteHistory editor={editor} readOnly={readOnly} />
           <Button variant="ghost" size="sm" disabled={readOnly} onClick={() => setTagsOpen(true)}>
             {t('pages.notes.tags_title')}
           </Button>
@@ -469,9 +462,9 @@ export default function NoteEditorPage({
           {notice}
         </Banner>
       )}
-      {error !== null && (
+      {(error !== null || editor.error !== null) && (
         <Banner tone="danger" title={t('pages.notes.banner_problem')}>
-          {error instanceof Error ? error.message : String(error)}
+          {editor.error ?? (error instanceof Error ? error.message : String(error))}
         </Banner>
       )}
 
@@ -491,11 +484,18 @@ export default function NoteEditorPage({
         {mode !== 'preview' && (
           <div className={styles.editorPane}>
             <MarkdownEditor
+              key={noteId}
+              jump={jump}
+              onDismissJump={() => {
+                const next = new URLSearchParams(params)
+                for (const key of ['q', 'offset', 'heading', 'annotation']) next.delete(key)
+                setParams(next, { replace: true })
+              }}
               value={markdown}
               projectId={projectId}
-              readOnly={readOnly}
-              onChange={changeMarkdown}
-              onSave={() => void saverRef.current?.flush()}
+              readOnly={readOnly || !editor.ready}
+              onChange={(next) => { if (!readOnly && editor.ready) editor.change(next) }}
+              onSave={() => void flush()}
               onOpenReference={openReference}
             />
           </div>
@@ -529,6 +529,10 @@ export default function NoteEditorPage({
                       type="button"
                       className={styles.linkButton}
                       onClick={() => {
+                        if (link.type === 'paper' && link.pageNo !== null) {
+                          openReference(link.href)
+                          return
+                        }
                         if (link.type !== null && link.targetId !== null) {
                           openEntity(link.type, link.targetId)
                           return

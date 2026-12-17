@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import type { TargetRef } from '@researchos/shared'
@@ -28,34 +28,33 @@ import { AnalysisTab } from './AnalysisTab'
 import { RunDialog } from './RunDialog'
 import { RunStatusBadge } from './StatusBadge'
 import { SnapshotsTab } from './SnapshotsTab'
-import { formatTime, parseRosTarget, rosHrefFor } from './model'
+import { formatTime, parseRosTarget, rosHrefFor, runHref } from './model'
 import { useFeatureToasts } from './useFeatureToasts'
 import styles from './experiments.module.css'
-
-type RunTab = 'results' | 'snapshots'
 
 export interface RunDetailPageProps {
   readonly projectId?: string
   readonly entityId?: string
 }
 
-/**
- * The run route. A run belongs to an experiment and the contract has no
- * `runs.get`, so the experiment id travels in `?experiment=` from the runs tab;
- * the list of that experiment then resolves the run. A direct link without the
- * hint says so instead of guessing.
- */
+/** Project-wide references may point straight to a run without its parent id. */
 export default function RunDetailPage({ projectId, entityId }: RunDetailPageProps): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const { projectId: currentProjectId, archived } = useCurrentProject()
   const resolvedProjectId = projectId ?? currentProjectId
-  const [searchParams] = useSearchParams()
-  const experimentId = searchParams.get('experiment')
-  const [tab, setTab] = useState<RunTab>('results')
-  const [editOpen, setEditOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const parentHint = searchParams.get('experiment')
+  const tab = searchParams.get('view') === 'snapshots' ? 'snapshots' : 'results'
+  const [dialog, setDialog] = useState<'edit' | 'reuse' | null>(null)
   const { toasts, notify, dismiss } = useFeatureToasts()
+
+  const runQuery = useQuery({
+    queryKey: ['experiments', resolvedProjectId, 'run', entityId],
+    queryFn: () => experimentsApi.run(resolvedProjectId as string, entityId as string),
+    enabled: resolvedProjectId !== null && entityId !== undefined && !parentHint
+  })
+  const experimentId = parentHint || runQuery.data?.experimentId || null
 
   const detailQuery = useQuery({
     queryKey: queryKeys.experiments.detail(resolvedProjectId ?? 'none', experimentId ?? 'none'),
@@ -83,11 +82,6 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
     if (resolvedProjectId === null) return
     const parsed = parseRosTarget(href)
     if (parsed === null) return
-    if (parsed.type === 'run') {
-      const runHref = routeHref('run', { projectId: resolvedProjectId, entityId: parsed.id })
-      if (runHref !== undefined) navigate(`${runHref}?experiment=${encodeURIComponent(experimentId ?? '')}`)
-      return
-    }
     const route = rosHrefFor(parsed, resolvedProjectId)
     if (route !== null) navigate(route)
   }
@@ -103,12 +97,25 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
     )
   }
 
-  if (entityId === undefined || experimentId === null) {
+  if (entityId === undefined) {
     return (
       <Page>
         <EmptyState
           title={t('pages.experiments.notfound_title')}
           description={t('pages.experiments.notfound_reason')}
+        />
+      </Page>
+    )
+  }
+
+  if (experimentId === null && runQuery.isError) {
+    return (
+      <Page>
+        <ErrorState
+          title={t('pages.experiments.notfound_title')}
+          message={runQuery.error.message}
+          onRetry={() => void runQuery.refetch()}
+          retryLabel={t('pages.experiments.btn_refresh')}
         />
       </Page>
     )
@@ -156,9 +163,19 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
               <Button variant="secondary" onClick={openExperiment}>
                 {t('pages.experiments.btn_back')}
               </Button>
+              {run.paramCount > 0 && (
+                <Button
+                  variant="secondary"
+                  onClick={() => setDialog('reuse')}
+                  disabled={archived}
+                  title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
+                >
+                  {t('pages.experiments.btn_reuse_params')}
+                </Button>
+              )}
               <Button
                 variant="primary"
-                onClick={() => setEditOpen(true)}
+                onClick={() => setDialog('edit')}
                 disabled={archived}
                 title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
               >
@@ -218,7 +235,7 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
           { id: 'snapshots', label: t('pages.experiments.tab_history') }
         ]}
         value={tab}
-        onChange={(value) => setTab(value as RunTab)}
+        onChange={(view) => setSearchParams({ experiment: experiment.id, view })}
       />
 
       {tab === 'results' && (
@@ -227,15 +244,9 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
           target={target}
           mode="results"
           experiment={experiment}
+          run={run}
           archived={archived}
           onOpenReference={openReference}
-          onOpenSource={() => {
-            const href = routeHref('experiment', {
-              projectId: resolvedProjectId,
-              entityId: experiment.id
-            })
-            if (href !== undefined) navigate(`${href}?view=scan`)
-          }}
           notify={notify}
         />
       )}
@@ -245,17 +256,18 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
       )}
 
       <RunDialog
-        open={editOpen}
+        open={dialog !== null}
         projectId={resolvedProjectId}
         experimentId={experiment.id}
         experimentDirRef={experiment.dirRef}
-        run={run}
-        onClose={() => setEditOpen(false)}
-        onSaved={() => {
-          setEditOpen(false)
-          void queryClient.invalidateQueries({
-            queryKey: queryKeys.experiments.detail(resolvedProjectId, experiment.id)
-          })
+        run={dialog === 'edit' ? run : null}
+        initialParams={dialog === 'reuse' ? run.params : undefined}
+        onClose={() => setDialog(null)}
+        onSaved={(savedId) => {
+          setDialog(null)
+          if (dialog !== 'reuse') return
+          const href = runHref(resolvedProjectId, experiment.id, savedId)
+          if (href !== undefined) navigate(href)
         }}
         notify={notify}
       />

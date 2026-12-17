@@ -9,7 +9,7 @@ export interface ParamsEditorProps {
   readonly rows: readonly ParamRow[]
   readonly onChange: (rows: ParamRow[]) => void
   readonly disabled?: boolean
-  readonly error?: 'key_required' | 'duplicate_key' | 'title_required' | null
+  readonly error?: 'key_required' | 'duplicate_key' | null
 }
 
 /**
@@ -70,11 +70,6 @@ export function ParamsEditor({ rows, onChange, disabled = false, error = null }:
       {error === 'duplicate_key' && (
         <p className={styles.errorText} role="alert">
           {t('pages.experiments.params_duplicate')}
-        </p>
-      )}
-      {error === 'title_required' && (
-        <p className={styles.errorText} role="alert">
-          {t('pages.experiments.title_required')}
         </p>
       )}
     </div>

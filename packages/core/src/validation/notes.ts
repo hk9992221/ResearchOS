@@ -107,6 +107,7 @@ export const noteSaveBodySchema = z
   .strict()
 
 export const noteIdSchema = z.object({ projectId: projectIdSchema, noteId: idSchema }).strict()
+export const noteVersionSchema = noteIdSchema.extend({ versionId: z.number().int().positive() })
 
 export const noteTagsSchema = z
   .object({

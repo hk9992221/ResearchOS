@@ -1,0 +1,4 @@
+interface:
+  display_name: "ResearchOS"
+  short_description: "在 ResearchOS 桌面工作区管理项目、文献、笔记与实验"
+  default_prompt: "使用 $researchos 查看当前工作区的项目，按项目列出与我研究有关的文献。"

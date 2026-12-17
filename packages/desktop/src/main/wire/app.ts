@@ -10,6 +10,7 @@ import { RelationService } from '@researchos/core/relations'
 import { ExternalRefService } from '@researchos/core/externalrefs'
 import { withBehaviors, type ProjectBehaviors } from '@researchos/core/behaviors'
 import { WorkspaceManager } from '@researchos/core/workspace/index'
+import type { ProjectHandle } from '@researchos/core/workspace/handle'
 import { readMarker } from '@researchos/core/workspace/marker'
 import { createAiModule, createAiOutputService, type AiModule, type SecretStore } from '@researchos/core/modules/ai/index'
 import { createExperimentsAiPort } from '@researchos/core/modules/experiments/index'
@@ -22,7 +23,8 @@ import { ExportService } from '@researchos/core/modules/export/index'
 import { createImportConfirmEffect } from '@researchos/core/modules/export/mcp'
 import { IdeasService } from '@researchos/core/modules/ideas/index'
 import { NotesModule } from '@researchos/core/modules/notes/index'
-import { LiteratureModule } from '@researchos/core/modules/literature/index'
+import { LiteratureModule, type LiteratureMcpRuntime } from '@researchos/core/modules/literature/index'
+import { createFolderDeleteEffect } from '@researchos/core/modules/literature/mcp-library'
 import { ZoteroConnection } from '@researchos/core/modules/literature/zotero/connection'
 import { ZoteroSourceService } from '@researchos/core/modules/literature/zotero/source'
 import { literatureNotesPort } from '@researchos/core/modules/literature/notes-port'
@@ -36,7 +38,7 @@ import { Jobs } from '@researchos/core/modules/mcp/jobs'
 import { parseAccessMode } from '@researchos/core/modules/mcp/policy'
 import { MCP_HOST, MCP_PORT, McpHttpServer } from '@researchos/core/modules/mcp/sdk-server'
 import { aiEmbeddingPort, SearchEngine, type PdfParser } from '@researchos/core/modules/search/index'
-import { createWeeklyAiPort, WeeklyService } from '@researchos/core/modules/weekly/index'
+import { createWeeklyAiPort, SkillRegistry, WeeklyService } from '@researchos/core/modules/weekly/index'
 import { DashboardService } from '@researchos/core/modules/dashboard/index'
 import { OverviewService } from '@researchos/core/modules/overview/index'
 import { ProvenanceService } from '@researchos/core/modules/provenance/index'
@@ -68,7 +70,8 @@ import {
   MCP_SETTINGS_DEFAULTS,
   mcpStatusFrom,
   registerMcpHandlers,
-  type McpRuntimeAccess
+  type McpRuntimeAccess,
+  type McpHandlerDeps
 } from '../ipc/handlers/mcp'
 import { registerPluginHandlers } from '../ipc/handlers/plugins'
 import { registerKanbanHandlers } from '../ipc/handlers/kanban'
@@ -85,11 +88,14 @@ import type {
   PluginUpdateScheduler
 } from '@researchos/core/modules/plugins/index'
 import type { PluginRuntimeBundle } from '../plugins/runtime'
-import type { PluginDeclarativeSkill, SilentUpdateInfo } from '@researchos/shared'
+import type { SilentUpdateInfo } from '@researchos/shared'
 import type { PluginSkillSink } from '@researchos/core/modules/plugins/declarative'
 
 export interface AppIntegrationDeps {
   appVersion: string
+  installCli?: McpHandlerDeps['installCli']
+  pickLiteratureFolder?: (title?: string) => Promise<string | null>
+  saveLiteratureBibTeX?: (content: string) => Promise<boolean>
   /** Overrides the OS config path (tests). */
   configPath?: string
   /** Renderer event sink (`webContents.send` in production). */
@@ -144,11 +150,13 @@ export class AppIntegration {
   private contextGraph: ContextGraphService | null = null
   private readiness: ReadinessService | null = null
 
-  private readonly behaviors = new Map<string, ProjectBehaviors>()
-  private readonly kanbanModules = new Map<string, KanbanModule>()
-  private readonly weeklyServices = new Map<string, WeeklyService>()
+  // A reopened project has a new handle even when its id is unchanged.
+  private behaviors = new WeakMap<ProjectHandle, ProjectBehaviors>()
+  private kanbanModules = new WeakMap<ProjectHandle, KanbanModule>()
+  private weeklyServices = new WeakMap<ProjectHandle, WeeklyService>()
+  private weeklySkills: SkillRegistry | null = null
   private readonly experimentsServices = new Map<string, ExperimentsService>()
-  private readonly notesModules = new Map<string, NotesModule>()
+  private notesModules = new WeakMap<ProjectHandle, NotesModule>()
   private ideasService: IdeasService | null = null
   private literatureService: LiteratureModule | null = null
   private exportService: ExportService | null = null
@@ -162,10 +170,9 @@ export class AppIntegration {
   private mcpServerHost: string | null = null
   private mcpLastError: string | null = null
   private workspaceSettings: SettingsStore | null = null
-  private workspaceOpenHook: ((manager: WorkspaceManager | null) => void) | null = null
+  private workspaceOpenHook: ((manager: WorkspaceManager | null) => void | Promise<void>) | null = null
   private aiAvailableCache = false
   private handlersRegistered = false
-  private domainHandlersRegistered = false
   private domainChannels: CommandChannel[] = []
   private routerRef: CommandRouter | null = null
   private pluginService: PluginService | null = null
@@ -218,7 +225,7 @@ export class AppIntegration {
   private createEventBus(): EventBus {
     return new EventBus({
       clock: this.clock,
-      publish: (event) => this.onActivityPublished(event),
+      publish: (event, db) => this.onActivityPublished(event, this.manager?.projectIdForConnection(db)),
       onPublishError: (error, event) =>
         this.logger.warn('activity publish failed', {
           activityId: event.activityId,
@@ -227,32 +234,17 @@ export class AppIntegration {
     })
   }
 
-  private onActivityPublished(event: ActivityPublished): void {
+  private onActivityPublished(event: ActivityPublished, projectId?: string): void {
+    this.dashboard?.invalidate()
     const op = entityEventOp(event.eventType)
     if (op === null) return
     this.emit({
       type: 'entity.changed',
-      projectId: this.projectIdForEntity(event.entityType, event.entityId) ?? '',
+      projectId: event.entityType === 'project' ? event.entityId : projectId ?? '',
       entityType: event.entityType,
       entityId: event.entityId,
       op
     })
-  }
-
-  private projectIdForEntity(entityType: string, entityId: string): string | null {
-    if (this.manager === null) return null
-    if (entityType === 'project') return entityId
-    const row = this.manager.global.db
-      .prepare(`SELECT project_id FROM project_papers WHERE paper_id = ? LIMIT 1`)
-      .get(entityId) as { project_id: string } | undefined
-    for (const projectId of this.projects?.list({ includeArchived: true }).map((project) => project.id) ?? []) {
-      const db = this.manager.project(projectId).db
-      const found = db
-        .prepare(`SELECT 1 AS hit FROM ${entityTypeTable(entityType)} WHERE id = ? LIMIT 1`)
-        .get(entityId) as { hit: number } | undefined
-      if (found !== undefined) return projectId
-    }
-    return row?.project_id ?? null
   }
 
   private emit<E extends WorkspaceEventType>(event: AppEventPayload<E>): void {
@@ -318,6 +310,7 @@ export class AppIntegration {
     if (this.handlersRegistered) return
     this.handlersRegistered = true
     this.routerRef = router
+    let pluginsToResume: string[] = []
 
     registerWorkspaceHandlers(router, {
       getManager: () => this.manager,
@@ -332,9 +325,29 @@ export class AppIntegration {
         }
       },
       config: this.config,
-      onMoved: () => {
-        // Root changed in place: remount plugin runtime + ros-asset root.
-        this.workspaceOpenHook?.(this.manager)
+      beforeMigrationClose: async () => {
+        this.unregisterDomainHandlers()
+        pluginsToResume = this.pluginService?.runningIds() ?? []
+        const server = this.mcpServer
+        this.mcpServer = null
+        try {
+          await Promise.all([this.workspaceOpenHook?.(null), server?.stop()])
+        } finally {
+          this.closeWorkspaceServices()
+        }
+      },
+      afterMigrationReopen: async () => {
+        await this.buildWorkspaceServices()
+        this.registerDomainHandlers(router)
+        // Resume the same running set after either commit or rollback, using existing grants.
+        for (const pluginId of pluginsToResume) {
+          try {
+            await this.pluginService?.enable(pluginId)
+          } catch (error) {
+            this.logger.warn('plugin could not resume after migration', { pluginId, error: String(error) })
+          }
+        }
+        pluginsToResume = []
       }
     })
 
@@ -342,6 +355,7 @@ export class AppIntegration {
     // before a workspace exists so Settings → MCP renders controls instead of
     // an error card. Runtime-bound channels answer NOT_WORKSPACE until then.
     registerMcpHandlers(router, {
+      installCli: this.deps.installCli,
       status: () => {
         const server = this.mcpServer
         if (server === null) return null
@@ -357,12 +371,13 @@ export class AppIntegration {
     if (this.manager !== null) this.registerDomainHandlers(router)
   }
 
+  private unregisterDomainHandlers(): void {
+    for (const channel of this.domainChannels) this.routerRef?.unregisterHandler(channel)
+    this.domainChannels = []
+  }
+
   private registerDomainHandlers(router: CommandRouter): void {
-    if (this.domainChannels.length > 0) {
-      for (const channel of this.domainChannels) router.unregisterHandler(channel)
-      this.domainChannels = []
-    }
-    this.domainHandlersRegistered = true
+    this.unregisterDomainHandlers()
     const before = new Set(router.channels())
 
     registerProjectHandlers(router, {
@@ -375,11 +390,17 @@ export class AppIntegration {
     })
 
     registerJobsHandlers(router, { jobs: () => this.jobs })
-    registerNotesHandlers(router, { notes: (projectId) => this.notes(projectId) })
+    registerNotesHandlers(router, {
+      notes: (projectId) => this.notes(projectId),
+      assertWritable: (projectId) => this.requireProjects().assertWritable(projectId)
+    })
     registerIdeasHandlers(router, { service: this.ideas() })
     registerExportHandlers(router, { service: () => this.requireExport() })
     registerTrashHandlers(router, { behavior: (projectId) => this.behavior(projectId) })
-    registerLiteratureHandlers(router, { module: () => this.literature() })
+    registerLiteratureHandlers(router, {
+      module: () => this.literature(),
+      pickFolder: this.deps.pickLiteratureFolder ?? (async () => null)
+    })
     registerDiagnosticsHandlers(router, {
       workspace: () => this.manager,
       externalRefs: (projectId, refIds) => {
@@ -436,7 +457,7 @@ export class AppIntegration {
    * `workspace.open` (through `setManager`) end here, so neither can leave a
    * half-wired workspace behind for `registerDomainHandlers` to trip over.
    */
-  private buildWorkspaceServices(): void {
+  private buildWorkspaceServices(): void | Promise<void> {
     if (this.manager === null) return
     const manager = this.manager
     this.eventBus = this.createEventBus()
@@ -480,9 +501,11 @@ export class AppIntegration {
       onImportProgress: (jobId, percent, stage) =>
         this.emit({ type: 'job.progress', jobId, percent, stage })
     })
-    this.startMcp()
+    const settings = new SettingsStore(manager.global.db, 'workspace', this.clock)
+    this.weeklySkills = new SkillRegistry({ settings, clock: this.clock })
+    this.startMcp(settings)
     this.refreshAiAvailability()
-    this.workspaceOpenHook?.(manager)
+    return this.workspaceOpenHook?.(manager)
   }
 
   private activityEmitter(): {
@@ -518,23 +541,24 @@ export class AppIntegration {
   }
 
   behavior(projectId: string): ProjectBehaviors {
-    const cached = this.behaviors.get(projectId)
+    const handle = this.ws.project(projectId)
+    const cached = this.behaviors.get(handle)
     if (cached !== undefined) return cached
-    const behavior = withBehaviors(this.ws.project(projectId), {
+    const behavior = withBehaviors(handle, {
       clock: this.clock,
       confirm: this.confirm,
       logger: this.logger,
-      publish: (event) => this.onActivityPublished(event)
+      publish: (event) => this.onActivityPublished(event, projectId)
     })
-    this.behaviors.set(projectId, behavior)
+    this.behaviors.set(handle, behavior)
     return behavior
   }
 
   kanban(projectId: string): KanbanModule {
-    const cached = this.kanbanModules.get(projectId)
-    if (cached !== undefined) return cached
     const behavior = this.behavior(projectId)
     const handle = behavior.handle
+    const cached = this.kanbanModules.get(handle)
+    if (cached !== undefined) return cached
     const module = createKanbanModule({
       db: handle.db,
       projectId,
@@ -560,15 +584,22 @@ export class AppIntegration {
       clock: this.clock,
       logger: this.logger
     })
-    this.kanbanModules.set(projectId, module)
+    this.kanbanModules.set(handle, module)
     return module
   }
 
   notes(projectId: string): NotesModule {
-    const cached = this.notesModules.get(projectId)
+    const handle = this.ws.project(projectId)
+    const cached = this.notesModules.get(handle)
     if (cached !== undefined) return cached
-    const module = NotesModule.forProject(this.ws.project(projectId), { clock: this.clock })
-    this.notesModules.set(projectId, module)
+    const projects = this.requireProjects()
+    const module = NotesModule.forProject(handle, {
+      clock: this.clock,
+      events: this.eventBus,
+      globalDb: this.ws.global.db,
+      assertWritable: () => projects.assertWritable(projectId)
+    })
+    this.notesModules.set(handle, module)
     return module
   }
 
@@ -716,22 +747,6 @@ export class AppIntegration {
     return this.pluginUpdates
   }
 
-  registerPluginSkill(skill: PluginDeclarativeSkill): void {
-    for (const service of this.weeklyServices.values()) {
-      service.registerSkill({
-        id: skill.id,
-        name: skill.name,
-        prompt: skill.prompt,
-        source: 'plugin',
-        builtin: false
-      })
-    }
-  }
-
-  unregisterPluginSkill(id: string): void {
-    for (const service of this.weeklyServices.values()) service.unregisterSkill(id)
-  }
-
   publishPluginsChanged(): void {
     this.emit({ type: 'plugins.changed' })
   }
@@ -753,9 +768,11 @@ export class AppIntegration {
 
   /** Sink object handed to createPluginRuntimeBundle. */
   pluginSkillSink(): PluginSkillSink {
+    const skills = this.weeklySkills
+    if (skills === null) throw new AppError(AppErrorCode.NotWorkspace, 'workspace is not open')
     return {
-      registerSkill: (skill) => this.registerPluginSkill(skill),
-      unregisterSkill: (id) => this.unregisterPluginSkill(id)
+      registerSkill: (skill) => skills.registerSkill(skill),
+      unregisterSkill: (id) => skills.unregisterPluginSkill(id)
     }
   }
 
@@ -776,13 +793,14 @@ export class AppIntegration {
   }
 
   weekly(projectId: string): WeeklyService {
-    const cached = this.weeklyServices.get(projectId)
-    if (cached !== undefined) return cached
     const behavior = this.behavior(projectId)
     const handle = behavior.handle
+    const cached = this.weeklyServices.get(handle)
+    if (cached !== undefined) return cached
     const service = new WeeklyService({
       projectId,
       handle,
+      skillRegistry: this.weeklySkills ?? undefined,
       globalDb: this.ws.global.db,
       root: this.ws.root,
       clock: this.clock,
@@ -818,7 +836,7 @@ export class AppIntegration {
             })
           })
     })
-    this.weeklyServices.set(projectId, service)
+    this.weeklyServices.set(handle, service)
     return service
   }
 
@@ -839,9 +857,12 @@ export class AppIntegration {
 
   private experimentsAiPortFor(projectId: string): ExperimentsAiPort {
     const ai = this.requireAi()
+    const workspace = this.ws
     return createExperimentsAiPort({
       gateway: ai.gateway,
-      outputs: createAiOutputService(this.ws.project(projectId).db, { projectId }),
+      outputs: {
+        createDraft: (input) => createAiOutputService(workspace.project(projectId).db, { projectId }).createDraft(input)
+      },
       projectId
     })
   }
@@ -918,10 +939,9 @@ export class AppIntegration {
     return Promise.resolve(job.id)
   }
 
-  private startMcp(): void {
+  private startMcp(settings: SettingsStore): void {
     if (this.manager === null || this.ai === null) return
     const globalDb = this.manager.global.db
-    const settings = new SettingsStore(globalDb, 'workspace', this.clock)
     this.workspaceSettings = settings
     this.clients = new Clients(globalDb, { clock: this.clock })
     this.confirmations = new Confirmations(globalDb, { clock: this.clock })
@@ -956,6 +976,12 @@ export class AppIntegration {
     })
     this.confirmationEffects = createConfirmationEffects(trashExecutor, {
       columnDelete: createColumnDeleteEffect((projectId: string) => this.kanban(projectId)),
+      paperFolderDelete: createFolderDeleteEffect(() => {
+        if (parseAccessMode(settings.get('mcp.access_mode')) === 'read-only') {
+          throw new AppError(AppErrorCode.AccessModeReadOnly, 'MCP 处于只读模式')
+        }
+        return this.literatureRuntime()
+      }),
       ...(this.exportService === null
         ? {}
         : { projectImportConfirm: createImportConfirmEffect(this.exportService) })
@@ -1122,6 +1148,19 @@ export class AppIntegration {
     return this.idempotency
   }
 
+  private literatureRuntime(): LiteratureMcpRuntime {
+    return {
+      service: () => this.literature(),
+      jobs: this.mcpJobPort(),
+      pickFolder: this.deps.pickLiteratureFolder,
+      saveBibTeX: this.deps.saveLiteratureBibTeX,
+      changed: (projectId, folderId) => this.emit({
+        type: 'entity.changed', entityType: 'paper_folder', projectId, entityId: folderId ?? '', op: 'updated'
+      }),
+      confirmationQueued: () => this.emit({ type: 'mcp.confirmations.changed' })
+    }
+  }
+
   private mcpServices(projectId: string | null): Record<string, unknown> {
     const workspaceServices: Record<string, unknown> = {
       project: this.requireProjects(),
@@ -1135,7 +1174,7 @@ export class AppIntegration {
       // (`paper_list`, `zotero_status`, `literature_overview_get`, …), so they
       // must resolve from the workspace-level bag as well as the project one.
       'ideas.runtime': { service: this.ideas(), aiAvailable: this.aiAvailableCache },
-      'literature.runtime': { service: () => this.literature(), jobs: this.mcpJobPort() },
+      'literature.runtime': this.literatureRuntime(),
       'export.runtime': {
         service: this.requireExport(),
         jobs: this.mcpJobPort(),
@@ -1296,24 +1335,21 @@ export class AppIntegration {
     return this.search
   }
 
-  /** After a migration commit the manager repointed in place; remount consumers. */
-  notifyWorkspaceMoved(): void {
-    this.workspaceOpenHook?.(this.manager)
-  }
-
-  setWorkspaceOpenHook(hook: (manager: WorkspaceManager | null) => void): void {
+  setWorkspaceOpenHook(hook: (manager: WorkspaceManager | null) => void | Promise<void>): void {
     this.workspaceOpenHook = hook
     hook(this.manager)
   }
 
   async closeWorkspace(): Promise<void> {
-    this.workspaceOpenHook?.(null)
+    const stopping = this.workspaceOpenHook?.(null)
     this.closeWorkspaceServices()
     this.manager?.close()
     this.manager = null
+    await stopping
   }
 
   private closeWorkspaceServices(): void {
+    this.unregisterDomainHandlers()
     if (this.mcpServer !== null) void this.mcpServer.stop()
     this.mcpServer = null
     this.mcpServerPort = null
@@ -1321,56 +1357,37 @@ export class AppIntegration {
     this.mcpLastError = null
     this.search?.close()
     this.search = null
-    this.behaviors.clear()
-    this.kanbanModules.clear()
-    this.weeklyServices.clear()
+    this.ai = null
+    this.projects = null
+    this.dashboard = null
+    this.overview = null
+    this.provenance = null
+    this.contextGraph = null
+    this.readiness = null
+    this.aiAvailableCache = false
+    // Early cancellation can preserve handles while replacing the workspace services they use.
+    this.behaviors = new WeakMap()
+    this.kanbanModules = new WeakMap()
+    this.weeklyServices = new WeakMap()
+    this.notesModules = new WeakMap()
+    this.weeklySkills = null
     this.experimentsServices.clear()
-    this.notesModules.clear()
     this.ideasService = null
     this.literatureService = null
     this.pluginService = null
     this.pluginMarket = null
     this.pluginUpdates = null
+    this.pluginPromptResponder = null
     this.exportService = null
     this.workspaceSettings = null
     this.clients = null
     this.confirmations = null
     this.jobs = null
     this.idempotency = null
+    this.confirmationEffects = null
   }
 }
 
 /* ------------------------------------------------------------------ helpers */
-
-function entityTypeTable(entityType: string): string {
-  switch (entityType) {
-    case 'note':
-      return 'notes'
-    case 'research_database':
-      return 'research_databases'
-    case 'db_field':
-      return 'db_fields'
-    case 'db_record':
-      return 'db_records'
-    case 'idea':
-      return 'ideas'
-    case 'evidence':
-      return 'evidence'
-    case 'experiment':
-      return 'experiments'
-    case 'run':
-      return 'runs'
-    case 'snapshot':
-      return 'snapshots'
-    case 'task':
-      return 'tasks'
-    case 'weekly_report':
-      return 'weekly_reports'
-    case 'entity_relation':
-      return 'entity_relations'
-    default:
-      return 'notes'
-  }
-}
 
 const PHASE1_DOMAIN_TOOLS = PHASE1_DOMAIN_SOURCES

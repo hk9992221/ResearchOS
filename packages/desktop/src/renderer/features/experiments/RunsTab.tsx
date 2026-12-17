@@ -2,14 +2,13 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 
-import type { ExperimentDetail, RunSummary } from '@researchos/shared'
+import type { ExperimentDetail, RunParams, RunSummary } from '@researchos/shared'
 
 import { Badge, Button, Card, EmptyState } from '../../design/components'
 import { useT } from '../../i18n'
-import { routeHref } from '../../routes'
 import { RunStatusBadge } from './StatusBadge'
 import { RunDialog } from './RunDialog'
-import { formatTime } from './model'
+import { formatTime, runHref } from './model'
 import styles from './experiments.module.css'
 
 export interface RunsTabProps {
@@ -37,13 +36,11 @@ function paramLine(run: RunSummary): string {
 export function RunsTab({ projectId, detail, archived, notify }: RunsTabProps): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [editing, setEditing] = useState<RunSummary | null>(null)
+  const [dialog, setDialog] = useState<{ run: RunSummary | null; params?: RunParams } | null>(null)
 
   const openRun = (runId: string): void => {
-    const href = routeHref('run', { projectId, entityId: runId })
-    if (href === undefined) return
-    navigate(`${href}?experiment=${encodeURIComponent(detail.experiment.id)}`)
+    const href = runHref(projectId, detail.experiment.id, runId)
+    if (href !== undefined) navigate(href)
   }
 
   return (
@@ -55,10 +52,7 @@ export function RunsTab({ projectId, detail, archived, notify }: RunsTabProps): 
             variant="primary"
             size="sm"
             icon={Plus}
-            onClick={() => {
-              setEditing(null)
-              setDialogOpen(true)
-            }}
+            onClick={() => setDialog({ run: null })}
             disabled={archived}
             title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
           >
@@ -99,15 +93,23 @@ export function RunsTab({ projectId, detail, archived, notify }: RunsTabProps): 
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => {
-                      setEditing(run)
-                      setDialogOpen(true)
-                    }}
+                    onClick={() => setDialog({ run })}
                     disabled={archived}
                     title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
                   >
                     {t('pages.experiments.btn_edit')}
                   </Button>
+                  {run.paramCount > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDialog({ run: null, params: run.params })}
+                      disabled={archived}
+                      title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
+                    >
+                      {t('pages.experiments.btn_reuse_params')}
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}
@@ -116,13 +118,14 @@ export function RunsTab({ projectId, detail, archived, notify }: RunsTabProps): 
       </Card>
 
       <RunDialog
-        open={dialogOpen}
+        open={dialog !== null}
         projectId={projectId}
         experimentId={detail.experiment.id}
         experimentDirRef={detail.experiment.dirRef}
-        run={editing}
-        onClose={() => setDialogOpen(false)}
-        onSaved={() => setDialogOpen(false)}
+        run={dialog?.run ?? null}
+        initialParams={dialog?.params}
+        onClose={() => setDialog(null)}
+        onSaved={() => setDialog(null)}
         notify={notify}
       />
     </div>

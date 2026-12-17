@@ -67,9 +67,10 @@ export interface ZoteroItemPage {
 
 /* --------------------------------------------------------------- import */
 
-export type ImportSelection =
+export type ImportSelection = { folderId?: string } & (
   | { kind: 'items'; libraryId: string; itemKeys: string[] }
   | { kind: 'collection'; libraryId: string; collectionKey: string; includeSubcollections?: boolean }
+)
 
 export interface ImportPreviewEntry {
   libraryId: string
@@ -84,6 +85,7 @@ export interface ImportPreviewEntry {
 }
 
 export interface ImportPreview {
+  folderCount?: number
   entries: ImportPreviewEntry[]
   importable: number
   alreadyPresent: number
@@ -103,6 +105,8 @@ export interface ImportOutcome {
 }
 
 export interface ImportReport {
+  rootFolderId?: string
+  folderCount?: number
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   progress: number
   outcomes: ImportOutcome[]
@@ -116,18 +120,49 @@ export interface ImportReport {
 
 /* ------------------------------------------------------------- papers */
 
-export interface PaperListQuery {
+export interface PaperFolder {
+  id: string
+  parentId: string | null
+  name: string
+  /** Distinct papers in this folder and its descendants. */
+  count: number
+}
+
+export interface FilePapersRequest {
   projectId: string
+  paperIds: string[]
+  folderId: string
+  action: 'add' | 'move' | 'remove'
+}
+
+export interface PaperFilters {
+  /** Omit for all papers, null for unfiled, or pass a subtree root. */
+  folderId?: string | null
   q?: string
   fileState?: PaperFileState
   sourceState?: PaperSourceState
   /** Only project queries: filter by the presence of a live Paper Note. */
   hasNote?: boolean
+}
+
+export interface PaperListQuery extends PaperFilters {
+  projectId: string
   limit?: number
   offset?: number
 }
 
+export type BibTeXRequest =
+  | { projectId: string; paperIds: string[] }
+  | { projectId: string; filters: PaperFilters }
+
+export interface BibTeXExport {
+  content: string
+  count: number
+  incomplete: number
+}
+
 export interface ProjectPaper extends Paper {
+  folderIds?: string[]
   linkedAt: IsoDateTime
   noteId: string | null
   broken: boolean
@@ -277,6 +312,16 @@ export interface AnnotationInput {
 /* ------------------------------------------------------------- commands */
 
 export interface LiteratureCommands {
+  'literature.folders.list': { req: { projectId: string }; res: PaperFolder[] }
+  'literature.folders.create': { req: { projectId: string; name: string; parentId: string | null }; res: PaperFolder }
+  'literature.folders.update': {
+    req: { projectId: string; id: string; name?: string; parentId?: string | null }
+    res: PaperFolder
+  }
+  'literature.folders.delete': { req: { projectId: string; id: string }; res: { deleted: boolean } }
+  'literature.folders.file': { req: FilePapersRequest; res: { count: number } }
+  'literature.folders.import': { req: { projectId: string; folderId?: string }; res: { jobId: string } | null }
+
   'literature.zotero.status': { req: { refresh?: boolean }; res: ZoteroStatus }
   'literature.zotero.libraries': { req: void; res: ZoteroLibrary[] }
   'literature.zotero.collections': { req: { libraryId: string }; res: ZoteroCollection[] }
@@ -301,6 +346,7 @@ export interface LiteratureCommands {
   }
   'literature.import.report': { req: { jobId: string }; res: ImportReport }
 
+  'literature.papers.bibtex': { req: BibTeXRequest; res: BibTeXExport }
   'literature.papers.list': { req: PaperListQuery; res: PaperPage }
   'literature.papers.get': { req: { projectId: string; paperId: string }; res: PaperView }
   'literature.papers.link': { req: { projectId: string; paperId: string }; res: PaperView }

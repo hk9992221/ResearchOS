@@ -5,7 +5,7 @@ import { loadNoteRow, readNoteFile } from './notefile'
 import { splitNoteFile } from './notefile'
 import { notFound, type NotesContext } from './support'
 
-const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:#page=(\d+))?/gu
+const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[?#]page=(\d+)(?:&annotation=[\w%-]+)?)?/gu
 const MARKDOWN_LINK = /\]\(\s*([^()\s]+?\.md)(?:#[^()\s]*)?\s*\)/gu
 
 interface LinkHit {

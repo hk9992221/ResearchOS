@@ -241,6 +241,14 @@
   overflow-wrap: anywhere;
 }
 
+.metricList {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 320px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .paramGrid {
   display: flex;
   flex-direction: column;
@@ -299,6 +307,12 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption-size);
   color: var(--text-secondary);
+}
+
+.manifest [aria-current="true"] {
+  background: var(--bg-subtle);
+  color: var(--accent-default);
+  overflow-wrap: anywhere;
 }
 
 .sectionText {

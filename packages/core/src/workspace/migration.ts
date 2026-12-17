@@ -97,6 +97,10 @@ export interface MigrationJob {
 }
 
 export interface WorkspaceServiceOptions {
+  /** Suspend consumers while the database handles are being replaced. */
+  beforeClose?: () => void | Promise<void>
+  /** Rebind consumers after either a successful move or a rollback. */
+  afterReopen?: () => void | Promise<void>
   /** Testing seam for the free-space check. */
   diskFree?: (target: string) => DiskSpace
   /** Testing seam: runs after the copy and before verification. */
@@ -401,6 +405,17 @@ export class WorkspaceService {
       bytesDone: 0,
       bytesTotal: plan.bytes
     })
+    try {
+      await this.options.beforeClose?.()
+      throwIfCancelled(job)
+      await this.moveWorkspace(job, oldRoot)
+    } finally {
+      if (this.manager.isOpen) await this.options.afterReopen?.()
+    }
+  }
+
+  private async moveWorkspace(job: JobState, oldRoot: string): Promise<void> {
+    const plan = job.plan
     try {
       this.manager.close()
     } catch (error) {

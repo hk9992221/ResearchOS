@@ -16,6 +16,8 @@ export * from './project/search'
 export * from './project/search-state'
 export * from './project/views'
 export * from './project/annotations'
+export * from './project/note-versions'
+export * from './project/paper-folders'
 
 import { globalSchemaMigrations, papers, projects, providers, roleAssignments, settings } from './global/core'
 import { providerModels } from './global/ai'
@@ -51,6 +53,8 @@ import { chunkEmbeddings, indexChunks, indexDocs, INDEX_CHUNKS_FTS } from './pro
 import { indexDirty, indexJobs, indexSources } from './project/search-state'
 import { vTrash } from './project/views'
 import { paperAnnotations } from './project/annotations'
+import { noteVersions } from './project/note-versions'
+import { paperFolders, paperFolderItems } from './project/paper-folders'
 
 /** Every regular table in global.db, in migration order. */
 export const GLOBAL_TABLES: readonly SQLiteTable[] = [
@@ -107,7 +111,10 @@ export const PROJECT_TABLES: readonly SQLiteTable[] = [
   indexJobs,
   tags,
   entityTags,
-  paperAnnotations
+  paperAnnotations,
+  noteVersions,
+  paperFolders,
+  paperFolderItems
 ]
 
 /** FTS5 virtual tables have no Drizzle builder; this is their checked shape. */

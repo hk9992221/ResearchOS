@@ -191,6 +191,7 @@ export function McpTab(): JSX.Element {
   const [port, setPort] = useState('39217')
   const [exampleTab, setExampleTab] = useState('curl')
   const [accessOpen, setAccessOpen] = useState(false)
+  const [cliScript, setCliScript] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<unknown>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -354,6 +355,12 @@ export function McpTab(): JSX.Element {
     await act(() => ipc.invoke('mcp.settings.update', { host }), t('pages.settings.mcp.saved'))
   }
 
+  const installCli = (target: 'codex' | 'claude') => act(async () => {
+    setCliScript(null)
+    const installed = await ipc.invoke('mcp.cli.install', { target })
+    setCliScript(installed.script)
+  }, t('pages.settings.mcp.cli_installed'))
+
   const commitPort = async (): Promise<void> => {
     const parsed = Number.parseInt(port, 10)
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
@@ -429,6 +436,22 @@ export function McpTab(): JSX.Element {
             {t('pages.settings.mcp.btn_save_access')}
           </Button>
         </div>
+      </Card>
+
+      <Card title="CLI + Skill">
+        <div className={styles.cliButtons}>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void installCli('codex')}>
+            {t('pages.settings.mcp.cli_codex')}
+          </Button>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void installCli('claude')}>
+            {t('pages.settings.mcp.cli_claude')}
+          </Button>
+        </div>
+        <p className={styles.accessHint}>{t('pages.settings.mcp.cli_requires')}</p>
+        {cliScript && (
+          <CodeBlock value={`node "${cliScript}" status`} copyLabel={t('pages.settings.mcp.copy')}
+            copiedLabel={t('pages.settings.mcp.toast_copied_title')} />
+        )}
       </Card>
 
       <Card title={t('pages.settings.mcp.card_http')}>

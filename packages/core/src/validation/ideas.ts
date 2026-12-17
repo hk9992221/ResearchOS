@@ -148,7 +148,7 @@ const evidenceUpdateSchema = z.strictObject({
   expectedUpdatedAt: timestampSchema.optional()
 })
 
-const evidenceDeleteSchema = z.strictObject({ ...projectId, evidenceId: idSchema })
+const evidenceIdSchema = z.strictObject({ ...projectId, evidenceId: idSchema })
 const evidenceConfirmSchema = z.strictObject({ ...projectId, evidenceId: idSchema })
 const evidenceDiscardSchema = z.strictObject({
   ...projectId,
@@ -192,9 +192,10 @@ export const ideasCommandValidators: { [C in IdeasChannel]: CommandValidator<Com
   'ideas.history': historySchema,
   'ideas.derive': deriveSchema,
   'ideas.evidence.list': evidenceListSchema,
+  'ideas.evidence.get': evidenceIdSchema,
   'ideas.evidence.create': evidenceCreateSchema,
   'ideas.evidence.update': evidenceUpdateSchema,
-  'ideas.evidence.delete': evidenceDeleteSchema,
+  'ideas.evidence.delete': evidenceIdSchema,
   'ideas.evidence.confirm': evidenceConfirmSchema,
   'ideas.evidence.discard': evidenceDiscardSchema,
   'ideas.evidence.extract': extractSchema,
@@ -214,6 +215,7 @@ type IdeasChannel =
   | 'ideas.history'
   | 'ideas.derive'
   | 'ideas.evidence.list'
+  | 'ideas.evidence.get'
   | 'ideas.evidence.create'
   | 'ideas.evidence.update'
   | 'ideas.evidence.delete'

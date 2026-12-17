@@ -1,10 +1,7 @@
 /**
  * Catalog aggregation (rewrite plan §3.6).
  *
- * Each module exports its own `ToolDefinition[]`; this file concatenates them,
- * rejects duplicate names, and pins the total count. W17 activates the 131
- * assertion once every domain module has landed; until then `enforceCount`
- * stays off so a partial build can still register.
+ * Combines module tools, rejects duplicate names and checks the size at startup.
  */
 import { AppErrorCode, type McpToolInfo } from '@researchos/shared'
 
@@ -22,11 +19,9 @@ import { weeklyTools } from '../weekly/mcp'
 import { IDEMPOTENCY_KEY_FIELD } from './tools'
 import type { ToolDefinition } from './types'
 
-/** The frozen MCP catalog size. */
-export const EXPECTED_TOOL_COUNT = 131
-
-/** Tool count of the phase-1 landed set: core/misc 15 + kanban 21 + weekly 8 + search 3. */
-export const PHASE1_TOOL_COUNT = 131
+/** Keep both catalog entry points on the same startup check. */
+export const EXPECTED_TOOL_COUNT = 139
+export const PHASE1_TOOL_COUNT = EXPECTED_TOOL_COUNT
 
 export interface CatalogSource {
   module: string
@@ -117,10 +112,7 @@ export function buildCatalog(sources: readonly CatalogSource[], options: Catalog
   }
 }
 
-/**
- * Phase-1 catalog: core/misc supplied by the caller, domain arrays fixed here.
- * Count enforcement stays off until every module has landed.
- */
+/** Full catalog with the same count check as the desktop server. */
 export function buildLandedCatalog(sources: LandedToolSources): Catalog {
   return buildCatalog(landedCatalogSources(sources), { enforceCount: true, expectedCount: PHASE1_TOOL_COUNT })
 }
