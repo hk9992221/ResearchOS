@@ -88,10 +88,12 @@ function crossref(work: Fields): Citation {
   }
   const authors = list(work.author).map(fields).map((author) =>
     text(author.name) || [text(author.family), text(author.given)].filter(Boolean).join(', '))
-  const year = [work.published, work.issued, work['published-print'], work['published-online']]
-    .map((date) => yearOf(text(list(fields(date)['date-parts'])[0]))).find(Boolean)
+  const dateParts = [work.published, work.issued, work['published-print'], work['published-online']]
+    .map(date => list(list(fields(date)['date-parts'])[0])).find(parts => parts.length > 0) ?? []
+  const year = yearOf(text(dateParts[0])) || undefined
+  const publishedDate = year ? [String(year), ...dateParts.slice(1, 3).map(part => String(part).padStart(2, '0'))].join('-') : undefined
   return normalizeCitation({
-    title: plain(work.title), authors, year, venue: plain(work['container-title']) || undefined,
+    title: plain(work.title), authors, year, publishedDate, venue: plain(work['container-title']) || undefined,
     itemType: itemType(text(work.type)), doi: text(work.DOI), url: text(work.URL),
     abstract: plain(work.abstract) || undefined, volume: text(work.volume) || undefined,
     issue: text(work.issue) || undefined, pages: text(work.page) || undefined,

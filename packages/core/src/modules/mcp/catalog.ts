@@ -6,6 +6,8 @@
 import { AppErrorCode, type McpToolInfo } from '@researchos/shared'
 
 import { appError } from '../../errors'
+import { backupTools } from '../backup/mcp'
+import { dashboardTools } from '../dashboard/mcp'
 import { experimentsTools } from '../experiments/mcp'
 import { exportTools } from '../export/mcp'
 import { ideasTools } from '../ideas/mcp'
@@ -20,7 +22,7 @@ import { IDEMPOTENCY_KEY_FIELD } from './tools'
 import type { ToolDefinition } from './types'
 
 /** Keep both catalog entry points on the same startup check. */
-export const EXPECTED_TOOL_COUNT = 144
+export const EXPECTED_TOOL_COUNT = 197
 export const PHASE1_TOOL_COUNT = EXPECTED_TOOL_COUNT
 
 export interface CatalogSource {
@@ -57,6 +59,8 @@ const notesTools = createNotesTools({
 })
 
 export const PHASE1_DOMAIN_SOURCES: readonly CatalogSource[] = [
+  { module: 'backup', tools: backupTools },
+  { module: 'dashboard', tools: dashboardTools },
   { module: 'kanban', tools: kanbanTools },
   { module: 'weekly', tools: weeklyTools },
   { module: 'search', tools: searchTools },

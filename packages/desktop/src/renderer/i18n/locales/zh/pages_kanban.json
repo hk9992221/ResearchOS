@@ -1,4 +1,7 @@
 {
+  "pages.kanban.blocked_reason": "受阻原因",
+  "pages.kanban.blocked_next": "下一步",
+  "pages.kanban.blocked_review": "复查日",
   "pages.kanban.archive_empty_reason": "归档任务会离开看板，但仍留在项目中。",
   "pages.kanban.archive_empty_title": "没有归档任务",
   "pages.kanban.archive_switch": "归档",

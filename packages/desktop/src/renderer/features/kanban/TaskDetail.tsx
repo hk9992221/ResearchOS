@@ -45,6 +45,9 @@ interface TaskForm {
   readonly weekPlan: string
   readonly labels: readonly string[]
   readonly blocked: boolean
+  readonly blockedReason: string
+  readonly nextStep: string
+  readonly reviewDate: string
   readonly column: string
 }
 
@@ -57,6 +60,7 @@ function formFromDetail(detail: TaskDetail): TaskForm {
     weekPlan: detail.weekPlan ?? '',
     labels: [...detail.labels],
     blocked: detail.blocked,
+    blockedReason: detail.blockedInfo?.reason ?? '', nextStep: detail.blockedInfo?.nextStep ?? '', reviewDate: detail.blockedInfo?.reviewDate ?? '',
     column: detail.column
   }
 }
@@ -170,6 +174,7 @@ export function TaskDetailBody({
       weekPlan: form.weekPlan.trim() === '' ? null : form.weekPlan.trim(),
       labels: [...form.labels],
       blocked: form.blocked,
+      blockedInfo: form.blocked ? {reason:form.blockedReason, nextStep:form.nextStep, reviewDate:form.reviewDate || null} : null,
       column: form.column
     }
     try {
@@ -482,8 +487,13 @@ export function TaskDetailBody({
             description={t('pages.kanban.field_blocked_desc')}
             checked={form.blocked}
             disabled={readOnly}
-            onChange={(blocked) => update({ blocked })}
+            onChange={(blocked) => update(blocked ? {blocked} : {blocked, blockedReason:'', nextStep:'', reviewDate:''})}
           />
+          {form.blocked && <div className={styles.stack}>
+            <label>{t('pages.kanban.blocked_reason')}<input value={form.blockedReason} disabled={readOnly} onChange={(e) => update({blockedReason:e.target.value})}/></label>
+            <label>{t('pages.kanban.blocked_next')}<input value={form.nextStep} disabled={readOnly} onChange={(e) => update({nextStep:e.target.value})}/></label>
+            <label>{t('pages.kanban.blocked_review')}<input type="date" value={form.reviewDate} disabled={readOnly} onChange={(e) => update({reviewDate:e.target.value})}/></label>
+          </div>}
           <div className={styles.stack}>
             <span className={styles.sectionTitle}>{t('pages.kanban.subtasks_title')}</span>
             {detail.subtasks.length === 0 ? (

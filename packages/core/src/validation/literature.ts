@@ -100,6 +100,7 @@ export const citation = z.strictObject({
   volume: z.string().max(128).optional(),
   issue: z.string().max(128).optional(),
   pages: z.string().max(256).optional(),
+  publishedDate: z.string().regex(/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u).optional(),
   abstract: z.string().max(200000).optional(),
   references: z.array(z.string().max(2048)).max(2000).optional()
 })
@@ -127,10 +128,16 @@ const matrixEntry = z.strictObject({
   source: z.enum(['pdf', 'annotation', 'abstract', 'note', 'manual']),
   page: z.number().int().min(1).max(100000).nullable(),
   quote: z.string().trim().max(4000),
-  locator: z.string().trim().max(200)
+  locator: z.string().trim().max(200),
+  annotationId: id.optional()
 })
 
 const validators = {
+  'literature.overview.comparison': z.union([
+    z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200), paperIds: z.array(id).max(10000) }),
+    z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200), filters: z.strictObject(paperFilters) }),
+    z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200) })
+  ]),
   'literature.matrix.get': z.strictObject({
     projectId, paperIds: z.array(id).max(10000).optional(), filters: z.strictObject(paperFilters).optional()
   }),
@@ -164,6 +171,10 @@ const validators = {
     kind: z.enum(['cites', 'references', 'keyword', 'author', 'journal', 'doi', 'title']), value: label(2048)
   }),
   'literature.library.subscriptions': z.strictObject({ projectId }),
+  'literature.library.subscriptionResults': z.strictObject({ projectId }),
+  'literature.library.subscriptionState': z.strictObject({ projectId, resultId: z.string().min(1).max(2048),
+    read: z.boolean().optional(), disposition: z.enum(['pending', 'later', 'ignored']).optional() }),
+  'literature.library.subscriptionSeen': z.strictObject({ projectId, batch: z.number().int().nonnegative() }),
   'literature.library.subscribe': z.strictObject({
     projectId, kind: z.enum(['keyword', 'author', 'journal']), value: label(300)
   }),

@@ -9,7 +9,7 @@ import { decodeFields, findPaperNoteRow } from './library/papernote'
 import type { MatrixAi } from './matrix'
 import { paperMetadataOf, type PaperRow } from './types'
 
-type Passage = { source: MatrixEntry['source']; page: number | null; text: string }
+type Passage = { source: MatrixEntry['source']; page: number | null; text: string; annotationId?: string }
 type Sources = { passages: Passage[]; completePdf: boolean }
 
 const normalized = (text: string) => text.replace(/\s+/gu, ' ').trim()
@@ -19,15 +19,15 @@ export async function matrixSources(
   includeNotes: boolean, signal: AbortSignal
 ): Promise<Sources> {
   const passages: Passage[] = []
-  const add = (source: Passage['source'], page: number | null, raw: string, limit: number) => {
+  const add = (source: Passage['source'], page: number | null, raw: string, limit: number, annotationId?: string) => {
     const text = normalized(raw).slice(0, limit)
-    if (text) passages.push({ source, page, text })
+    if (text) passages.push({ source, page, text, ...(annotationId ? { annotationId } : {}) })
     return text.length
   }
   add('abstract', null, paperMetadataOf(paper).abstractNote, 4000)
   let budget = 6000
   for (const mark of listAnnotations(ctx, projectId, paper.id)) {
-    budget -= add('annotation', mark.pageNo, mark.quote, Math.min(1200, budget))
+    budget -= add('annotation', mark.pageNo, mark.quote, Math.min(1200, budget), mark.id)
     if (budget <= 0 || passages.length >= 40) break
   }
   if (includeNotes) {
@@ -128,7 +128,7 @@ function grounded(candidate: Candidate | undefined, sources: Sources): MatrixEnt
   if (!value || value.length > 2000 || quote.length < 8 || quote.length > 4000 || !passage.text.includes(quote)) {
     return empty
   }
-  return { ...empty, source: passage.source, page: passage.page, value, quote }
+  return { ...empty, source: passage.source, page: passage.page, value, quote, ...(passage.annotationId ? { annotationId: passage.annotationId } : {}) }
 }
 
 export async function extractFields(ai: MatrixAi, columns: MatrixColumn[], sources: Sources, signal: AbortSignal) {

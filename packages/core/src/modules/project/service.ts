@@ -174,6 +174,7 @@ export function taskTerminalScope(db: Db): string {
   let scope = ''
   if (columns.has('completed_at')) scope += ' AND completed_at IS NULL'
   if (columns.has('archived_at')) scope += ' AND archived_at IS NULL'
+  if (tableColumns(db, 'task_columns').has('is_done')) scope += ' AND NOT EXISTS (SELECT 1 FROM task_columns WHERE name = tasks."column" AND is_done = 1)'
   return scope
 }
 
@@ -828,7 +829,7 @@ export class ProjectService {
 
   /* ------------------------------------------------------- quick actions */
 
-  quickAddNote(projectId: string, input: { title?: string; bodyMd?: string }): { noteId: string } {
+  quickAddNote(projectId: string, input: { title?: string; bodyMd?: string }, actor: 'user' | 'mcp' = 'user'): { noteId: string } {
     this.assertWritable(projectId)
     if (this.notes === undefined) throw featureUnavailable('notes')
     const title = (input.title ?? '').trim() || `Quick note ${formatTimestamp(this.clock.now()).slice(0, 16).replace('T', ' ')}`
@@ -836,7 +837,7 @@ export class ProjectService {
       projectId,
       title,
       bodyMd: input.bodyMd ?? '',
-      actor: 'user'
+      actor
     })
     this.changed(projectId)
     return { noteId: created.id }
@@ -849,11 +850,11 @@ export class ProjectService {
     this.changed(projectId)
   }
 
-  quickAddTask(projectId: string, input: { title: string; column?: string; weekPlan?: string }): Task {
+  quickAddTask(projectId: string, input: { title: string; column?: string; weekPlan?: string }, actor: 'user' | 'mcp' = 'user'): Task {
     this.assertWritable(projectId)
     if (this.tasks === undefined) throw featureUnavailable('kanban')
     const created = this.tasks.createTask({
-      projectId,
+      actor, projectId,
       title: input.title,
       ...(input.column === undefined ? {} : { column: input.column }),
       ...(input.weekPlan === undefined ? {} : { weekPlan: input.weekPlan })
@@ -862,10 +863,10 @@ export class ProjectService {
     return created
   }
 
-  quickAddIdea(projectId: string, title: string): Idea {
+  quickAddIdea(projectId: string, title: string, actor: 'user' | 'mcp' = 'user'): Idea {
     this.assertWritable(projectId)
     if (this.ideas === undefined) throw featureUnavailable('ideas')
-    const created = this.ideas.createIdea({ projectId, title })
+    const created = this.ideas.createIdea({ projectId, title, actor })
     this.changed(projectId)
     return created
   }

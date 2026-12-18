@@ -50,6 +50,7 @@ export interface Locator {
   charEnd?: number
   heading?: string
   fieldId?: string
+  databaseId?: string
   rects?: Rect[]
 }
 
@@ -149,6 +150,7 @@ export interface SearchRequest {
   offset?: number
   includeDeleted?: boolean
   rerank?: RerankMode
+  strategy?: import('@researchos/shared').SearchStrategy
 }
 
 export interface ScoreBreakdown {
@@ -320,4 +322,5 @@ export interface PdfParseOptions {
 /** PDF extraction port; the default adapter loads pdfjs-dist lazily. */
 export interface PdfParser {
   parse(buffer: Uint8Array, options?: PdfParseOptions): Promise<PdfDocument>
+  textPages?(buffer: Uint8Array, options: PdfParseOptions, signal?: AbortSignal): Promise<{ pageCount: number; pages: Array<{ pageNo: number; runs: import("@researchos/shared").TextRun[] | null }> }>
 }

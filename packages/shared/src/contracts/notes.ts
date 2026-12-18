@@ -18,6 +18,21 @@ export interface NoteVersion {
   preview: string
 }
 
+export interface LectureNoteInfo {
+  course: string
+  session: string
+  date: string
+  topic: string
+  handoutPaperId?: string
+  reviewed: boolean
+}
+
+export interface LectureNoteFilter {
+  course?: string
+  date?: string
+  reviewed?: boolean
+}
+
 export interface NoteCreateInput {
   projectId: string
   title?: string
@@ -26,11 +41,13 @@ export interface NoteCreateInput {
   bodyMd?: string
   tags?: string[]
   paperId?: string | null
+  lecture?: LectureNoteInfo
 }
 
 export interface NoteMetaPatch {
   title?: string
   description?: string
+  lecture?: LectureNoteInfo
 }
 
 export interface SaveBodyRequest {
@@ -192,7 +209,7 @@ export interface ReconcileApplyResult {
 
 export interface NotesCommands {
   'notes.list': {
-    req: { projectId: string; kind?: NoteKind; q?: string; tags?: string[]; limit?: number; offset?: number }
+    req: { projectId: string; kind?: NoteKind; q?: string; tags?: string[]; lecture?: LectureNoteFilter; limit?: number; offset?: number }
     res: NotePage
   }
   'notes.get': { req: { projectId: string; noteId: string }; res: Note }
@@ -212,6 +229,7 @@ export interface NotesCommands {
   'notes.tags.list': { req: { projectId: string }; res: Tag[] }
   'notes.tags.remove': { req: { projectId: string; noteId: string; tags: string[] }; res: string[] }
   'notes.links.outbound': { req: { projectId: string; noteId: string }; res: OutboundLink[] }
+  'notes.linkedRecord': { req: { projectId: string; noteId: string }; res: DbRecord | null }
   'notes.promote': { req: { projectId: string; noteId: string; databaseId: string }; res: DbRecord }
   'notes.detach': {
     req: { projectId: string; recordId: string; deleteNote?: boolean }

@@ -59,13 +59,14 @@ export function installCli(target: CliTarget, port: number, sources: Sources) {
     mkdirSync(join(stage, 'references'))
     for (const file of [
       'SKILL.md', 'agents/openai.yaml', 'references/experiments.md', 'references/literature.md',
-      'references/notes.md', 'references/projects.md', 'references/weekly.md'
+      'references/backup.md', 'references/search.md',
+      'references/notes.md', 'references/projects.md', 'references/weekly.md', 'references/writing.md'
     ]) {
       writeFileSync(join(stage, file), readFileSync(join(sources.skill, file)))
     }
     const scripts = join(stage, 'scripts')
     mkdirSync(scripts, { recursive: true })
-    for (const name of ['researchos.js', 'commands.js', 'client.js']) {
+    for (const name of ['researchos.js', 'commands.js', 'client.js', 'writing.js']) {
       writeFileSync(join(scripts, name), readFileSync(join(sources.cli, name)))
     }
     writeFileSync(join(scripts, 'package.json'), JSON.stringify({ type: 'commonjs' }))

@@ -6,6 +6,7 @@ import type { PaperNoteView } from '@researchos/shared'
 import { Banner, Button, EmptyState, ErrorState, Skeleton } from '../../../design/components'
 import { useT } from '../../../i18n'
 import { routeHref } from '../../../routes'
+import { hasPaperLocation, paperLocationHref, type PaperLocation } from '../../../lib/paper-location'
 import { pushToast } from '../../../state/toasts'
 import { MarkdownEditor } from '../../notes/MarkdownEditor'
 import { NoteHistory } from '../../notes/NoteHistory'
@@ -111,7 +112,7 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
   projectId: string
   paperId: string
   model: ReturnType<typeof usePdfNote>
-  onJump: (page: number, annotation?: string) => void
+  onJump: (page: number, annotation?: string, location?: PaperLocation) => void
 }): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
@@ -121,20 +122,15 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
     const target = parseRosTarget(href)
     if (target) {
       const { type, id, page, annotation } = target
-      const pdf = type === 'paper' && page !== null
+      const pdf = type === 'paper' && hasPaperLocation(target)
       if (pdf && id === paperId) {
-        onJump(page, annotation)
+        onJump(page ?? 1, annotation, target)
         return
       }
-      const kind = pdf ? 'pdf' : routeKindForReference(type)
-      const path = kind && routeHref(kind, { projectId, entityId: id })
+      const kind = routeKindForReference(type)
+      const path = pdf ? paperLocationHref(projectId, id, target) : kind && routeHref(kind, { projectId, entityId: id })
       if (path) {
-        const params = new URLSearchParams()
-        if (pdf) {
-          params.set('page', String(page))
-          if (annotation) params.set('annotation', annotation)
-        }
-        navigate(pdf ? path + '?' + params : path)
+        navigate(path)
         return
       }
     }

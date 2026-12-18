@@ -4,6 +4,7 @@ export interface NoteJump {
   offset?: number
   cursor?: number
   annotation?: string
+  block?: string
 }
 
 export interface TextHit { from: number; to: number }

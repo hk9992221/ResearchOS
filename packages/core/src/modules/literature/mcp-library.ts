@@ -258,8 +258,8 @@ export function createLibraryTools(): ToolDefinition[] {
       description: '按 paper_ids 或筛选条件返回全部匹配的 BibTeX 文本，两者互斥。均省略则导出整个项目。incomplete 是缺少元数据的条数。',
       inputSchema: bibFields,
       handler: (ctx, input) => {
-        const { content, count, incomplete } = bibtex(ctx, input)
-        return ok({ bibtex: content, count, incomplete }, content || '没有匹配的文献')
+        const { content, count, incomplete, citeKeys, incompleteIds } = bibtex(ctx, input)
+        return ok({ bibtex: content, count, incomplete, cite_keys: citeKeys, incomplete_ids: incompleteIds }, content || '没有匹配的文献')
       }
     }),
     writeTool({

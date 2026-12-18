@@ -155,6 +155,7 @@ export interface Citation {
   title: string
   authors: string[]
   year?: number
+  publishedDate?: string
   doi?: string
   venue?: string
   url?: string
@@ -176,6 +177,22 @@ export interface LibrarySubscription {
   entries: Citation[]
   error?: string
 }
+export type SubscriptionDisposition = 'pending' | 'later' | 'ignored'
+
+export interface SubscriptionResult {
+  id: string
+  weak: boolean
+  entry: Citation
+  sources: Array<{ id: string; kind: SubscriptionKind; value: string; firstSeen: string; lastSeen: string }>
+  firstSeen: string
+  lastSeen: string
+  batch: number
+  read: boolean
+  disposition: SubscriptionDisposition
+  imported: boolean
+  isNew: boolean
+}
+
 export interface LibraryWatch { id: string; name: string; error?: string }
 
 export interface PaperFilters {
@@ -206,6 +223,8 @@ export interface BibTeXExport {
   content: string
   count: number
   incomplete: number
+  citeKeys: Record<string, string>
+  incompleteIds: string[]
 }
 
 export interface ProjectPaper extends Paper {
@@ -375,6 +394,7 @@ export interface MatrixEntry {
   page: number | null
   quote: string
   locator: string
+  annotationId?: string
 }
 
 export interface MatrixCell extends MatrixEntry {
@@ -398,7 +418,22 @@ export interface LiteratureMatrix {
   rows: MatrixRow[]
 }
 
+export type ReviewScope = { paperIds: string[]; filters?: never } | { filters: PaperFilters; paperIds?: never } | { paperIds?: never; filters?: never }
+
+export interface ReviewComparisonPage {
+  rows: Array<OverviewComparisonRow & { cells: MatrixCell[]; noteStatus: 'ready' | 'missing' | 'error' }>
+  columns: MatrixColumn[]
+  total: number
+  missingIds: string[]
+  offset: number
+  limit: number
+}
+
 export interface LiteratureCommands {
+  'literature.overview.comparison': {
+    req: ReviewScope & { projectId: string; offset: number; limit: number }
+    res: ReviewComparisonPage
+  }
   'literature.matrix.get': {
     req: { projectId: string; paperIds?: string[]; filters?: PaperFilters }
     res: LiteratureMatrix
@@ -428,6 +463,9 @@ export interface LiteratureCommands {
   'literature.library.updateEntry': { req: { projectId: string; paperId: string; entry: Citation }; res: { updated: boolean } }
   'literature.library.discover': { req: { kind: DiscoveryKind; value: string }; res: Citation[] }
   'literature.library.subscriptions': { req: { projectId: string }; res: LibrarySubscription[] }
+  'literature.library.subscriptionResults': { req: { projectId: string }; res: SubscriptionResult[] }
+  'literature.library.subscriptionState': { req: { projectId: string; resultId: string; read?: boolean; disposition?: SubscriptionDisposition }; res: { updated: boolean } }
+  'literature.library.subscriptionSeen': { req: { projectId: string; batch: number }; res: { seen: number } }
   'literature.library.subscribe': { req: { projectId: string; kind: SubscriptionKind; value: string }; res: { id: string } }
   'literature.library.unsubscribe': { req: { projectId: string; id: string }; res: { deleted: boolean } }
   'literature.library.refreshFeed': { req: { projectId: string; id: string }; res: LibrarySubscription }

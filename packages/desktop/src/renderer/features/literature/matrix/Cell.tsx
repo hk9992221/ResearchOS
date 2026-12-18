@@ -21,8 +21,8 @@ interface Props {
 
 function initial(cell?: MatrixCell): MatrixEntry {
   if (!cell) return { value: '', source: 'manual', quote: '', page: null, locator: '', confirmed: true, missing: false }
-  const { value, source, quote, page, locator, confirmed, missing } = cell
-  return { value, source, quote, page, locator, confirmed, missing }
+  const { value, source, quote, page, locator, confirmed, missing, annotationId } = cell
+  return { value, source, quote, page, locator, confirmed, missing, annotationId }
 }
 
 const withPage = (source: string) => source === 'pdf' || source === 'annotation'
@@ -35,12 +35,12 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
   const [clearing, setClearing] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [highlight, setHighlight] = useState('')
+  const [highlight, setHighlight] = useState(cell?.annotationId ?? '')
   const { paperId } = row
   const marks = useQuery({
     queryKey: ['literature', projectId, 'annotations', paperId],
     queryFn: () => paperApi.annotations(projectId, paperId),
-    enabled: editing && !readOnly
+    enabled: (editing && !readOnly) || !!draft.annotationId
   })
 
   const change = (patch: Partial<MatrixEntry>) => {
@@ -113,7 +113,7 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
               ]} onChange={id => {
                 setHighlight(id)
                 const mark = marks.data.find(m => m.id === id)
-                if (mark) change({ source: 'annotation', page: mark.pageNo, quote: mark.quote.slice(0, 4000), locator: '' })
+                if (mark) change({ source: 'annotation', page: mark.pageNo, quote: mark.quote.slice(0, 4000), locator: '', annotationId: mark.id })
               }} />
             )}
             <div className={styles.sourceRow}>
@@ -122,11 +122,11 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
                   ({ label: t('matrix.source.' + value), value }))}
                 onChange={source => {
                   setHighlight('')
-                  change({ source: source as MatrixEntry['source'], page: withPage(source) ? draft.page : null })
+                  change({ source: source as MatrixEntry['source'], page: withPage(source) ? draft.page : null, annotationId: undefined })
                 }} />
               {withPage(draft.source) && (
                 <TextInput label={t('matrix.page')} type="number" min={1} max={100000} value={String(draft.page ?? '')}
-                  onChange={page => change({ page: page ? Number(page) : null })} />
+                  onChange={page => { setHighlight(''); change({ page: page ? Number(page) : null, annotationId: undefined }) }} />
               )}
               <TextInput label={t('matrix.locator')} placeholder={t('matrix.locatorHint')} value={draft.locator}
                 maxLength={200} onChange={locator => change({ locator })} />
@@ -146,6 +146,8 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
               {draft.page !== null && <span>{t('matrix.pageLabel', { page: draft.page })}</span>}
               {draft.locator && <span>{draft.locator}</span>}
             </div>
+            {draft.annotationId && marks.isSuccess && !marks.data.some(mark => mark.id === draft.annotationId) &&
+              <Banner tone="warning">{t('review.annotation_expired')}</Banner>}
             {draft.quote ? <blockquote className={styles.quote}>{draft.quote}</blockquote> :
               !draft.missing && cell?.origin === 'ai' && <span>{t('matrix.noSource')}</span>}
             <div className={styles.line}>

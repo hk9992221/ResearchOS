@@ -33,8 +33,11 @@ export interface Locator {
   blockNo?: number
   charStart?: number
   charEnd?: number
+  /** PDF copy identity for exact page text offsets. */
+  fileHash?: string
   heading?: string
   fieldId?: string
+  databaseId?: string
   rects?: Rect[]
 }
 

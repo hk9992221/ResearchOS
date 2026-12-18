@@ -23,10 +23,17 @@ import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
 import { useBodyEditor } from './useBodyEditor'
 import { NoteHistory } from './NoteHistory'
-import { MarkdownEditor } from './MarkdownEditor'
+import { WritingDialog } from '../writing/WritingDialog'
+import { MarkdownEditor, type MarkdownEditorControls } from './MarkdownEditor'
+import { CourseDatabaseDialog } from './CourseDatabaseDialog'
+import { NoteReadingPane } from './NoteReadingPane'
+import { QuestionDialog } from './QuestionDialog'
+import { StudySplit } from './StudySplit'
+import { lectureInfo } from './note-templates'
 import { MarkdownPreview } from './MarkdownPreview'
 import { notesApi } from './notes-api'
 import { parseRosTarget, routeKindForReference } from './reference'
+import { paperLocationHref, hasPaperLocation } from '../../lib/paper-location'
 import styles from './notes.module.css'
 
 export interface NoteEditorPageProps {
@@ -55,19 +62,26 @@ export default function NoteEditorPage({
   const noteId = entityId ?? ''
 
   const [mode, setMode] = useState<EditorMode>('split')
-  const { key: locationKey } = useLocation()
+  const [writing, setWriting] = useState<{ hash: string; markdown: string } | null>(null)
+  const { key: locationKey, state: navigationState } = useLocation()
   const [params, setParams] = useSearchParams()
   const jump = useMemo(() => {
-    if (!params.has('q') && !params.has('heading') && !params.has('offset') && !params.has('annotation') && !params.has('cursor')) return undefined
-    return { query: params.get('q') ?? '', heading: params.get('heading') ?? '',
+    const query = (navigationState as { searchQuery?: string } | null)?.searchQuery ?? params.get('q') ?? ''
+    if (!query && !params.has('heading') && !params.has('offset') && !params.has('annotation') && !params.has('cursor') && !params.has('block')) return undefined
+    return { query, heading: params.get('heading') ?? '',
       annotation: params.get('annotation') ?? undefined,
+      block: params.get('block') ?? undefined,
       cursor: params.has('cursor') ? Number(params.get('cursor')) : undefined,
       offset: params.has('offset') ? Number(params.get('offset')) : undefined }
-  }, [params, locationKey])
+  }, [params, locationKey, navigationState])
   useEffect(() => {
     if (jump) setMode((current) => current === 'preview' ? 'split' : current)
   }, [jump])
   const [conflictBusy, setConflictBusy] = useState(false)
+  const [studyOpen, setStudyOpen] = useState(false)
+  const [courseOpen, setCourseOpen] = useState(false)
+  const [question, setQuestion] = useState<{ text: string; offset: number } | null>(null)
+  const editorControls = useRef<MarkdownEditorControls | null>(null)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false)
@@ -79,6 +93,14 @@ export default function NoteEditorPage({
   const [tagDraft, setTagDraft] = useState('')
   const [detachOpen, setDetachOpen] = useState(false)
   const loadedNoteRef = useRef<string | null>(null)
+  const studyPaper = params.get('studyPaper') || undefined
+  const studyNote = params.get('studyNote') || undefined
+  const studyPage = Math.max(1, Number(params.get('page')) || 1)
+  useEffect(() => {
+    setStudyOpen(!!(studyPaper || studyNote))
+    setCourseOpen(false)
+    setQuestion(null)
+  }, [projectId, noteId, studyPaper, studyNote, studyPage])
 
   const noteQuery = useQuery({
     queryKey: queryKeys.notes.detail(projectId ?? 'none', noteId),
@@ -91,6 +113,7 @@ export default function NoteEditorPage({
     enabled: projectId !== null && noteId !== ''
   })
   const note = noteQuery.data ?? null
+  const lecture = lectureInfo(note)
   const body = bodyQuery.data ?? null
   const archived = current.archived
   const deleted = note?.deletedAt !== null && note?.deletedAt !== undefined
@@ -152,6 +175,15 @@ export default function NoteEditorPage({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [flush])
 
+  const leaveFor = useCallback(async (path: string | number) => {
+    if (!readOnly && editor.ready && !await flush()) {
+      setNotice(t('lecture.save_first'))
+      return
+    }
+    if (typeof path === 'number') navigate(path)
+    else navigate(path)
+  }, [readOnly, editor.ready, flush, navigate, t])
+
   const openEntity = useCallback(
     (type: string, id: string): void => {
       const kind = routeKindForReference(type)
@@ -161,9 +193,9 @@ export default function NoteEditorPage({
         setNotice(t('pages.notes.toast_link_missing'))
         return
       }
-      navigate(path)
+      void leaveFor(path)
     },
-    [navigate, projectId, t]
+    [leaveFor, projectId, t]
   )
 
   const openReference = useCallback(
@@ -173,18 +205,29 @@ export default function NoteEditorPage({
         setNotice(t('pages.notes.toast_link_missing'))
         return
       }
-      if (target.type === 'paper' && target.page !== null && projectId !== null) {
-        const pdf = routeHref('pdf', { projectId, entityId: target.id })
+      if (target.type === 'note' && projectId !== null && (target.block || target.heading || target.textQuery || target.textOffset !== undefined)) {
+        const location = new URLSearchParams()
+        if (target.block) location.set('block', target.block)
+        if (target.heading) location.set('heading', target.heading)
+        if (target.textQuery) location.set('q', target.textQuery)
+        if (target.textOffset !== undefined) location.set('offset', String(target.textOffset))
+        if (target.id === noteId) {
+          setParams(location)
+          return
+        }
+        const path = routeHref('note', { projectId, entityId: target.id })
+        if (path) { void leaveFor(path + '?' + location.toString()); return }
+      }
+      if (target.type === 'paper' && hasPaperLocation(target) && projectId !== null) {
+        const pdf = paperLocationHref(projectId, target.id, target)
         if (pdf !== undefined) {
-          const params = new URLSearchParams({ page: String(target.page) })
-          if (target.annotation) params.set('annotation', target.annotation)
-          navigate(pdf + '?' + params.toString())
+          void leaveFor(pdf)
           return
         }
       }
       openEntity(target.type, target.id)
     },
-    [navigate, openEntity, projectId, t]
+    [leaveFor, openEntity, projectId, noteId, setParams, t]
   )
 
   const refreshNote = async (): Promise<void> => {
@@ -360,6 +403,36 @@ export default function NoteEditorPage({
     }
   }
 
+  const toggleReviewed = async () => {
+    if (!projectId || !lecture || readOnly) return
+    setBusy(true)
+    try {
+      if (!await flush()) throw Error(t('lecture.save_first'))
+      const latest = await notesApi.get(projectId, noteId)
+      const info = lectureInfo(latest)
+      if (!info) throw Error(t('lecture.save_first'))
+      await notesApi.updateMeta(projectId, noteId, { lecture: { ...info, reviewed: !info.reviewed } }, latest.updatedAt)
+      await refreshNote()
+    } catch (cause) {
+      setError(cause)
+    } finally { setBusy(false) }
+  }
+
+  const copyBlock = async () => {
+    const href = editorControls.current?.blockLink(noteId)
+    if (!href) { setNotice(t('lecture.select_block')); return }
+    try {
+      await navigator.clipboard.writeText(href)
+      setNotice(t('lecture.block_copied'))
+    } catch (cause) { setError(cause) }
+  }
+
+  const openQuestion = () => {
+    const selection = editorControls.current?.selected()
+    if (!selection?.text.trim()) { setNotice(t('lecture.select_question')); return }
+    setQuestion(selection)
+  }
+
   if (projectId === null || noteId === '') {
     return <EmptyState title={t('pages.notes.needs_project_title')} description={t('pages.notes.needs_project_reason')} />
   }
@@ -408,7 +481,7 @@ export default function NoteEditorPage({
     <div className={styles.editorPage}>
       <header className={styles.editorHeader}>
         <div className={styles.editorHeading}>
-          <Button variant="ghost" size="sm" icon={iconFor('back')} onClick={() => navigate(-1)}>
+          <Button variant="ghost" size="sm" icon={iconFor('back')} onClick={() => void leaveFor(-1)}>
             {t('pages.notes.btn_back')}
           </Button>
           <input
@@ -439,6 +512,22 @@ export default function NoteEditorPage({
             {t('pages.notes.image_insert')}
           </Button>
           <NoteHistory editor={editor} readOnly={readOnly} />
+          <Button variant="ghost" size="sm" disabled={missing} onClick={async () => {
+            try {
+              if (!readOnly && !(await flush())) throw new Error(t('writing.unsaved'))
+              const current = await notesApi.body(projectId, noteId)
+              setWriting({ hash: current.hash, markdown: current.markdown })
+            } catch (cause) { setError(cause) }
+          }}>{t('writing.title')}</Button>
+          <Button variant="ghost" size="sm" aria-pressed={studyOpen} onClick={() => { setStudyOpen(value => !value); if (!studyOpen) setMode('source') }}>
+            {t(studyOpen ? 'lecture.close_pane' : 'lecture.second_pane')}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={readOnly} onClick={() => void copyBlock()}>{t('lecture.copy_block')}</Button>
+          <Button variant="ghost" size="sm" disabled={readOnly} onClick={openQuestion}>{t('lecture.convert_question')}</Button>
+          {lecture && <>
+            <Button variant="ghost" size="sm" disabled={readOnly || busy} onClick={() => setCourseOpen(true)}>{t('lecture.course_database')}</Button>
+            <Button variant="ghost" size="sm" disabled={readOnly || busy} onClick={() => void toggleReviewed()}>{t(lecture.reviewed ? 'lecture.review_pending' : 'lecture.review_done')}</Button>
+          </>}
           <Button variant="ghost" size="sm" disabled={readOnly} onClick={() => setTagsOpen(true)}>
             {t('pages.notes.tags_title')}
           </Button>
@@ -451,6 +540,7 @@ export default function NoteEditorPage({
         </div>
       </header>
 
+      {writing && <WritingDialog projectId={projectId} noteId={noteId} baseHash={writing.hash} markdown={writing.markdown} onClose={() => setWriting(null)} />}
       {archived && <Banner tone="warning" title={t('pages.notes.readonly_message')} />}
       {deleted && (
         <Banner tone="warning" title={t('pages.notes.deleted_title')}>
@@ -481,16 +571,19 @@ export default function NoteEditorPage({
         />
       </div>
 
-      <div className={styles.editorBody} data-mode={mode}>
-        {mode !== 'preview' && (
+      <StudySplit open={studyOpen} storageKey={'researchos.study.width:' + JSON.stringify([workspaceQuery.data?.root, projectId])}
+        primary={<div className={styles.editorBody} data-mode={studyOpen ? 'source' : mode}>
+        {(studyOpen || mode !== 'preview') && (
           <div className={styles.editorPane}>
             <MarkdownEditor
               key={noteId}
+              controls={editorControls}
+              onLocationExpired={() => setNotice(t('lecture.block_expired'))}
               jump={jump}
               onCursor={editor.rememberCursor}
               onDismissJump={() => {
                 const next = new URLSearchParams(params)
-                for (const key of ['q', 'offset', 'heading', 'annotation', 'cursor']) next.delete(key)
+                for (const key of ['q', 'offset', 'heading', 'annotation', 'cursor', 'block']) next.delete(key)
                 setParams(next, { replace: true })
               }}
               value={markdown}
@@ -502,7 +595,7 @@ export default function NoteEditorPage({
             />
           </div>
         )}
-        {mode !== 'source' && (
+        {!studyOpen && mode !== 'source' && (
           <div className={styles.previewPane}>
             <MarkdownPreview
               markdown={markdown}
@@ -513,8 +606,16 @@ export default function NoteEditorPage({
             />
           </div>
         )}
-      </div>
+      </div>} secondary={<NoteReadingPane key={JSON.stringify([noteId,studyPaper,studyNote,studyPage])} projectId={projectId} noteId={noteId}
+        initialPaper={studyPaper} initialNote={studyNote} initialPage={studyPaper && params.has('page') ? studyPage : undefined}
+        root={workspaceQuery.data?.root ?? null} handoutPaperId={lecture?.handoutPaperId} visible={studyOpen}
+        readOnly={readOnly || !editor.ready} onInsert={value => editorControls.current?.insert(value) ?? false}
+        onOpenNote={id => { const href = routeHref('note', { projectId, entityId: id }); if (href) void leaveFor(href) }} />} />
 
+      {lecture && courseOpen && <CourseDatabaseDialog projectId={projectId} root={workspaceQuery.data?.root ?? null}
+        note={note} info={lecture} flush={flush} onClose={() => setCourseOpen(false)} />}
+      {question && <QuestionDialog projectId={projectId} noteId={noteId} source={question} flush={flush}
+        onClose={() => { setQuestion(null); requestAnimationFrame(() => editorControls.current?.focus()) }} />}
       <aside className={styles.sidePanels}>
         <section className={styles.sidePanel}>
           <h2 className={styles.sideTitle}>{t('pages.notes.links')}</h2>
@@ -531,7 +632,7 @@ export default function NoteEditorPage({
                       type="button"
                       className={styles.linkButton}
                       onClick={() => {
-                        if (link.type === 'paper' && link.pageNo !== null) {
+                        if (link.href.startsWith('ros://')) {
                           openReference(link.href)
                           return
                         }
@@ -731,4 +832,3 @@ async function findRecordForNote(projectId: string, noteId: string): Promise<DbR
   }
   return null
 }
-

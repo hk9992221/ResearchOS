@@ -11,6 +11,7 @@ const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 
 const entityId = z.string().regex(UUID_V7, 'expected a lowercase UUIDv7')
 const scopeKind = z.enum(['project', 'global'])
+export const searchStrategy = z.enum(['keyword', 'hybrid', 'decision', 'rerank', 'rerank_decision'])
 const rerankPolicy = z.union([z.enum(['auto', 'off', 'force']), z.boolean()])
 const sourceKind = z.enum([
   'paper_metadata',
@@ -28,7 +29,7 @@ const isoMillis = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'expected a UTC millisecond timestamp')
 
-const filters = z
+export const searchFiltersSchema = z
   .object({
     sources: z.array(sourceKind).max(16).optional(),
     entityTypes: z.array(entityKind).max(8).optional(),
@@ -57,10 +58,11 @@ export const searchQuerySchema = z
       .string()
       .refine((value) => [...value].length <= 512, 'query is longer than 512 characters'),
     kinds: z.array(entityKind).max(8).optional(),
-    filters: filters.optional(),
+    filters: searchFiltersSchema.optional(),
     limit: z.number().int().min(1).max(100).optional(),
     offset: z.number().int().min(0).max(100_000).optional(),
     rerank: rerankPolicy.optional(),
+    strategy: searchStrategy.optional(),
     includeDeleted: z.boolean().optional(),
     embeddingProfileId: z.string().min(1).max(200).optional()
   })
@@ -104,6 +106,8 @@ export function zodValidator<T>(schema: z.ZodType<T>): CommandValidator<T> {
   }
 }
 
+export const searchPolicyGetValidator = zodValidator(z.undefined())
+export const searchPolicySetValidator = zodValidator(z.object({ strategy: searchStrategy }).strict())
 export const searchQueryValidator = zodValidator(searchQuerySchema)
 export const searchIndexStatusValidator = zodValidator(searchIndexStatusSchema)
 export const searchReindexValidator = zodValidator(searchReindexSchema)
@@ -113,3 +117,26 @@ export type SearchQueryInput = z.infer<typeof searchQuerySchema>
 export type SearchIndexStatusInput = z.infer<typeof searchIndexStatusSchema>
 export type SearchReindexInput = z.infer<typeof searchReindexSchema>
 export type SearchCancelInput = z.infer<typeof searchCancelSchema>
+
+export const savedSearchQuerySchema = z.strictObject({
+  query: z.string().min(1).max(2048),
+  scope: scopeKind,
+  projectId: z.string().min(1).max(64).nullable().optional(),
+  filters: searchFiltersSchema.optional()
+}).superRefine((entry, ctx) => {
+  if (entry.scope === 'project' && !entry.projectId) ctx.addIssue({code:'custom', path:['projectId'], message:'project scope requires projectId'})
+})
+const savedSearchEntrySchema = savedSearchQuerySchema.safeExtend({ id: z.string().min(1).max(64) })
+export const searchPreferencesSchema = z.strictObject({
+  saved: z.array(savedSearchEntrySchema).max(500),
+  history: z.array(savedSearchEntrySchema).max(20),
+  rememberHistory: z.boolean()
+})
+export const searchPreferencesActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.enum(['save','remember']), entry: savedSearchQuerySchema }),
+  z.strictObject({ action: z.enum(['clear_saved','clear_history']) }),
+  z.strictObject({ action: z.literal('history_enabled'), enabled: z.boolean() }),
+  z.strictObject({ action: z.literal('migrate'), preferences: searchPreferencesSchema })
+])
+export const searchPreferencesGetValidator = zodValidator(z.strictObject({root:z.string().min(1)}))
+export const searchPreferencesUpdateValidator = zodValidator(z.strictObject({root:z.string().min(1),change:searchPreferencesActionSchema}))

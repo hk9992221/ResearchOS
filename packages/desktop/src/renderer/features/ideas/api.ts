@@ -6,6 +6,7 @@
 
 import type {
   EntityId,
+  DecisionBasis,
   EvidenceCreateInput,
   EvidenceDirection,
   EvidenceExtractionPreview,
@@ -80,12 +81,14 @@ export const ideasApi = {
     projectId: string,
     ideaId: EntityId,
     status: IdeaStatus,
-    options: { rejectionReason?: string; note?: string } = {}
+    options: { rejectionReason?: string; note?: string; decision?: DecisionBasis; expectedUpdatedAt?: string } = {}
   ): Promise<Idea> =>
     ipc.invoke('ideas.changeStatus', {
       projectId,
       ideaId,
       status,
+      decision: options.decision,
+      expectedUpdatedAt: options.expectedUpdatedAt,
       ...(options.rejectionReason === undefined || options.rejectionReason.trim() === ''
         ? {}
         : { rejectionReason: options.rejectionReason.trim() }),
@@ -166,8 +169,8 @@ export const ideasApi = {
     delete: (projectId: string, evidenceId: EntityId): Promise<{ deleted: boolean }> =>
       ipc.invoke('ideas.evidence.delete', { projectId, evidenceId }),
 
-    confirm: (projectId: string, evidenceId: EntityId): Promise<EvidenceView> =>
-      ipc.invoke('ideas.evidence.confirm', { projectId, evidenceId }),
+    confirm: (projectId: string, evidenceId: EntityId, direction?: EvidenceDirection): Promise<EvidenceView> =>
+      ipc.invoke('ideas.evidence.confirm', { projectId, evidenceId, direction }),
 
     discard: (
       projectId: string,

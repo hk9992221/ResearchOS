@@ -1,3 +1,4 @@
+import type { KanbanTask, TaskCreateInput, WeeklyPlanReviewItem } from '@researchos/shared'
 import type { Clock } from '../../clock'
 import type { Db } from '../../db/open'
 import type { EventType, EntityType, Actor as EventActor } from '../../schema'
@@ -100,6 +101,7 @@ export interface WeeklyContext {
   readonly events: WeeklyEventSink
   readonly trash?: WeeklyTrashSink
   readonly ai?: WeeklyAiPort
+  readonly kanban?: { setWeekPlan: (id: string, week: string, expected: string) => KanbanTask; create: (input: TaskCreateInput) => KanbanTask }
   readonly skills: SkillRegistry
   readonly logger?: WeeklyLog
   readonly fileSystem: WeeklyFileSystem
@@ -107,6 +109,7 @@ export interface WeeklyContext {
 
 /** Report view handed to IPC/MCP; dates are inclusive calendar dates. */
 export interface ReportView {
+  planReview?: WeeklyPlanReviewItem[]
   reportId: string
   periodStart: string
   periodEnd: string
@@ -183,7 +186,7 @@ export interface DigestView {
   digestHash: string
   collectedAt: string
   sections: DigestSectionView[]
-  blocked: Array<{ type: string; id: string; title: string; columnName: string; isDone: boolean; reason: string }>
+  blocked: Array<{ type: string; id: string; title: string; columnName: string; isDone: boolean; reason: string; state?: 'current' | 'period'; nextStep?: string; reviewDate?: string | null }>
   planned: Array<{
     type: string
     id: string
@@ -193,6 +196,9 @@ export interface DigestView {
     deadline: string | null
     weekPlan: string | null
     origin: string
+    updatedAt?: string
+    blocked?: boolean
+    blockedReason?: string
   }>
 }
 
@@ -212,6 +218,7 @@ export interface WeeklyServiceOptions {
   events: WeeklyEventSink
   trash?: WeeklyTrashSink
   ai?: WeeklyAiPort
+  kanban?: WeeklyContext['kanban']
   settings?: SettingsStore
   projectSettings?: SettingsStore
   /** Test seam for permission/disk failures (default: node:fs). */

@@ -44,6 +44,27 @@ function optionalText(value: unknown, field: string, max = 100_000): string | un
   return value
 }
 
+function pageSize(params: Record<string, unknown>): number {
+  const value = params['limit'] ?? 100
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 200) {
+    throw appError(AppErrorCode.InvalidArgument, 'limit must be an integer from 1 to 200')
+  }
+  return value
+}
+
+function pageOptions(params: Record<string, unknown>) {
+  const offset = params['offset'] ?? 0
+  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+    throw appError(AppErrorCode.InvalidArgument, 'invalid offset')
+  }
+  return { limit: pageSize(params), offset }
+}
+
+function cursorOptions(params: Record<string, unknown>) {
+  const cursor = optionalText(params['cursor'], 'cursor', 2048)
+  return { limit: pageSize(params), ...(cursor ? { cursor } : {}) }
+}
+
 function record(value: unknown, field: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw appError(AppErrorCode.InvalidArgument, `${field} must be an object`, { field })
@@ -77,6 +98,34 @@ export function createPluginDomainHandlers(
   deps: PluginDomainHandlerDeps
 ): Partial<Record<PluginRpcMethod, PluginRpcHandler>> {
   return {
+    'literature.list': params => {
+      const projectId = text(params['projectId'], 'projectId', 128)
+      const q = optionalText(params['query'], 'query', 500)
+      return deps.literature().listPapers({ projectId, ...pageOptions(params), ...(q ? { q } : {}) })
+    },
+    'literature.annotations': params => {
+      const projectId = text(params['projectId'], 'projectId', 128)
+      const paperId = text(params['paperId'], 'paperId', 128)
+      const library = deps.literature()
+      if (!library.isPaperLinked(projectId, paperId)) throw appError(AppErrorCode.NotFound, 'paper is not linked')
+      return library.listAnnotations(projectId, paperId)
+    },
+    'notes.list': params => {
+      const q = optionalText(params['query'], 'query', 500)
+      return deps.notes(text(params['projectId'], 'projectId', 128))
+        .listNotes({ ...pageOptions(params), ...(q ? { q } : {}) })
+    },
+    'ideas.list': params => deps.ideas().listIdeas(text(params['projectId'], 'projectId', 128), cursorOptions(params)),
+    'experiments.list': params => deps.experiments(text(params['projectId'], 'projectId', 128)).listExperiments(),
+    'relations.page': params => {
+      const { limit, offset } = pageOptions(params)
+      const { db } = deps.behavior(text(params['projectId'], 'projectId', 128)).handle
+      const rows = db.prepare(
+        'SELECT src_type AS srcType, src_id AS srcId, relation, dst_type AS dstType, dst_id AS dstId ' +
+        'FROM entity_relations ORDER BY id LIMIT ? OFFSET ?'
+      ).all(limit + 1, offset)
+      return { items: rows.slice(0, limit), more: rows.length > limit }
+    },
     'notes.create': (params) => {
       const projectId = text(params['projectId'], 'projectId', 128)
       const title = optionalText(params['title'], 'title', 200)
@@ -202,6 +251,7 @@ export function createPluginDomainHandlers(
     },
     'evidence.list': (params) =>
       deps.ideas().listEvidence(text(params['projectId'], 'projectId', 128), {
+        ...cursorOptions(params),
         ...(params['ideaId'] === undefined
           ? {}
           : { ideaId: text(params['ideaId'], 'ideaId', 128) }),

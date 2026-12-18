@@ -11,6 +11,7 @@ import { formatTimestamp, type Clock } from '../../clock'
 import type { Db } from '../../db/open'
 import type { WorkspaceManager } from '../../workspace'
 import { projectNotFound } from '../project/errors'
+import { checkExperimentComparison } from '../experiments/comparability'
 
 /**
  * Deterministic readiness audit (R-01…R-06) plus its
@@ -181,8 +182,9 @@ export class ReadinessService {
             { type: 'experiment', id: experiment.id }
           )
         )
-      } else if (state.latest.dirty || state.latest.commit.trim() === '') {
-        readiness.items.push(
+      } else {
+        applicable += 1
+        if (state.latest.dirty || state.latest.commit.trim() === '') readiness.items.push(
           item(
             'R-05',
             idea,
@@ -194,14 +196,15 @@ export class ReadinessService {
           )
         )
       }
-      if (state.runCount <= 1) {
+      const comparison = checkExperimentComparison(db, experiment.id)
+      if (comparison.state !== 'comparable') {
         readiness.items.push(
           item(
             'R-04',
             idea,
             experiment,
-            '实验仅有 ≤1 个有效 Run，缺少 Baseline 或对比组',
-            `为实验「${experiment.title}」补充 Baseline 或多参数对比 Run`,
+            comparison.reason === 'too_few' ? '实验缺少两个已完成 Run，缺少 Baseline 或对比组' : '已完成 Run 缺少可比较指标，需要人工确认对照依据',
+            comparison.reason === 'too_few' ? `为实验「${experiment.title}」补充 Baseline 或多参数对比 Run` : `核对实验「${experiment.title}」指标、单位、数据划分或定性对照依据`,
             'medium',
             { type: 'experiment', id: experiment.id }
           )
@@ -258,10 +261,7 @@ export class ReadinessService {
   private experimentState(
     db: Db,
     experimentId: string
-  ): { runCount: number; latest: { commit: string; dirty: boolean } | null } {
-    const runs = db
-      .prepare(`SELECT count(*) AS n FROM runs WHERE experiment_id = ? AND deleted_at IS NULL`)
-      .get(experimentId) as { n: number }
+  ): { latest: { commit: string; dirty: boolean } | null } {
     const snapshot = db
       .prepare(
         `SELECT coalesce(s.git_info, '{}') AS git_info FROM snapshots s
@@ -273,18 +273,17 @@ export class ReadinessService {
           ORDER BY s.created_at DESC, s.id DESC LIMIT 1`
       )
       .get(experimentId) as { git_info: string } | undefined
-    if (snapshot === undefined) return { runCount: Number(runs.n), latest: null }
+    if (snapshot === undefined) return { latest: null }
     try {
       const parsed = JSON.parse(snapshot.git_info) as { commit?: unknown; dirty?: unknown }
       return {
-        runCount: Number(runs.n),
         latest: {
           commit: typeof parsed.commit === 'string' ? parsed.commit : '',
           dirty: parsed.dirty === true
         }
       }
     } catch {
-      return { runCount: Number(runs.n), latest: { commit: '', dirty: false } }
+      return { latest: { commit: '', dirty: false } }
     }
   }
 

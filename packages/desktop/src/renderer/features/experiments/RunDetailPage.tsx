@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -18,6 +18,7 @@ import {
   Skeleton,
   Tabs
 } from '../../design/components'
+import { rememberWork, useWorkspaceRoot } from '../../lib/work-resume'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { Toasts } from '../../app/Toasts'
 import { useT } from '../../i18n'
@@ -67,6 +68,10 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
     [detailQuery.data, entityId]
   )
 
+  const root=useWorkspaceRoot()
+  useEffect(()=>{
+    if(root&&resolvedProjectId&&run&&!run.deletedAt)rememberWork(root,{kind:'run',projectId:resolvedProjectId,entityId:run.id,title:run.displayName||run.title,experimentId:experimentId??undefined})
+  },[root,resolvedProjectId,run?.id,experimentId])
   const target = useMemo<TargetRef>(() => ({ kind: 'run', id: entityId ?? '' }), [entityId])
 
   const openExperiment = (): void => {

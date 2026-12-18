@@ -698,3 +698,16 @@
   white-space: nowrap;
   border: 0;
 }
+
+.provenanceDates {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.provenanceDates > span {
+  align-self: flex-start;
+  line-height: 32px;
+  color: var(--text-muted);
+}

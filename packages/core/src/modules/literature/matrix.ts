@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { LiteratureCommands, LiteratureMatrix, MatrixCell, MatrixColumn, MatrixEntry } from '@researchos/shared'
+import { EMPTY_PAPER_NOTE_FIELDS, type LiteratureCommands, type LiteratureMatrix, type MatrixCell, type MatrixColumn, type MatrixEntry, type ReviewComparisonPage } from '@researchos/shared'
+import { decodeFields } from './library/papernote'
 
 import type { Db } from '../../db/open'
 import { appError, AppErrorCode } from '../../errors'
@@ -50,7 +51,8 @@ function clean(entry: MatrixEntry): MatrixEntry {
   if (hasPage && (entry.page === null || !Number.isSafeInteger(entry.page) || entry.page < 1)) {
     throw appError(AppErrorCode.InvalidArgument, '请填写有效的原文页码')
   }
-  return { ...entry, value, page: hasPage ? entry.page : null, quote: entry.quote.trim(), locator: entry.locator.trim() }
+  return { ...entry, annotationId: entry.source === 'annotation' ? entry.annotationId : undefined,
+    value, page: hasPage ? entry.page : null, quote: entry.quote.trim(), locator: entry.locator.trim() }
 }
 
 /** Column identity survives edits. Paper IDs always come from the current project's library. */
@@ -81,7 +83,55 @@ export class LiteratureMatrixService {
         cells: read(row.id)
       })
     }
+    if (selected) {
+      const order = new Map([...selected].map((id, index) => [id, index]))
+      rows.sort((left, right) => order.get(left.paperId)! - order.get(right.paperId)!)
+    }
     return { ...layout(db), rows }
+  }
+
+  comparison({ projectId, paperIds, filters, offset, limit }: LiteratureCommands['literature.overview.comparison']['req']): ReviewComparisonPage {
+    this.ctx.requireProject(projectId)
+    const { db } = this.ctx.project(projectId)
+    const selected = paperIds === undefined ? null : [...new Set(paperIds)]
+    const wanted = selected && new Set(selected)
+    const matched = [...matchingPapers(this.ctx, { ...(selected ? {} : filters), projectId }, true)]
+      .filter(({ row }) => !wanted || wanted.has(row.id))
+    const byId = new Map(matched.map(item => [item.row.id, item]))
+    const ordered = selected ? selected.flatMap(id => byId.has(id) ? [byId.get(id)!] : []) : matched
+    const visible = ordered.slice(offset, offset + limit)
+    const ids = visible.map(({ row }) => row.id)
+    const noteIds = visible.flatMap(({ noteId }) => noteId ? [noteId] : [])
+    const notes = new Map<string, { id: string; meta_json: string; file_state: string }>()
+    if (noteIds.length) {
+      for (const note of db.prepare('SELECT id, meta_json, file_state FROM notes WHERE id IN (' +
+        noteIds.map(() => '?').join(',') + ')').all(...noteIds) as Array<{ id: string; meta_json: string; file_state: string }>) {
+        notes.set(note.id, note)
+      }
+    }
+    const cells = new Map<string, MatrixCell[]>()
+    if (ids.length) {
+      const values = db.prepare('SELECT paper_id, content FROM literature_matrix_cells WHERE project_id = ? AND paper_id IN (' +
+        ids.map(() => '?').join(',') + ')').all(projectId, ...ids) as Array<{ paper_id: string; content: string }>
+      for (const { paper_id, content } of values) {
+        const entries = cells.get(paper_id) ?? []
+        entries.push(JSON.parse(content) as MatrixCell)
+        cells.set(paper_id, entries)
+      }
+    }
+    const rows: ReviewComparisonPage['rows'] = visible.map(({ row, noteId }) => {
+      const meta = paperMetadataOf(row)
+      const note = noteId ? notes.get(noteId) : undefined
+      return {
+        paperId: row.id, title: meta.title, year: meta.year || null, authors: meta.authors,
+        venue: meta.publicationTitle, sourceState: row.sourceState, noteId,
+        fields: note ? decodeFields(note.meta_json) : { ...EMPTY_PAPER_NOTE_FIELDS },
+        noteStatus: noteId ? (note && note.file_state !== 'missing' ? 'ready' : 'error') : 'missing',
+        cells: cells.get(row.id) ?? []
+      }
+    })
+    return { rows, columns: layout(db).columns, total: ordered.length, offset, limit,
+      missingIds: selected?.filter(id => !byId.has(id)) ?? [] }
   }
 
   configure({ projectId, base, columns }: LiteratureCommands['literature.matrix.configure']['req']) {
@@ -107,7 +157,7 @@ export class LiteratureMatrixService {
     })
   }
 
-  save({ projectId, paperId, columnId, entry, base }: LiteratureCommands['literature.matrix.save']['req']) {
+  save({ projectId, paperId, columnId, entry, base }: LiteratureCommands['literature.matrix.save']['req'], actor: 'user' | 'mcp' = 'user') {
     this.ctx.requireActive(projectId)
     const handle = this.ctx.project(projectId)
     const { db } = handle
@@ -121,7 +171,7 @@ export class LiteratureMatrixService {
       }
       const title = paperMetadataOf(projectRow(this.ctx, projectId, paperId)).title
       const log = (action: string) => this.ctx.events.emit(handle, {
-        type: 'entity.updated', entityType: 'paper', entityId: paperId, actor: 'user',
+        type: 'entity.updated', entityType: 'paper', entityId: paperId, actor,
         new: { matrix_column: columnId, confirmed: entry?.confirmed ?? null },
         summary: action + '对比项「' + name + '」' + (title ? ' · ' + title : '')
       })
@@ -133,8 +183,13 @@ export class LiteratureMatrixService {
         return null
       }
       const next = clean(entry)
+      if (next.annotationId && (next.annotationId !== prior?.annotationId || next.page !== prior?.page)) {
+        const mark = db.prepare('SELECT page_no FROM paper_annotations WHERE id = ? AND project_id = ? AND paper_id = ?')
+          .get(next.annotationId, projectId, paperId) as { page_no: number } | undefined
+        if (!mark || mark.page_no !== next.page) throw appError(AppErrorCode.InvalidArgument, '原文高亮不属于该文献或页码不符')
+      }
       const confirmedDraft = prior?.origin === 'ai' && next.confirmed &&
-        (['value', 'missing', 'source', 'page', 'quote', 'locator'] as const).every(key => next[key] === prior[key])
+        (['value', 'missing', 'source', 'page', 'quote', 'locator', 'annotationId'] as const).every(key => next[key] === prior[key])
       const saved = store(db, projectId, paperId, {
         ...next, columnId, revision: newId(this.ctx.clock), origin: confirmedDraft ? 'ai' : 'user'
       })

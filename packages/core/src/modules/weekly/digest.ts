@@ -112,7 +112,7 @@ export function collectActivities(
     sections.set(classified.section, list)
   }
 
-  const blocked = readBlockedTasks(context.db)
+  const blocked = readBlockedTasks(context.db, rows)
   const nextISO = isoWeek(period.endExclusiveDate)
   const currentISO = isoWeek(addDays(period.endExclusiveDate, -1))
   const planned = readPlannedTasks(context.db, period, nextISO, currentISO)
@@ -923,22 +923,37 @@ function jsonAbstract(metadata: string): string {
 
 /* --------------------------------------------------------- tasks (blocked) */
 
-function readBlockedTasks(db: Db): BlockedTask[] {
+function readBlockedTasks(db: Db, activities: StoredActivity[]): BlockedTask[] {
   const rows = db
     .prepare(
-      `SELECT t.id, t.title, t."column" AS column_name, COALESCE(c.is_done, 0) AS is_done
+      `SELECT t.id, t.title, t."column" AS column_name, COALESCE(c.is_done, 0) AS is_done, t.blocked_info
          FROM tasks t LEFT JOIN task_columns c ON c.name = t."column"
-        WHERE t.blocked = 1 AND t.deleted_at IS NULL AND t.archived_at IS NULL
+        WHERE t.blocked = 1 AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.completed_at IS NULL AND COALESCE(c.is_done, 0) = 0
         ORDER BY t.deadline IS NULL, t.deadline, t.id`
     )
-    .all() as Array<{ id: string; title: string; column_name: string; is_done: number }>
-  return rows.map((row) => ({
+    .all() as Array<{ id: string; title: string; column_name: string; is_done: number; blocked_info: string }>
+  const current: BlockedTask[] = rows.map((row) => ({
     ref: { type: 'task', id: row.id },
     title: row.title,
     columnName: row.column_name,
     isDone: row.is_done !== 0,
-    reason: ''
+    ...blockDetails(row.blocked_info), state:'current'
   }))
+  const historical = new Map<string, BlockedTask>()
+  for (const activity of activities) {
+    if (activity.entityType !== 'task' || activity.new?.blocked !== true) continue
+    const details = activity.new.blockedInfo
+    historical.set(activity.entityId, {ref:{type:'task', id:activity.entityId}, title:typeof activity.new.title === 'string' ? activity.new.title : activity.summary,
+      columnName: typeof activity.new.column === 'string' ? activity.new.column : '', isDone:false, ...blockDetails(JSON.stringify(details ?? {})), state:'period'})
+  }
+  return [...historical.values(), ...current]
+}
+
+function blockDetails(raw: string): {reason: string; nextStep?: string; reviewDate?: string | null} {
+  try {
+    const data = JSON.parse(raw)
+    return {reason:typeof data.reason === 'string' ? data.reason : '', nextStep:data.nextStep, reviewDate:data.reviewDate}
+  } catch { return {reason:''} }
 }
 
 function readPlannedTasks(
@@ -951,7 +966,7 @@ function readPlannedTasks(
   const rows = db
     .prepare(
       `SELECT t.id, t.title, t."column" AS column_name, COALESCE(c.is_done, 0) AS is_done,
-              t.deadline, t.week_plan
+              t.deadline, t.week_plan, t.updated_at, t.blocked, t.blocked_info
          FROM tasks t LEFT JOIN task_columns c ON c.name = t."column"
         WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
           AND COALESCE(c.is_done, 0) = 0 AND t.completed_at IS NULL
@@ -968,6 +983,9 @@ function readPlannedTasks(
     is_done: number
     deadline: string | null
     week_plan: string | null
+    updated_at: string
+    blocked: number
+    blocked_info: string
   }>
 
   return rows.map((row) => {
@@ -987,7 +1005,7 @@ function readPlannedTasks(
       title: row.title,
       columnName: row.column_name,
       isDone: row.is_done !== 0,
-      origin
+      origin, updatedAt: row.updated_at, blocked: row.blocked !== 0, blockedReason: blockDetails(row.blocked_info).reason
     }
     if (row.deadline !== null) task.deadline = row.deadline
     if (row.week_plan !== null) task.weekPlan = row.week_plan
@@ -1036,7 +1054,7 @@ export function digestHash(digest: ActivityDigest): string {
       title: task.title,
       column_name: task.columnName,
       is_done: task.isDone,
-      reason: task.reason
+      reason: task.reason, state:task.state ?? 'current', next_step:task.nextStep ?? '', review_date:task.reviewDate ?? ''
     })),
     planned: digest.planned.map((task) => ({
       type: task.ref.type,

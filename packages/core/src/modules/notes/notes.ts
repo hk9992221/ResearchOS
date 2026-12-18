@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs'
 
-import { NOTE_KINDS, type Note, type NoteKind } from '@researchos/shared'
+import { NOTE_KINDS, type Note, type NoteKind, type LectureNoteInfo, type LectureNoteFilter } from '@researchos/shared'
+import { lectureSchema } from '../../validation/notes'
 import { formatTimestamp } from '../../clock'
 import { AppErrorCode } from '../../errors'
 import { appError } from '../../errors'
@@ -44,6 +45,7 @@ export interface NoteListQuery {
   limit?: number
   offset?: number
   includeDeleted?: boolean
+  lecture?: LectureNoteFilter
 }
 
 export interface NoteCreateInput {
@@ -53,12 +55,14 @@ export interface NoteCreateInput {
   bodyMd?: string
   tags?: string[]
   paperId?: string | null
+  lecture?: LectureNoteInfo
   actor?: Actor
 }
 
 export interface NoteMetaPatch {
   title?: string
   description?: string
+  lecture?: LectureNoteInfo
 }
 
 export interface NoteSaveResult {
@@ -149,6 +153,21 @@ export function listNotes(ctx: NotesContext, query: NoteListQuery): {
     }
     where.push(`(${clauses.join(' OR ')})`)
   }
+  if (query.lecture) {
+    where.push("json_type(CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END, '$.lecture') = 'object'")
+    if (query.lecture.course?.trim()) {
+      where.push("instr(lower(json_extract(CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END, '$.lecture.course')), lower(?)) > 0")
+      args.push(query.lecture.course.trim())
+    }
+    if (query.lecture.date) {
+      where.push("json_extract(CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END, '$.lecture.date') = ?")
+      args.push(query.lecture.date)
+    }
+    if (query.lecture.reviewed !== undefined) {
+      where.push("json_extract(CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END, '$.lecture.reviewed') = ?")
+      args.push(Number(query.lecture.reviewed))
+    }
+  }
   const clause = where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`
   const totalRow = ctx.db.prepare(`SELECT count(*) AS n FROM notes${clause}`).get(...args) as { n: number }
   const limit = query.limit === undefined || query.limit <= 0 ? 100 : Math.min(Math.trunc(query.limit), 500)
@@ -181,10 +200,21 @@ export function listNotes(ctx: NotesContext, query: NoteListQuery): {
   return { items, total: totalRow.n, limit, offset }
 }
 
+function validatedLecture(ctx: NotesContext, lecture: LectureNoteInfo, kind: string): LectureNoteInfo {
+  if (kind !== 'scratchpad') throw invalid('lecture metadata is only valid for a scratchpad')
+  const parsed = lectureSchema.safeParse(lecture)
+  if (!parsed.success) throw invalid('invalid lecture metadata')
+  if (lecture.handoutPaperId && !ctx.db.prepare('SELECT 1 FROM project_papers WHERE paper_id = ?').get(lecture.handoutPaperId)) {
+    throw invalid('the handout is not linked to this project')
+  }
+  return parsed.data
+}
+
 export function createNote(ctx: NotesContext, input: NoteCreateInput): Note {
   const kind = requireKind(input.kind)
   const title = input.title === undefined ? '' : validateTitle(input.title)
   const body = input.bodyMd ?? ''
+  const lecture = input.lecture ? validatedLecture(ctx, input.lecture, kind) : undefined
   if (Buffer.byteLength(body, 'utf8') > 5 * 1024 * 1024) {
     throw invalid('note body exceeds the 5 MiB limit', { field: 'bodyMd' })
   }
@@ -198,6 +228,7 @@ export function createNote(ctx: NotesContext, input: NoteCreateInput): Note {
       tags: input.tags
     })
     try {
+      if (lecture) ctx.db.prepare('UPDATE notes SET meta_json = ? WHERE id = ?').run(JSON.stringify({ lecture }), created.noteId)
       if (input.paperId !== undefined && input.paperId !== null) {
         ctx.db.prepare(`UPDATE notes SET paper_id = ? WHERE id = ?`).run(input.paperId, created.noteId)
       }
@@ -222,14 +253,15 @@ export function updateNoteMeta(
   expectedUpdatedAt: string | undefined,
   actor: Actor = 'user'
 ): Note {
-  if (patch.title === undefined && patch.description === undefined) {
+  if (patch.title === undefined && patch.description === undefined && patch.lecture === undefined) {
     throw invalid('patch must contain title or description')
   }
   return ctx.inTx(() => {
     const row = requireNoteRow(ctx, noteId)
     const title = patch.title === undefined ? row.title : validateTitle(patch.title)
     const description = patch.description === undefined ? row.description : patch.description
-    if (title === row.title && description === row.description) return getNote(ctx, noteId)
+    const lecture = patch.lecture ? validatedLecture(ctx, patch.lecture, row.kind) : undefined
+    if (title === row.title && description === row.description && !lecture) return getNote(ctx, noteId)
     if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== row.updatedAt) {
       throw conflict('note was modified by another writer', {
         expectedUpdatedAt,
@@ -251,7 +283,8 @@ export function updateNoteMeta(
         currentUpdatedAt: current?.updatedAt ?? null
       })
     }
-    rewriteNoteMeta(ctx, noteId)
+    if (lecture) ctx.db.prepare('UPDATE notes SET meta_json = ? WHERE id = ?').run(JSON.stringify({ ...parseJsonObject(row.metaJson), lecture }), noteId)
+    if (title !== row.title || description !== row.description) rewriteNoteMeta(ctx, noteId)
     emitNoteUpdated(ctx, { noteId, summary: '更新笔记元数据', actor, at: ctx.clock.now() })
     return getNote(ctx, noteId)
   })

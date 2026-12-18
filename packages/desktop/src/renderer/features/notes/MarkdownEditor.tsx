@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import {
   autocompletion,
   type CompletionContext,
@@ -30,9 +30,19 @@ import {
   rosLinkMatches,
   type ReferenceCandidate
 } from './reference'
+import { createBlockReference, locateBlockReference } from './block-reference'
 import styles from './notes.module.css'
 
+export interface MarkdownEditorControls {
+  focus(): void
+  insert(text: string): boolean
+  selected(): { text: string; offset: number }
+  blockLink(noteId: string): string | null
+}
+
 export interface MarkdownEditorProps {
+  readonly controls?: MutableRefObject<MarkdownEditorControls | null>
+  readonly onLocationExpired?: () => void
   readonly jump?: NoteJump
   readonly onDismissJump?: () => void
   readonly onCursor?: (head: number) => void
@@ -140,6 +150,8 @@ const referencePlugin = ViewPlugin.fromClass(
  */
 export function MarkdownEditor({
   jump,
+  controls,
+  onLocationExpired,
   onDismissJump,
   onCursor,
   value,
@@ -152,6 +164,8 @@ export function MarkdownEditor({
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const expiredRef = useRef(onLocationExpired)
+  expiredRef.current = onLocationExpired
   const [matches, setMatches] = useState<ReturnType<typeof noteMatches> | null>(null)
   const [linkedHit, setLinkedHit] = useState(false)
   const dismissRef = useRef(onDismissJump)
@@ -249,7 +263,28 @@ export function MarkdownEditor({
       })
     })
     viewRef.current = view
+    if (controls) controls.current = {
+      focus() { view.focus() },
+      insert(text) {
+        if (readOnlyRef.current) return false
+        view.dispatch(view.state.replaceSelection(text))
+        view.focus()
+        return true
+      },
+      selected() {
+        const selection = view.state.selection.main
+        return { text: view.state.sliceDoc(selection.from, selection.to), offset: Array.from(view.state.sliceDoc(0, selection.from)).length }
+      },
+      blockLink(noteId) {
+        if (readOnlyRef.current) return null
+        const result = createBlockReference(view.state.doc.toString(), view.state.selection.main.head, noteId)
+        if (result.location.from === result.location.to) return null
+        if (result.insertion) view.dispatch({ changes: { from: result.insertion.from, insert: result.insertion.text } })
+        return result.href
+      }
+    }
     return () => {
+      if (controls) controls.current = null
       view.destroy()
       viewRef.current = null
     }
@@ -294,6 +329,18 @@ export function MarkdownEditor({
       return
     }
     const text = view.state.doc.toString()
+    if (jump.block) {
+      const location = locateBlockReference(text, jump.block)
+      if (location) {
+        setMatches(null)
+        setLinkedHit(true)
+        reveal(view, location)
+        view.focus()
+        return
+      }
+      expiredRef.current?.()
+      setLinkedHit(true)
+    }
     if (jump.annotation) {
       const link = rosLinkMatches(text).find(({ href }) => parseRosTarget(href)?.annotation === jump.annotation)
       if (link) {

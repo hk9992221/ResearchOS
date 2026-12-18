@@ -57,7 +57,7 @@ export interface AppCommands {
   }
 
   'app.recentProjects': { req: void; res: RecentProject[] }
-  'app.flush': { req: { reason: 'close' | 'switch-workspace' }; res: { flushed: boolean; at: IsoDateTime } }
+  'app.flush': { req: { reason: 'close' | 'switch-workspace' | 'backup'; requestId?: string; failed?: boolean }; res: { flushed: boolean; at: IsoDateTime } }
 
   'app.log': { req: { level: 'info' | 'warn' | 'error'; message: string; fields?: JsonObject }; res: void }
 

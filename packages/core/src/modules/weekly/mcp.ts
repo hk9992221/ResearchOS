@@ -16,10 +16,13 @@ import {
   writeTool
 } from '../mcp/tools'
 import type { HandlerContext, ProgressReporter, ToolDefinition } from '../mcp/types'
+import type { ConfirmationEffect } from '../mcp/executors'
 
-import type { GenerateOutcomeView, ReportPageView, ReportView } from './context'
+import type { DigestView, GenerateOutcomeView, ReportPageView, ReportView } from './context'
 import { periodFromDates } from './period'
 import type {
+  ConfirmInput,
+  Violation,
   CreateReportInput,
   ExportInput,
   ExportResult,
@@ -49,7 +52,10 @@ export const WEEKLY_TOOL_NAMES = [
   'report_update',
   'report_confirm',
   'report_delete',
-  'report_export'
+  'report_export',
+  'report_digest',
+  'report_validate',
+  'report_summary'
 ] as const
 
 export interface WeeklyJobSubmitRequest {
@@ -96,6 +102,9 @@ export interface WeeklyToolService {
   currentPeriod(): WeeklyPeriod
   listReports(input: ListReportsInput): ReportPageView
   getReport(reportId: string): ReportView
+  digest(period?: WeeklyPeriod, maxEvents?: number): DigestView
+  validate(reportId: string): Violation[]
+  confirm(input: ConfirmInput): ReportView
   createReport(input: CreateReportInput): ReportView
   generate(input: GenerateInput): Promise<GenerateOutcomeView>
   updateContent(input: UpdateContentInput): ReportView
@@ -147,12 +156,44 @@ const reportIdSchema = z.string().min(1).describe('周报 ID')
 const listInput = z
   .object({
     project_id: projectIdSchema,
+    status: z.array(z.enum(['draft', 'confirmed'])).optional(),
+    from: z.string().length(10).optional(),
+    to: z.string().length(10).optional(),
     limit: z.number().int().min(1).max(100).optional().describe('每页条数，默认 20，上限 100'),
     cursor: z.string().optional().describe('上一页返回的 next_cursor')
   })
   .strict()
 
 const getInput = z.object({ project_id: projectIdSchema, report_id: reportIdSchema }).strict()
+const planSchema = z.strictObject({
+  expectedUpdatedAt: z.string().min(1).max(64),
+  expectedHash: z.string().min(1).max(128),
+  targetWeek: z.string().regex(/^\d{4}-W\d{2}$/),
+  carryOver: z.array(z.strictObject({ taskId: z.uuidv7(), expectedUpdatedAt: z.string().min(1).max(64) })).max(1000),
+  newTasks: z.array(z.strictObject({ clientId: z.string().min(1).max(64), title: z.string().trim().min(1).max(200) })).max(100).optional()
+})
+const confirmInput = getInput.extend({
+  ack_fingerprints: z.array(z.string().min(1)).max(200).optional(),
+  ack_notes: z.record(z.string(), z.string().max(2000)).optional(),
+  plan: planSchema.optional()
+})
+const confirmationArgs = confirmInput.omit({ project_id: true }).extend({
+  expected_updated_at: z.string().optional(),
+  expected_hash: z.string().optional()
+})
+const digestInput = z.strictObject({
+  project_id: projectIdSchema,
+  period_start: z.string().length(10).optional(),
+  period_end: z.string().length(10).optional(),
+  max_events: z.number().int().min(1).max(10000).optional()
+})
+const summaryInput = z.strictObject({
+  project_ids: z.array(projectIdSchema).min(1).max(100),
+  period_start: z.string().length(10),
+  period_end: z.string().length(10),
+  kind: z.enum(['month', 'quarter', 'meeting']).optional()
+})
+
 const createInput = z
   .object({
     project_id: projectIdSchema,
@@ -227,6 +268,7 @@ export function reportView(report: ReportView): Record<string, unknown> {
     content_hash: report.contentHash,
     status: report.status,
     meta: report.meta,
+    plan_review: report.planReview,
     confirmed_at: report.confirmedAt,
     deleted_at: report.deletedAt,
     created_at: report.createdAt,
@@ -270,6 +312,70 @@ async function submitJob(
 
 export const weeklyTools: readonly ToolDefinition[] = [
   readTool({
+    name: 'report_digest',
+    title: 'Weekly activity digest',
+    description: 'Read activity, blocked tasks and next-week planning candidates for a period.',
+    inputSchema: digestInput.shape,
+    handler(ctx, args) {
+      const input = digestInput.parse(stripIdempotencyKey(recordOf(args)))
+      const service = runtimeOf(ctx).service(projectIdOf(ctx, input))
+      if ((input.period_start === undefined) !== (input.period_end === undefined)) throw toolError(AppErrorCode.InvalidArgument, 'Provide both period dates')
+      const period = input.period_start === undefined || input.period_end === undefined
+        ? undefined : parsePeriod({ period_start: input.period_start, period_end: input.period_end }, service.currentPeriod().timeZone)
+      return ok({ digest: service.digest(period, input.max_events) })
+    }
+  }),
+  readTool({
+    name: 'report_validate',
+    title: 'Validate weekly report',
+    description: 'Read report validation findings before requesting confirmation.',
+    inputSchema: getInput.shape,
+    handler(ctx, args) {
+      const input = getInput.parse(stripIdempotencyKey(recordOf(args)))
+      const violations = runtimeOf(ctx).service(projectIdOf(ctx, input)).validate(input.report_id)
+      return ok({ violations, ok: violations.every(violation => violation.ack !== undefined) })
+    }
+  }),
+  readTool({
+    name: 'report_summary',
+    title: 'Cross-project period summary',
+    description: 'Collect confirmed reports overlapping an inclusive date interval for selected projects.',
+    inputSchema: summaryInput.shape,
+    handler(ctx, args) {
+      const input = summaryInput.parse(stripIdempotencyKey(recordOf(args)))
+      if (ctx.projectId !== null && (input.project_ids.length !== 1 || input.project_ids[0] !== ctx.projectId)) throw toolError(AppErrorCode.InvalidArgument, 'Project scope mismatch')
+      parsePeriod(input, 'UTC')
+      const rows = [...new Set(input.project_ids)].map(projectId => {
+        const project = ctx.global.db.prepare('SELECT id, name FROM projects WHERE id = ?').get(projectId) as { id: string; name: string } | undefined
+        if (!project) throw toolError(AppErrorCode.NotFound, 'Project not found', { project_id: projectId })
+        try {
+          const service = runtimeOf(ctx).service(projectId)
+          const reports: ReportView[] = []
+          const seen = new Set<string>()
+          for (let page = 1; ; page++) {
+            const result = service.listReports({ status: ['confirmed'], to: input.period_end, page, pageSize: 100, order: 'period_start' })
+            for (const item of result.items) {
+              if (item.periodEnd < input.period_start || seen.has(item.reportId)) continue
+              seen.add(item.reportId)
+              const report = service.getReport(item.reportId)
+              if (report.status === 'confirmed' && !report.deletedAt) reports.push(report)
+            }
+            if (page * result.pageSize >= result.total || result.items.length === 0) break
+          }
+          return { project, reports: reports.map(report => ({ ...reportView(report), title: report.title, period_start: report.periodStart, period_end: report.periodEnd, content_md: report.contentMd })), error: null }
+        } catch (error) {
+          return { project, reports: [], error: error instanceof Error ? error.message : String(error) }
+        }
+      })
+      const title = ({ month: 'Monthly summary', quarter: 'Quarterly summary', meeting: 'Meeting summary' })[input.kind ?? 'month']
+      const markdown = ['# ' + title, ...rows.flatMap(row => ['## ' + row.project.name, ...(row.reports.length
+        ? row.reports.map(report => '### ' + report.title + ' (' + report.period_start + ' – ' + report.period_end + ')\n\n' + report.content_md)
+        : [row.error ? 'Unavailable' : 'No confirmed reports'])])].join('\n\n')
+      const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      return ok({ rows, markdown, html: '<!doctype html><html><meta charset="utf-8"><title>' + escape(title) + '</title><body><pre style="white-space:pre-wrap">' + escape(markdown) + '</pre></body></html>' })
+    }
+  }),
+  readTool({
     name: 'report_list',
     title: '周报列表',
     description: '列出项目周报，按周期倒序。',
@@ -282,7 +388,7 @@ export const weeklyTools: readonly ToolDefinition[] = [
         const limit = input.limit ?? 20
         const page = runtimeOf(ctx)
           .service(projectId)
-          .listReports({ page: Math.floor(offset / limit) + 1, pageSize: limit })
+          .listReports({ status: input.status, from: input.from, to: input.to, page: Math.floor(offset / limit) + 1, pageSize: limit })
         const next = offset + page.items.length < page.total ? String(offset + page.items.length) : null
         return ok({
           items: page.items.map(summaryView),
@@ -353,7 +459,8 @@ export const weeklyTools: readonly ToolDefinition[] = [
           if (current.contentMd.trim() !== '') {
             // Spec §4.8: overwriting existing content is an in-app decision,
             // so this variant is a confirmation, not a job.
-            const request = { report_id: input.report_id, replace, skill_id: input.skill_id ?? '' }
+            const request = { report_id: input.report_id, replace, skill_id: input.skill_id ?? '',
+              expected_updated_at: current.updatedAt, expected_hash: current.contentHash }
             const impact: JsonObject = {
               report_id: input.report_id,
               status: current.status,
@@ -452,12 +559,12 @@ export const weeklyTools: readonly ToolDefinition[] = [
     name: 'report_confirm',
     title: '确认周报',
     description: '请求确认周报。工具只入队，必须在应用内人工批准后以 actor=user 执行。',
-    inputSchema: { project_id: projectIdSchema, report_id: reportIdSchema },
+    inputSchema: confirmInput.shape,
     handler: (ctx, args) =>
       runHandler(() => {
         const raw = recordOf(args)
         requireIdempotency(ctx, raw)
-        const input = getInput.parse(stripIdempotencyKey(raw))
+        const input = confirmInput.parse(stripIdempotencyKey(raw))
         const projectId = projectIdOf(ctx, input)
         const runtime = runtimeOf(ctx)
         const report = runtime.service(projectId).getReport(input.report_id)
@@ -470,9 +577,19 @@ export const weeklyTools: readonly ToolDefinition[] = [
           period_start: report.periodStart,
           period_end: report.periodEnd,
           status: report.status,
-          preview_md: preview
+          preview_md: preview,
+          plan: input.plan ?? null,
+          ack_fingerprints: input.ack_fingerprints ?? [],
+          ack_notes: input.ack_notes ?? {}
         }
-        const request: JsonObject = { report_id: input.report_id }
+        const request: JsonObject = {
+          report_id: input.report_id,
+          expected_updated_at: report.updatedAt,
+          expected_hash: report.contentHash,
+          ...(input.ack_fingerprints === undefined ? {} : { ack_fingerprints: input.ack_fingerprints }),
+          ...(input.ack_notes === undefined ? {} : { ack_notes: input.ack_notes }),
+          ...(input.plan === undefined ? {} : { plan: input.plan })
+        }
         const summary = `确认周报《${report.title}》，确认后正文只读。`
         const confirmation = confirmationsOf(runtime).enqueue(ctx.principal, {
           tool: 'report_confirm',
@@ -559,3 +676,43 @@ export const weeklyTools: readonly ToolDefinition[] = [
       }, ctx.traceId)
   })
 ]
+
+/** Execute the approved plan through the project service as the desktop user. */
+export function createReportConfirmEffect(serviceFor: (projectId: string) => WeeklyToolService): ConfirmationEffect {
+  return context => {
+    const projectId = context.confirmation.projectId
+    if (projectId === null) throw toolError(AppErrorCode.InvalidArgument, 'Confirmation requires a project')
+    const input = confirmationArgs.parse(context.args)
+    const service = serviceFor(projectId)
+    const current = service.getReport(input.report_id)
+    if ((input.expected_updated_at !== undefined && input.expected_updated_at !== current.updatedAt) ||
+        (input.expected_hash !== undefined && input.expected_hash !== current.contentHash)) {
+      throw toolError(AppErrorCode.Conflict, 'Report changed after confirmation was requested')
+    }
+    const report = service.confirm({
+      reportId: input.report_id, actor: 'user', ackFingerprints: input.ack_fingerprints,
+      ackNotes: input.ack_notes, plan: input.plan
+    })
+    return { report: reportView(report) }
+  }
+}
+
+/** Re-generate only the report revision whose replacement the user approved. */
+export function createReportGenerateEffect(serviceFor: (projectId: string) => WeeklyToolService): ConfirmationEffect {
+  return async context => {
+    const projectId = context.confirmation.projectId
+    if (projectId === null) throw toolError(AppErrorCode.InvalidArgument, 'Confirmation requires a project')
+    const input = z.strictObject({
+      report_id: reportIdSchema, replace: z.literal(true), skill_id: z.string().optional(),
+      expected_updated_at: z.string().optional(), expected_hash: z.string().optional()
+    }).parse(context.args)
+    const service = serviceFor(projectId)
+    const current = service.getReport(input.report_id)
+    if ((input.expected_updated_at !== undefined && input.expected_updated_at !== current.updatedAt) ||
+        (input.expected_hash !== undefined && input.expected_hash !== current.contentHash)) {
+      throw toolError(AppErrorCode.Conflict, 'Report changed after replacement was requested')
+    }
+    const result = await service.generate({ reportId: input.report_id, replace: true, skillId: input.skill_id || undefined, actor: 'user' })
+    return { report: reportView(result.report), violations: result.violations }
+  }
+}

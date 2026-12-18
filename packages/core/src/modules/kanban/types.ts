@@ -105,6 +105,7 @@ export interface TaskRow {
   priority: string | null
   deadline: string | null
   blocked: number
+  blocked_info?: string
   labels: string
   week_plan: string | null
   sort_order: number
@@ -123,6 +124,7 @@ export interface SummaryRow {
   priority: string | null
   deadline: string | null
   blocked: number
+  blocked_info?: string
   labels: string
   week_plan: string | null
   sort_order: number

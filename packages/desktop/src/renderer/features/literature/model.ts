@@ -5,6 +5,7 @@
  */
 
 import type { McpJob, Paper, PaperAnnotation } from '@researchos/shared'
+import { parsePaperLocation, paperLocationHref } from '../../lib/paper-location'
 
 import { routeHref, type RouteKind } from '../../routes'
 
@@ -163,14 +164,12 @@ const KIND_BY_REF: Readonly<Record<string, RouteKind | undefined>> = {
  * into the highlighted text.
  */
 export function rosDestination(href: string, projectId: string): string | undefined {
+  const paper = parsePaperLocation(href)
+  if (paper) return paperLocationHref(projectId, paper.id, paper.location)
   const ref = parseRosRef(href)
   if (ref === null) return undefined
   const kind = KIND_BY_REF[ref.type]
   if (kind === undefined) return undefined
-  if (ref.type === 'paper' && ref.page !== null) {
-    const pdf = routeHref('pdf', { projectId, entityId: ref.id })
-    return pdf === undefined ? undefined : `${pdf}?page=${ref.page}`
-  }
   const hrefPath = routeHref(kind, { projectId, entityId: ref.id })
   if (hrefPath === undefined) return undefined
   if (ref.heading !== null && ref.heading !== '') {

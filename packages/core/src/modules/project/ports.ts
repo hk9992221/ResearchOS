@@ -58,6 +58,7 @@ export interface TaskCompleterPort {
 /** Task creation used by the quick-add and derive actions. */
 export interface TaskCreatorPort {
   createTask(input: {
+    actor?: 'user' | 'mcp'
     projectId: string
     title: string
     column?: string
@@ -67,7 +68,7 @@ export interface TaskCreatorPort {
 
 /** Idea creation used by the quick-add action. */
 export interface IdeaCreatorPort {
-  createIdea(input: { projectId: string; title: string }): Idea
+  createIdea(input: { projectId: string; title: string; actor: 'user' | 'mcp' }): Idea
 }
 
 /** Reports a blocker code while a permanent delete is being prepared. */

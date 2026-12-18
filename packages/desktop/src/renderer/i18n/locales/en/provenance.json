@@ -1,0 +1,9 @@
+{
+  "provenance.date_range": "Date range",
+  "provenance.from": "Start date",
+  "provenance.to": "End date",
+  "provenance.all_dates": "All dates",
+  "provenance.invalid": "Enter a valid date.",
+  "provenance.order": "End date must be on or after start date.",
+  "provenance.empty_range": "Adjust the dates, activity filter or focused idea."
+}

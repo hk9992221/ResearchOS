@@ -23,6 +23,7 @@ import { useCurrentProject } from '../../app/useCurrentProject'
 import { useI18n, useT } from '../../i18n'
 import { queryKeys, registerFlushHandler } from '../../lib/query'
 import { routeHref, type RouteFeatureProps } from '../../routes'
+import { isoWeek } from '../kanban/week'
 import { ChecksPanel } from './ChecksPanel'
 import { DigestPanel } from './DigestPanel'
 import { ExportDialog } from './ExportDialog'
@@ -74,6 +75,9 @@ export default function WeeklyReportPage({
   const [acks, setAcks] = useState<ReadonlySet<string>>(new Set())
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(new Map())
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [carryOver, setCarryOver] = useState<string[]>([])
+  const [nextTaskTitle, setNextTaskTitle] = useState('')
+  const [nextTasks, setNextTasks] = useState<Array<{clientId:string;title:string}>>([])
   const [blockedOpen, setBlockedOpen] = useState(false)
   const [revertOpen, setRevertOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -108,7 +112,7 @@ export default function WeeklyReportPage({
         start: report?.periodStart ?? '',
         end: report?.periodEnd ?? ''
       }),
-    enabled: tab === 'digest' && report !== undefined
+    enabled: (tab === 'digest' || confirmOpen) && report !== undefined
   })
   const historyQuery = useQuery({
     queryKey: weeklyKeys.reports(projectId ?? 'none', { history: true }),
@@ -182,7 +186,7 @@ export default function WeeklyReportPage({
   useEffect(
     () =>
       registerFlushHandler(async (reason) => {
-        if (!(await saveRef.current()) && reason === 'end-session') throw new Error(t('resume.unsaved'))
+        if (!(await saveRef.current()) && (reason === 'end-session' || reason === 'backup')) throw new Error(t('resume.unsaved'))
       }),
     [t]
   )
@@ -250,20 +254,25 @@ export default function WeeklyReportPage({
         const note = notes.get(fingerprint)
         if (note !== undefined) ackNotes[fingerprint] = note
       }
+      const end = new Date(report.periodEnd + 'T12:00:00')
+      end.setDate(end.getDate() + 1)
       const updated = await weeklyApi.confirm({
         projectId,
         reportId,
         ackFingerprints: acknowledged,
-        ackNotes
+        ackNotes,
+        plan: {expectedUpdatedAt:report.updatedAt,expectedHash:report.contentHash,targetWeek:isoWeek(end),carryOver:carryOver.map(taskId => ({taskId, expectedUpdatedAt: digestQuery.data?.planned.find(task => task.id === taskId)?.updatedAt ?? ''})),newTasks:nextTasks}
       })
       queryClient.setQueryData(weeklyKeys.report(projectId, reportId), updated)
       setConfirmOpen(false)
       setAcks(new Set())
       setNotes(new Map())
-      await queryClient.invalidateQueries({ queryKey: queryKeys.weekly.all(projectId) })
+      setCarryOver([])
+      setNextTasks([])
+      await Promise.all([queryClient.invalidateQueries({ queryKey: queryKeys.weekly.all(projectId) }),queryClient.invalidateQueries({ queryKey: queryKeys.kanban.all(projectId) })])
     } catch (error) {
       setActionError(error)
-      setConfirmOpen(false)
+      void digestQuery.refetch()
     } finally {
       setBusy(false)
     }
@@ -690,16 +699,26 @@ export default function WeeklyReportPage({
         </Table>
       )}
 
-      <ConfirmDialog
-        open={confirmOpen}
-        title={t('pages.weekly_review.confirm_title')}
-        description={t('pages.weekly_review.confirm_desc')}
-        confirmLabel={t('pages.weekly_review.btn_confirm')}
-        cancelLabel={t('pages.weekly_review.gen_close')}
-        busy={busy}
-        onConfirm={() => void doConfirm()}
-        onCancel={() => setConfirmOpen(false)}
-      />
+      {!!report?.planReview?.length && <section>
+        <h3>{t('pages.weekly_review.previous_plan')}</h3>
+        {report.planReview.map(item => <div key={item.taskId}>{item.title} · {item.originalWeek ?? item.targetWeek} → {item.targetWeek} · {t(item.state === 'planned' ? 'pages.weekly_review.review_planned' : item.state === 'completed' ? 'pages.weekly_review.review_completed' : item.state === 'blocked' ? 'pages.weekly_review.review_blocked' : item.state === 'carried' ? 'pages.weekly_review.review_carried' : 'pages.weekly_review.review_removed')}</div>)}
+      </section>}
+      <Modal open={confirmOpen} title={t('pages.weekly_review.confirm_title')} onClose={() => !busy && setConfirmOpen(false)}
+        footer={<><Button onClick={() => setConfirmOpen(false)} disabled={busy}>{t('pages.weekly_review.gen_close')}</Button><Button variant="primary" disabled={busy || !digestQuery.isSuccess} onClick={() => void doConfirm()}>{t('pages.weekly_review.btn_confirm')}</Button></>}>
+        <p>{t('pages.weekly_review.confirm_desc')}</p>
+        <h3>{t('pages.weekly_review.next_plan')}</h3>
+        {digestQuery.isPending && <Skeleton rows={3}/>}
+        {digestQuery.isError && <Button onClick={() => void digestQuery.refetch()}>{t('pages.weekly_review.btn_refresh')}</Button>}
+        {digestQuery.data?.planned.map(task => <label key={task.id} style={{display:'block'}}>
+          {task.origin === 'carry_over' && <input type="checkbox" checked={carryOver.includes(task.id)} onChange={(event) => {
+            setCarryOver(ids => event.target.checked ? [...ids,task.id] : ids.filter(id => id !== task.id))
+          }}/>}
+          {task.title} · {task.weekPlan ?? task.deadline} · {task.origin === 'carry_over' ? t('pages.weekly_review.carry_over') : task.origin === 'deadline' ? t('pages.weekly_review.plan_deadline') : t('pages.weekly_review.plan_existing')} {task.blocked ? ' · ' + (task.blockedReason || t('pages.weekly_review.blocked_unknown')) : ''}
+        </label>)}
+        {nextTasks.map(task => <div key={task.clientId}>{task.title}<Button size="sm" onClick={() => setNextTasks(items => items.filter(item => item.clientId !== task.clientId))}>×</Button></div>)}
+        <input value={nextTaskTitle} placeholder={t('pages.weekly_review.plan_new_task')} onChange={event => setNextTaskTitle(event.target.value)} />
+        <Button disabled={!nextTaskTitle.trim()} onClick={() => {setNextTasks(items => [...items,{clientId:crypto.randomUUID(),title:nextTaskTitle.trim()}]);setNextTaskTitle('')}}>{t('pages.weekly_review.plan_new_task')}</Button>
+      </Modal>
       <Modal
         open={blockedOpen}
         title={t('pages.weekly_review.confirm_blocked_title')}

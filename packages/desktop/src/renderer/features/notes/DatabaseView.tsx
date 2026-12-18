@@ -19,6 +19,7 @@ import {
 import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
 import { notesApi } from './notes-api'
+import { ipc } from '../../lib/ipc'
 import { FieldDialog } from './FieldDialog'
 import { FilterBuilder, countLeaves, emptyGroup, normalizeFilter, toFilterNode, type UiGroup } from './FilterBuilder'
 import { RecordTable } from './RecordTable'
@@ -27,6 +28,8 @@ import styles from './notes.module.css'
 export interface DatabaseViewProps {
   readonly projectId: string
   readonly archived: boolean
+  readonly initialDatabase?: string | null
+  readonly initialRecord?: string | null
 }
 
 interface InitialField {
@@ -53,11 +56,11 @@ const BUILTIN_SORTS: ReadonlyArray<{ id: string; label: string }> = [
 ]
 
 /** Research Database view: database list, table, filters, sorts, fields. */
-export function DatabaseView({ projectId, archived }: DatabaseViewProps): JSX.Element {
+export function DatabaseView({ projectId, archived, initialDatabase, initialRecord }: DatabaseViewProps): JSX.Element {
   const t = useT()
   const queryClient = useQueryClient()
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialDatabase ?? null)
   const [newOpen, setNewOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newFields, setNewFields] = useState<InitialField[]>([{ name: 'Title', type: 'text' }])
@@ -283,7 +286,16 @@ export function DatabaseView({ projectId, archived }: DatabaseViewProps): JSX.El
     )
   }
 
+  const targetRecord = useQuery({
+    queryKey: ['notes', projectId, databaseId, 'record', initialRecord],
+    queryFn: () => ipc.invoke('notes.databases.records.get', { projectId, databaseId: databaseId ?? '', recordId: initialRecord ?? '' }),
+    enabled: !!initialRecord && !!databaseId && databaseId === initialDatabase
+  })
   const records = recordsQuery.data?.items ?? []
+  const visibleRecords = targetRecord.data && !records.some((record) => record.id === targetRecord.data?.id) ? [targetRecord.data, ...records] : records
+  useEffect(() => {
+    if (initialRecord) document.getElementById('record-' + initialRecord)?.scrollIntoView({ block: 'center' })
+  }, [initialRecord, targetRecord.data, recordsQuery.data])
 
   return (
     <div className={styles.databaseView}>
@@ -341,7 +353,7 @@ export function DatabaseView({ projectId, archived }: DatabaseViewProps): JSX.El
           projectId={projectId}
           databaseId={databaseId ?? ''}
           fields={fields}
-          records={records}
+          records={visibleRecords}
           tags={tags}
           readOnly={archived}
           onChanged={() => void invalidate('records')}

@@ -4,7 +4,7 @@ import { realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import { z } from 'zod'
-import type { LibrarySubscription, LibraryWatch, SubscriptionKind } from '@researchos/shared'
+import type { LibrarySubscription, LibraryWatch, SubscriptionKind, SubscriptionDisposition, SubscriptionResult } from '@researchos/shared'
 import { appError, AppErrorCode } from '../../../errors'
 import { newId } from '../../../ids'
 import { citation } from '../../../validation/literature'
@@ -12,6 +12,9 @@ import type { PdfParser } from '../../search/types'
 import type { LiteratureContext } from '../context'
 import { LibraryCatalog } from './catalog'
 import { searchWorks } from './providers'
+import { changeSubscriptionResult, mergeSubscriptionEntries, subscriptionIdentity, type StoredSubscriptionResult } from './subscriptions'
+import { matchingPapers } from './query'
+import { paperMetadataOf } from '../types'
 import { ensureFolder } from './folders'
 import { importFile } from './directory'
 
@@ -24,7 +27,13 @@ const config = z.object({
     value: z.string(), updatedAt: z.string().nullable(), entries: z.array(citation),
     attemptedAt: z.number().optional(), error: z.string().optional()
   })),
-  sources: z.array(z.object({ projectId: z.string(), id: z.string(), path: z.string() }))
+  sources: z.array(z.object({ projectId: z.string(), id: z.string(), path: z.string() })),
+  records: z.array(z.object({ projectId: z.string(), id: z.string(), weak: z.boolean(), entry: citation,
+    sources: z.array(z.object({ id: z.string(), kind: z.enum(['keyword', 'author', 'journal']), value: z.string(),
+      firstSeen: z.string(), lastSeen: z.string() })), firstSeen: z.string(), lastSeen: z.string(),
+    batch: z.number().int().positive(), read: z.boolean(), disposition: z.enum(['pending', 'later', 'ignored'])
+  })).optional(),
+  seen: z.record(z.string(), z.number().int().nonnegative()).optional()
 })
 
 export interface LibraryOptions {
@@ -41,6 +50,8 @@ function watchInfo(source: Source): LibraryWatch {
 export class LibraryService extends LibraryCatalog {
   private readonly local?: string
   private feeds: Feed[] = []
+  private records: StoredSubscriptionResult[] = []
+  private seen: Record<string, number> = {}
   private sources: Source[] = []
   private readonly running = new Map<string, FSWatcher>()
   private readonly waiting = new Map<string, () => void>()
@@ -58,6 +69,17 @@ export class LibraryService extends LibraryCatalog {
         const saved = config.parse(JSON.parse(readFileSync(this.local, 'utf8')))
         this.feeds = saved.feeds
         this.sources = saved.sources
+        this.records = saved.records ?? []
+        this.seen = saved.seen ?? {}
+        if (saved.records === undefined) {
+          for (const feed of this.feeds) {
+            this.records = mergeSubscriptionEntries(this.records, feed, feed.entries, feed.updatedAt ?? this.ctx.now())
+          }
+          for (const record of this.records) {
+            this.seen[record.projectId] = Math.max(this.seen[record.projectId] ?? 0, record.batch)
+          }
+          this.save()
+        }
       } catch {
         this.damaged = true
         return
@@ -67,17 +89,19 @@ export class LibraryService extends LibraryCatalog {
     this.schedule()
   }
 
-  private save(feeds = this.feeds, sources = this.sources) {
+  private save(feeds = this.feeds, sources = this.sources, records = this.records, seen = this.seen) {
     this.abort.signal.throwIfAborted()
     if (this.damaged) throw appError(AppErrorCode.ConfigCorrupt, '文献订阅配置损坏，原文件已保留')
     if (this.local) {
       mkdirSync(path.dirname(this.local), { recursive: true })
       const temp = this.local + '.' + randomUUID()
-      writeFileSync(temp, JSON.stringify({ feeds, sources }), { mode: 0o600, flag: 'wx' })
+      writeFileSync(temp, JSON.stringify({ feeds, sources, records, seen }), { mode: 0o600, flag: 'wx' })
       renameSync(temp, this.local)
     }
     this.feeds = feeds
     this.sources = sources
+    this.records = records
+    this.seen = seen
   }
 
   close() {
@@ -92,6 +116,42 @@ export class LibraryService extends LibraryCatalog {
     this.ctx.requireProject(projectId)
     return this.feeds.filter(f => f.projectId === projectId)
       .map(({ id, kind, value, entries, updatedAt, error }) => ({ id, kind, value, entries, updatedAt, error }))
+  }
+
+  subscriptionResults(projectId: string): SubscriptionResult[] {
+    this.ctx.requireProject(projectId)
+    const linked = new Set<string>()
+    for (const { row } of matchingPapers(this.ctx, { projectId })) {
+      const meta = paperMetadataOf(row)
+      linked.add(subscriptionIdentity({
+        title: meta.title, authors: meta.creators.filter(c => !c.creatorType || c.creatorType === 'author')
+          .map(c => c.name || [c.lastName, c.firstName].filter(Boolean).join(', ')),
+        year: meta.year || undefined, doi: meta.doi, url: meta.url, venue: meta.publicationTitle
+      }).id)
+    }
+    return this.records.filter(record => record.projectId === projectId)
+      .map(({ projectId: _project, ...record }) => ({ ...record,
+        imported: linked.has(record.id), isNew: record.batch > (this.seen[projectId] ?? 0)
+      }))
+  }
+
+  subscriptionState(projectId: string, id: string, patch: { read?: boolean; disposition?: SubscriptionDisposition }) {
+    this.ctx.requireActive(projectId)
+    if (!this.records.some(record => record.projectId === projectId && record.id === id)) {
+      throw appError(AppErrorCode.NotFound, '订阅结果不存在')
+    }
+    const value = { ...(patch.read !== undefined ? { read: patch.read } : {}),
+      ...(patch.disposition !== undefined ? { disposition: patch.disposition } : {}) }
+    this.save(this.feeds, this.sources, changeSubscriptionResult(this.records, projectId, id, value))
+    return { updated: true }
+  }
+
+  subscriptionSeen(projectId: string, batch: number) {
+    this.ctx.requireActive(projectId)
+    const latest = this.records.reduce((maximum, record) => record.projectId === projectId ? Math.max(maximum, record.batch) : maximum, 0)
+    const seen = Math.max(this.seen[projectId] ?? 0, Math.min(batch, latest))
+    this.save(this.feeds, this.sources, this.records, { ...this.seen, [projectId]: seen })
+    return { seen }
   }
 
   private schedule() {
@@ -159,7 +219,8 @@ export class LibraryService extends LibraryCatalog {
     this.abort.signal.throwIfAborted()
     this.ctx.requireActive(projectId)
     if (!this.feeds.includes(feed)) throw appError(AppErrorCode.NotFound, '订阅已取消')
-    this.save(this.feeds.map(f => f === feed ? next : f))
+    const records = next.error ? this.records : mergeSubscriptionEntries(this.records, feed, next.entries, next.updatedAt ?? this.ctx.now())
+    this.save(this.feeds.map(f => f === feed ? next : f), this.sources, records)
     this.options.changed?.(projectId)
     return next
   }

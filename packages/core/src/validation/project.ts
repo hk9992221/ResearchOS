@@ -169,6 +169,7 @@ export const projectValidators: {
   'project.activity': validator(projectActivitySchema),
   'project.overview': validator(projectOverviewSchema),
   'project.dashboard': validator(projectDashboardSchema),
+  'project.dashboardTasks': validator(z.strictObject({projectIds:z.array(identifier).max(1000).optional(),includeArchived:z.boolean().optional(),group:z.enum(['all','overdue','today','upcoming','future','undated']).optional(),blocked:z.boolean().optional(),cursor:z.string().max(2000).optional(),limit:z.number().int().min(1).max(200).optional()})),
   'project.provenance': validator(projectProvenanceSchema),
   'project.context': validator(projectContextSchema),
   'project.readiness': validator(projectReadinessSchema),

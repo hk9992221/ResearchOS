@@ -125,7 +125,7 @@ export function resolveDocFilter(
 
   const paperScope = paperScopeIds(globalDb, filters)
   if (paperScope !== undefined) {
-    const scoped = paperDocIds(target, paperScope)
+    const scoped = (filters.yearMin !== undefined || filters.yearMax !== undefined || filters.authors?.length) && target.partition === 'project' ? [] : paperDocIds(target, paperScope)
     allowed = restricted ? intersect(allowed ?? [], scoped) : scoped
     restricted = true
   }
@@ -169,6 +169,7 @@ function paperScopeIds(globalDb: Db, filters: SearchFilters): string[] | undefin
   if ((filters.paperIds === undefined || filters.paperIds.length === 0) && !hasYears && !hasAuthors) {
     return undefined
   }
+  if ((hasYears || hasAuthors) && filters.entityTypes?.some((type) => type !== 'paper') && !filters.entityTypes.includes('paper')) return []
   const candidates = new Set(filters.paperIds ?? [])
   if (!hasYears && !hasAuthors) return [...candidates]
 

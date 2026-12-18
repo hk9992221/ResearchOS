@@ -19,6 +19,7 @@ interface Props {
   selectedIds: string[]
   filters: PaperFilters
   readOnly: boolean
+  onOverview?: (paperIds: string[]) => void
 }
 
 type Dialog = { kind: 'columns'; template?: Template } | { kind: 'extract' } |
@@ -97,8 +98,9 @@ export default function Matrix(props: Props) {
     if (pdfPage) {
       target.set('page', String(pdfPage))
       const cell = row.cells.find(c => c.columnId === columnId)
+      if (cell?.annotationId) target.set('annotation', cell.annotationId)
       if (cell?.quote && (cell.source === 'pdf' || cell.source === 'annotation')) {
-        target.set('q', cell.quote.slice(0, 240))
+        target.set('q', cell.quote.slice(0, 4000))
       }
     }
     navigate(href + (target.size ? '?' + target.toString() : ''), { state: { matrix } })
@@ -148,6 +150,9 @@ export default function Matrix(props: Props) {
           </label>
         </>}
         <div className={styles.spacer} />
+        {props.onOverview && <Button size="sm" disabled={!filtered.length} onClick={() => props.onOverview?.(filtered.map(row => row.paperId))}>
+          {t('review.current_results')}
+        </Button>}
         {!!columns.length && !readOnly && <>
           <Button icon={Columns3} size="sm" onClick={() => choose()}>{t('matrix.columns')}</Button>
           <Button icon={Sparkles} size="sm" variant="primary" disabled={!filtered.length}

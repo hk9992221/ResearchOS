@@ -1,4 +1,5 @@
 import type { AiGateway } from '../ai/gateway'
+import { sanitizeModelText } from './model-text'
 import { embeddingProfileId } from '../ai/gateway'
 import type { RoleService } from '../ai/role-service'
 import type { EmbeddingPort, EmbeddingProfile } from './types'
@@ -27,7 +28,7 @@ export function aiEmbeddingPort(gateway: AiGateway, roles: RoleService): Embeddi
       }
     },
     embed: async (texts, signal) => {
-      const result = await gateway.embed('embedding', [...texts], signal === undefined ? {} : { signal })
+      const result = await gateway.embed('embedding', texts.map(sanitizeModelText), signal === undefined ? {} : { signal })
       return result.vectors
     }
   }

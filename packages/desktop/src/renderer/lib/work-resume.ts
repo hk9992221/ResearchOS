@@ -14,11 +14,13 @@ export function useWorkspaceRoot(): string | null {
 }
 
 export interface WorkItem {
-  kind: 'pdf' | 'note'
+  kind: 'pdf' | 'note' | 'run'
   projectId: string
   entityId: string
   title: string
   page?: number
+  cursor?: number
+  experimentId?: string
   at: string
 }
 
@@ -27,7 +29,7 @@ function key(root: string): string {
 }
 
 function isItem(item: Partial<WorkItem> | null): item is WorkItem {
-  return !!item && (item.kind === 'note' || item.kind === 'pdf') &&
+  return !!item && (item.kind === 'note' || item.kind === 'pdf' || item.kind === 'run') &&
     typeof item.entityId === 'string' && !!item.entityId &&
     typeof item.projectId === 'string' && !!item.projectId &&
     typeof item.title === 'string' && typeof item.at === 'string' && Number.isFinite(Date.parse(item.at)) &&
@@ -44,7 +46,8 @@ export function recentWork(root: string): WorkItem[] {
 }
 
 export function rememberWork(root: string, item: Omit<WorkItem, 'at'>): void {
-  const next = { ...item, at: new Date().toISOString() }
+  const prior = recentWork(root).find(prev=>prev.kind===item.kind&&prev.projectId===item.projectId&&prev.entityId===item.entityId)
+  const next = { ...prior, ...item, at: new Date().toISOString() }
   if (!root || !isItem(next)) return
   const rest = recentWork(root).filter((prev) =>
     prev.kind !== item.kind || prev.projectId !== item.projectId || prev.entityId !== item.entityId

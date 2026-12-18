@@ -12,6 +12,7 @@ import {
   AppError, AppErrorCode, type LibraryOrganization, type PaperFilters, type ProjectPaper
 } from '@researchos/shared'
 
+import { WritingDialog } from '../writing/WritingDialog'
 import { Banner, Button, EmptyState, ErrorState, Page, PageHeader, Skeleton, Tabs } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { iconFor } from '../../app/icons'
@@ -82,12 +83,14 @@ export default function LiteraturePage({
     else next.set('view', id)
     setParamsUrl(next, { replace: true })
   }
+  const [writing, setWriting] = useState(false)
   const [dialog, setDialog] = useState<LibraryDialog | null>(null)
   const [draft, setDraft] = useState<FilterInput>({})
   const [applied, setApplied] = useState(draft)
   const filtering = draft !== applied
   const [offset, setOffset] = useState(0)
   const [selected, setSelected] = useState<ReadonlyMap<string, ProjectPaper>>(new Map())
+  const [matrixResults, setMatrixResults] = useState<string[] | null>(null)
   const [exporting, setExporting] = useState(false)
   const [unlinkTargets, setUnlinkTargets] = useState<readonly ProjectPaper[] | null>(null)
   const [importOpen, setImportOpen] = useState(false)
@@ -96,6 +99,7 @@ export default function LiteraturePage({
 
   const applyFilters = (next: FilterInput) => {
     setApplied(next)
+    setMatrixResults(null)
     setOffset(0)
     setSelected(new Map())
   }
@@ -111,6 +115,7 @@ export default function LiteraturePage({
 
   useEffect(() => {
     setSelected(new Map())
+    setMatrixResults(null)
     setOffset(0)
   }, [scope, resolvedProjectId])
 
@@ -291,6 +296,7 @@ export default function LiteraturePage({
   const headerActions =
     tab === 'list' ? (
       <div className={styles.headerActions}>
+        <Button variant="secondary" onClick={() => setWriting(true)}>{t('writing.title')}</Button>
         <Button
           variant="secondary"
           disabled={readOnly || refreshing}
@@ -308,11 +314,12 @@ export default function LiteraturePage({
           {t('pages.literature.btn_import')}
         </Button>
       </div>
-    ) : undefined
+    ) : <Button variant="secondary" onClick={() => setWriting(true)}>{t('writing.title')}</Button>
 
   return (
     <Page>
       <PageHeader title={t('pages.literature.title')} actions={headerActions} />
+      {writing && <WritingDialog projectId={resolvedProjectId} initialSources={selectedPapers.map((paper) => ({kind:'paper',id:paper.id,version:paper.updatedAt}))} onClose={() => setWriting(false)} />}
       {archived && <Banner tone="warning">{t('pages.literature.archived_banner')}</Banner>}
       {projectError && <Banner tone="danger">{projectError.message}</Banner>}
 
@@ -329,11 +336,13 @@ export default function LiteraturePage({
 
       {tab === 'matrix' ? (
         <Suspense fallback={<Skeleton rows={7} />}>
-          <Matrix projectId={resolvedProjectId} filters={filters} selectedIds={[...selected.keys()]} readOnly={readOnly} />
+          <Matrix projectId={resolvedProjectId} filters={filters} selectedIds={[...selected.keys()]} readOnly={readOnly}
+            onOverview={ids => { setMatrixResults(ids); setTab('overview') }} />
         </Suspense>
       ) : tab === 'overview' ? (
         <Suspense fallback={<Skeleton rows={10} />}>
-          <OverviewEditor projectId={resolvedProjectId} archived={readOnly} />
+          <OverviewEditor projectId={resolvedProjectId} archived={readOnly} selected={[...selected.keys()]}
+            filters={filters} current={matrixResults} />
         </Suspense>
       ) : (
         <div className={styles.libraryGrid}>

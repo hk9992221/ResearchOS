@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 
 import type { PluginSlot, PluginSlotField } from '@researchos/shared'
 
+import { FramePanel } from './FramePanel'
 import styles from './DeclarativeSlot.module.css'
 
 /**
@@ -107,16 +108,17 @@ export function DeclarativeSlot({ slot, pluginId, onCommand }: DeclarativeSlotPr
     case 'iframe':
       return (
         <section className={styles.slot} data-slot={slot.id ?? 'iframe'}>
-          {slot.title !== undefined && <h3 className={styles.title}>{slot.title}</h3>}
           {slot.url !== undefined && slot.url.startsWith(`plugin://${pluginId}/`) ? (
-            <iframe
-              className={styles.frame}
-              src={slot.url}
-              title={slot.title ?? `${pluginId} content`}
-              sandbox=""
-              referrerPolicy="no-referrer"
-              height={slot.height ?? 240}
-            />
+            <FramePanel key={slot.url} title={slot.title ?? pluginId}>
+              <iframe
+                className={styles.frame}
+                src={slot.url}
+                title={slot.title ?? `${pluginId} content`}
+                sandbox=""
+                referrerPolicy="no-referrer"
+                height={slot.height ?? 240}
+              />
+            </FramePanel>
           ) : (
             <p className={styles.invalid}>This iframe does not belong to {pluginId}.</p>
           )}

@@ -1,3 +1,4 @@
+import { BackupPanel } from '../settings/BackupPanel'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -173,6 +174,7 @@ export default function WorkspaceWizard(): JSX.Element {
               )}
             </ul>
           </Card>
+          <BackupPanel onRestore={(directory) => { setRoot(directory); setStep('directory') }} />
           {statusQuery.data?.open === true && (
             <Banner
               tone="info"

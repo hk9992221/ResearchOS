@@ -1,6 +1,7 @@
 import type { SearchHitView } from '@researchos/shared'
 
 import { routeHref, type RouteKind } from '../routes'
+import { paperLocationParams } from './paper-location'
 
 /**
  * Where a search hit jumps to.
@@ -36,13 +37,22 @@ export function searchJumpHref(hit: SearchHitView, queryText = ''): string | und
 
   const params = new URLSearchParams()
   const locator = hit.target.locator ?? hit.locator
-  if (isPdf && locator.pageNo !== undefined) params.set('page', String(locator.pageNo))
+  if (isPdf) {
+    const location = paperLocationParams({
+      page: locator.pageNo ?? null, query: queryText || undefined, offset: locator.charStart
+    }).toString()
+    return location ? href + '?' + location : href
+  }
   if (locator.heading !== undefined && locator.heading !== '') {
     params.set('heading', locator.heading)
   }
   if (locator.charStart !== undefined) params.set('offset', String(locator.charStart))
-  if (queryText && (isPdf || routeKind === 'note')) params.set('q', queryText)
-  if (hit.target.kind === 'db_record') params.set('record', entityId)
+  if (hit.target.kind === 'db_record') {
+    if (!locator.databaseId) return undefined
+    params.set('database', locator.databaseId)
+    params.set('record', entityId)
+  }
+  void queryText
 
   const query = params.toString()
   return query === '' ? href : `${href}?${query}`

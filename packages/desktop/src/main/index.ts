@@ -5,6 +5,7 @@ import { installCli } from './cli/install'
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   nativeTheme,
@@ -27,6 +28,8 @@ import {
 } from '@researchos/shared'
 
 import { FlushCoordinator } from './flush'
+import { printChart } from './wire/print-chart'
+import { dashboardDesktop } from './wire/dashboard-desktop'
 import { AppIntegration } from './wire/app'
 import { PdfJsParser } from '@researchos/core/modules/search/index'
 import { registerAppHandlers, saveTextFile } from './ipc/handlers/app'
@@ -111,6 +114,14 @@ function attachWindowLifecycle(window: BrowserWindow): void {
 async function createIntegration(router: CommandRouter): Promise<void> {
   integration = await AppIntegration.create({
     appVersion: app.getVersion(),
+    dashboardDesktop: dashboardDesktop(() => mainWindow),
+    chartPdf: printChart,
+    flushBackup: async (requestId) => {
+      if (!mainWindow || mainWindow.isDestroyed() || flushCoordinator.isPending) return false
+      const ready = flushCoordinator.request('backup', 15000, requestId)
+      sendAppEvent(mainWindow, { type: 'app.flush', reason: 'backup', requestId })
+      return await ready === 'ack'
+    },
     pdfParser: new PdfJsParser({
       loadModule: async () => await import('pdfjs-dist/legacy/build/pdf.mjs') as unknown as
         import('@researchos/core/modules/search/pdf').PdfjsModule
@@ -185,6 +196,7 @@ function mountPlugins(manager: import('@researchos/core/workspace/index').Worksp
       workspace: manager,
       protocol,
       skills: app.pluginSkillSink(),
+      clipboard: { write: text => clipboard.writeText(text) },
       rules: { registerExtractor: (extractor) => app.registerPluginMetricExtractor(extractor) },
       rpcHandlers: createPluginDomainHandlers({
         notes: (projectId) => app.notes(projectId),

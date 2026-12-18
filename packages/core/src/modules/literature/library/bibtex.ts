@@ -80,10 +80,13 @@ export function formatBibTeX(rows: Iterable<Entry>): BibTeXExport {
   const used = new Set<string>()
   const entries: string[] = []
   let incomplete = 0
+  const citeKeys: Record<string, string> = Object.create(null)
+  const incompleteIds: string[] = []
   for (const row of rows) {
     const data = metadata(row.metadata)
     const type = entryType(data)
     const citeKey = keyFor(row, data, used)
+    citeKeys[row.id] = citeKey
     const title = text(data.title)
     const author = names(data, 'author')
     const editor = names(data, 'editor')
@@ -120,10 +123,10 @@ export function formatBibTeX(rows: Iterable<Entry>): BibTeXExport {
     const verbatim = (value: string) => value.replace(/[{}\\\s]/gu, encodeURIComponent)
     if (/^10\.\d+\//u.test(doi)) put('doi', verbatim(doi))
     if (/^https?:\/\//iu.test(url)) put('url', verbatim(url))
-    if (!title || !(author || editor) || !year) incomplete++
+    if (!title || !(author || editor) || !year) { incomplete++; incompleteIds.push(row.id) }
     entries.push('@' + type + '{' + citeKey + ',\n' + fields.join(',\n') + '\n}\n')
   }
-  return { count: entries.length, incomplete, content: entries.join('\n') }
+  return { count: entries.length, incomplete, content: entries.join('\n'), citeKeys, incompleteIds }
 }
 
 function* exportRows(ctx: LiteratureContext, request: BibTeXRequest) {

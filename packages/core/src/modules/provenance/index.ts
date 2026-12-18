@@ -11,6 +11,7 @@ import type {
 } from '@researchos/shared'
 
 import { formatTimestamp, type Clock } from '../../clock'
+import { appError, AppErrorCode } from '../../errors'
 import type { Db } from '../../db/open'
 import type { Paths } from '../../paths'
 import type { WorkspaceManager } from '../../workspace'
@@ -147,6 +148,7 @@ export class ProvenanceService {
 
   /** Builds the timeline of one project. An empty project is not an error. */
   load(filter: ProvenanceFilter): ProvenanceReport {
+    filter = normalizedRange(filter)
     const projectId = filter.projectId
     const global = this.workspace.global.db
     const nameRow = global.prepare(`SELECT name FROM projects WHERE id = ?`).get(projectId) as
@@ -157,7 +159,7 @@ export class ProvenanceService {
 
     const data = this.read(db, global, projectId, filter)
     let nodes = this.nodes(data, filter)
-    let lineage = buildLineage(data)
+    const lineage = buildLineage(hasRange(filter) ? scopedLineageData(data, nodes, filter) : data)
     let focused = lineage
     if (filter.focusIdeaId !== undefined && filter.focusIdeaId !== '') {
       const family = ideaFamily(filter.focusIdeaId, data)
@@ -232,6 +234,8 @@ export class ProvenanceService {
       data.ideaOrder.push(row.id)
     }
 
+    if (filter.to !== undefined) restoreIdeaStatus(db, data, filter.to)
+
     for (const row of db
       .prepare(
         `SELECT src_type, src_id, relation, dst_type, dst_id, created_at FROM entity_relations
@@ -245,6 +249,7 @@ export class ProvenanceService {
       dst_id: string
       created_at: string
     }>) {
+      if (filter.to !== undefined && Date.parse(row.created_at) > Date.parse(filter.to)) continue
       const relation: RelationRow = {
         srcType: row.src_type,
         srcId: row.src_id,
@@ -311,12 +316,14 @@ export class ProvenanceService {
       })
       experimentOrder.push(row.id)
     }
+    const runs = new Map<string, { experimentId: string; status: string }>()
     for (const row of db
       .prepare(
         `SELECT experiment_id, id, status FROM runs
           WHERE deleted_at IS NULL ORDER BY updated_at DESC, created_at DESC, id`
       )
       .all() as Array<{ experiment_id: string; id: string; status: string }>) {
+      runs.set(row.id, { experimentId: row.experiment_id, status: row.status })
       const experiment = experiments.get(row.experiment_id)
       if (experiment !== undefined && experiment.runId === null) {
         experiment.runId = row.id
@@ -324,9 +331,13 @@ export class ProvenanceService {
       }
     }
     const runToExperiment = new Map<string, string>()
-    for (const id of experimentOrder) {
-      const runId = experiments.get(id)?.runId
-      if (runId !== undefined && runId !== null) runToExperiment.set(runId, id)
+    if (hasRange(filter)) {
+      for (const [runId, run] of runs) runToExperiment.set(runId, run.experimentId)
+    } else {
+      for (const id of experimentOrder) {
+        const runId = experiments.get(id)?.runId
+        if (runId !== undefined && runId !== null) runToExperiment.set(runId, id)
+      }
     }
     for (const row of db
       .prepare(
@@ -341,10 +352,15 @@ export class ProvenanceService {
       git_info: string
       created_at: string
     }>) {
+      if (hasRange(filter) && !inRange(row.created_at, filter)) continue
       const experimentId = row.target_type === 'run' ? runToExperiment.get(row.target_id) : row.target_id
       if (experimentId === undefined) continue
       const experiment = experiments.get(experimentId)
       if (experiment === undefined || experiment.snapshot !== null) continue
+      if (hasRange(filter) && row.target_type === 'run') {
+        experiment.runId = row.target_id
+        experiment.runStatus = runs.get(row.target_id)?.status ?? ''
+      }
       experiment.snapshot = {
         id: row.id,
         targetType: row.target_type,
@@ -453,9 +469,7 @@ export class ProvenanceService {
     const out: ProvenanceNode[] = []
     const seen = new Set<string>()
     const add = (node: ProvenanceNode): void => {
-      if (!Number.isFinite(Date.parse(node.at))) return
-      if (filter.from !== undefined && Date.parse(node.at) < Date.parse(filter.from)) return
-      if (filter.to !== undefined && Date.parse(node.at) > Date.parse(filter.to)) return
+      if (!inRange(node.at, filter)) return
       if (filter.milestones === true && node.routine) return
       if (seen.has(node.id)) return
       seen.add(node.id)
@@ -575,11 +589,11 @@ export class ProvenanceService {
             kind: 'idea_status_changed',
             entity: { type: 'idea', id: activity.entityId },
             title: idea?.title ?? summary,
-            summary: idea?.rejectionReason !== undefined && idea.rejectionReason !== '' ? idea.rejectionReason : summary,
+            summary: summary || (statusOf(activity) === 'Rejected' ? idea?.rejectionReason ?? '' : ''),
             badge: statusOf(activity),
             linkedNodes: [
-              ...evidenceRefs(data, activity.entityId),
-              ...validatingExperiments(data, activity.entityId)
+              ...evidenceRefs(data, activity.entityId, filter),
+              ...validatingExperiments(data, activity.entityId, filter)
             ],
             routine: false
           })
@@ -631,6 +645,121 @@ export class ProvenanceService {
 
 /* ------------------------------------------------------------- helpers */
 
+function hasRange(filter: ProvenanceFilter): boolean {
+  return filter.from !== undefined || filter.to !== undefined
+}
+
+function normalizedRange(filter: ProvenanceFilter): ProvenanceFilter {
+  const normalize = (value?: string): string | undefined => {
+    if (value === undefined) return undefined
+    const timestamp = Date.parse(value)
+    if (!Number.isFinite(timestamp)) throw appError(AppErrorCode.InvalidArgument, 'Invalid provenance date')
+    return formatTimestamp(timestamp)
+  }
+  const from = normalize(filter.from)
+  const to = normalize(filter.to)
+  if (from !== undefined && to !== undefined && from > to) {
+    throw appError(AppErrorCode.InvalidArgument, 'Provenance end date is earlier than start date')
+  }
+  return { ...filter, from, to }
+}
+
+function inRange(at: string, filter: ProvenanceFilter): boolean {
+  const time = Date.parse(at)
+  return Number.isFinite(time) && (filter.from === undefined || time >= Date.parse(filter.from)) &&
+    (filter.to === undefined || time <= Date.parse(filter.to))
+}
+
+function localDay(value: string): string {
+  const date = new Date(value)
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+}
+
+// Use the activity history to avoid displaying an Idea status or rejection
+// reason that was recorded after the requested end date.
+function restoreIdeaStatus(db: Db, data: SourceData, to: string): void {
+  const byIdea = new Map<string, Array<{ at: string; status: string; prior: string; reason: string }>>()
+  const history = db.prepare(
+    "SELECT entity_id, payload, created_at FROM activities WHERE entity_type = 'idea' AND event_type = 'status.changed' ORDER BY created_at, id"
+  ).all() as Array<{ entity_id: string; payload: string; created_at: string }>
+  for (const row of history) {
+    try {
+      const payload = JSON.parse(row.payload) as { old?: { status?: string }; new?: { status?: string; decision?: { reason?: string } }; summary?: string }
+      if (typeof payload.new?.status !== 'string' || !payload.new.status) continue
+      const list = byIdea.get(row.entity_id) ?? []
+      list.push({ at: row.created_at, status: payload.new.status, prior: payload.old?.status ?? '',
+        reason: payload.new.decision?.reason || (payload.new.status === 'Rejected' ? (payload.summary?.split('：').slice(1).join('：') ?? '') : '') })
+      byIdea.set(row.entity_id, list)
+    } catch { /* older malformed activity cannot establish a historical status */ }
+  }
+  for (const [id, idea] of data.ideas) {
+    const transitions = byIdea.get(id) ?? []
+    const before = transitions.filter(event => event.at <= to)
+    const after = transitions.find(event => event.at > to)
+    const last = before.at(-1)
+    if (last) idea.status = last.status
+    else if (after?.prior) idea.status = after.prior
+    if (idea.updatedAt > to) {
+      idea.rejectionReason = before.filter(event => event.status === 'Rejected').at(-1)?.reason ?? ''
+      idea.updatedAt = last?.at ?? idea.createdAt
+    }
+  }
+}
+
+// A ranged lineage contains the ideas represented by the displayed events
+// and their sources in this interval. A historical source may still supply
+// a title and target when a relationship or evidence is recorded in range.
+function scopedLineageData(data: SourceData, nodes: readonly ProvenanceNode[], filter: ProvenanceFilter): SourceData {
+  const entities = new Map<string, Set<string>>()
+  const include = (type: string, id: string): void => {
+    const ids = entities.get(type) ?? new Set<string>()
+    ids.add(id)
+    entities.set(type, ids)
+  }
+  const contains = (type: string, id: string): boolean => entities.get(type)?.has(id) ?? false
+  for (const node of nodes) {
+    include(node.entity.type, node.entity.id)
+    for (const ref of node.linkedNodes) if (ref.type === 'idea') include('idea', ref.id)
+  }
+  const evidence = data.evidence.filter(item => inRange(item.createdAt, filter) && contains('evidence', item.id))
+  for (const item of evidence) include('idea', item.ideaId)
+  const noteInRange = data.notes.filter(note => contains('note', note.id))
+  for (const note of noteInRange) {
+    for (const ref of rosLinks(note.body)) if (ref.type === 'idea') include('idea', ref.id)
+  }
+  const validates = data.validates.filter(relation => contains('experiment', relation.srcId) || inRange(relation.at, filter))
+  const relatedTo = data.relatedTo.filter(relation => inRange(relation.at, filter) ||
+    (relation.srcType !== 'idea' && contains(relation.srcType, relation.srcId)) ||
+    (relation.dstType !== 'idea' && contains(relation.dstType, relation.dstId)))
+  for (const relation of validates) {
+    if (contains('experiment', relation.srcId)) include('idea', relation.dstId)
+  }
+  for (const relation of relatedTo) {
+    if (relation.srcType === 'idea' && contains(relation.dstType, relation.dstId)) include('idea', relation.srcId)
+    if (relation.dstType === 'idea' && contains(relation.srcType, relation.srcId)) include('idea', relation.dstId)
+  }
+  const ideaOrder = data.ideaOrder.filter(id => contains('idea', id) && (filter.to === undefined || data.ideas.get(id)!.createdAt <= filter.to))
+  const includedIdeas = new Set(ideaOrder)
+  const relevantNotes = new Set(noteInRange.map(note => note.id))
+  for (const relation of relatedTo) {
+    if (relation.srcType === 'idea' && includedIdeas.has(relation.srcId) && relation.dstType === 'note') relevantNotes.add(relation.dstId)
+    if (relation.dstType === 'idea' && includedIdeas.has(relation.dstId) && relation.srcType === 'note') relevantNotes.add(relation.srcId)
+  }
+  return {
+    ...data,
+    ideaOrder,
+    evidence,
+    validates,
+    relatedTo,
+    notes: data.notes.filter(note => relevantNotes.has(note.id)),
+    derivedFrom: new Map([...data.derivedFrom].filter(([child]) => {
+      const at = data.derivedAt.get(child)
+      return at !== undefined && inRange(at, filter)
+    }))
+  }
+}
+
 function statusOf(activity: ActivityRow): string {
   const next = activity.payload.new
   if (typeof next !== 'object' || next === null) return ''
@@ -657,16 +786,16 @@ function routineKind(entityType: string): ProvenanceMilestoneKind {
   }
 }
 
-function evidenceRefs(data: SourceData, ideaId: string): ProvenanceEntityRef[] {
+function evidenceRefs(data: SourceData, ideaId: string, filter: ProvenanceFilter): ProvenanceEntityRef[] {
   return data.evidence
-    .filter((evidence) => evidence.ideaId === ideaId)
+    .filter((evidence) => evidence.ideaId === ideaId && inRange(evidence.createdAt, filter))
     .map((evidence) => ({ type: 'evidence', id: evidence.id }))
 }
 
-function validatingExperiments(data: SourceData, ideaId: string): ProvenanceEntityRef[] {
+function validatingExperiments(data: SourceData, ideaId: string, filter: ProvenanceFilter): ProvenanceEntityRef[] {
   return dedupe(
     data.validates
-      .filter((relation) => relation.dstId === ideaId)
+      .filter((relation) => relation.dstId === ideaId && (!hasRange(filter) || inRange(relation.at, filter)))
       .map((relation) => ({ type: 'experiment', id: relation.srcId }))
   )
 }
@@ -703,7 +832,8 @@ export function groupSections(nodes: ProvenanceNode[], byMonth: boolean): Proven
   const out: ProvenanceSection[] = []
   for (const node of nodes) {
     const date = new Date(node.at)
-    const key = byMonth ? monthKey(date) : weekKey(date)
+    const localCalendar = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+    const key = byMonth ? monthKey(localCalendar) : weekKey(localCalendar)
     const existing = index.get(key)
     if (existing === undefined) {
       index.set(key, out.length)
@@ -963,18 +1093,18 @@ function renderMarkdown(report: ProvenanceReport): string {
   lines.push(`生成时间：${report.generatedAt.replace('T', ' ').replace('.000Z', ' UTC')}`, '')
   let scope = '全部时间'
   if (report.from !== null && report.to !== null) {
-    scope = `${report.from.slice(0, 10)} ~ ${report.to.slice(0, 10)}`
+    scope = `${localDay(report.from)} ~ ${localDay(report.to)}`
   } else if (report.from !== null) {
-    scope = `${report.from.slice(0, 10)} 起`
+    scope = `${localDay(report.from)} 起`
   } else if (report.to !== null) {
-    scope = `截至 ${report.to.slice(0, 10)}`
+    scope = `截至 ${localDay(report.to)}`
   }
   scope += report.milestones ? ' · 仅核心里程碑' : ' · 全部活动'
   if (report.focusIdeaId !== null) scope += ` · 聚焦想法 ${report.focusIdeaId}`
   lines.push(`范围：${scope}`, '')
 
   lines.push('## 假设演化', '')
-  const tree = report.focusedLineage.roots.length > 0 ? report.focusedLineage : report.lineage
+  const tree = report.focusIdeaId !== null ? report.focusedLineage : report.lineage
   if (tree.roots.length === 0) {
     lines.push('（尚无可回放的 Idea 演化）', '')
   } else {
@@ -986,7 +1116,7 @@ function renderMarkdown(report: ProvenanceReport): string {
   if (report.nodes.length === 0) {
     lines.push('（该范围内没有活动）', '')
   } else {
-    for (const section of groupSections(report.nodes, false)) {
+    for (const section of report.sections) {
       lines.push(`### ${section.label}`, '')
       for (const node of section.nodes) writeNode(lines, node)
       lines.push('')
@@ -994,7 +1124,7 @@ function renderMarkdown(report: ProvenanceReport): string {
   }
 
   lines.push('## 失败原因', '')
-  const ideas = flattenTree(report.focusedLineage, report.lineage)
+  const ideas = flattenTree(tree)
   let failures = 0
   for (const idea of ideas) {
     if (idea.status !== 'Rejected' && idea.rejectionReason === '') continue
@@ -1052,8 +1182,8 @@ function experimentSummary(report: ProvenanceReport, experimentId: string): stri
   return node?.summary ?? ''
 }
 
-function flattenTree(focused: ProvenanceLineageTree, full: ProvenanceLineageTree): ProvenanceLineageNode[] {
-  const roots = focused.roots.length > 0 ? focused.roots : full.roots
+function flattenTree(tree: ProvenanceLineageTree): ProvenanceLineageNode[] {
+  const roots = tree.roots
   const out: ProvenanceLineageNode[] = []
   const walk = (nodes: ProvenanceLineageNode[]): void => {
     for (const node of nodes) {

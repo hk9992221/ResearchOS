@@ -48,6 +48,7 @@ export function registerNotesHandlers(router: CommandRouter, deps: NotesHandlerD
       kind: request.kind,
       q: request.q,
       tags: request.tags,
+      lecture: request.lecture,
       limit: request.limit,
       offset: request.offset
     })
@@ -77,7 +78,8 @@ export function registerNotesHandlers(router: CommandRouter, deps: NotesHandlerD
       description: request.description,
       bodyMd: request.bodyMd,
       tags: request.tags,
-      paperId: request.paperId
+      paperId: request.paperId,
+      lecture: request.lecture
     })
   })
 
@@ -121,6 +123,7 @@ export function registerNotesHandlers(router: CommandRouter, deps: NotesHandlerD
     deps.notes(request.projectId).outboundLinks(request.noteId)
   )
 
+  register(router, 'notes.linkedRecord', notesSchemas.noteIdSchema, request => deps.notes(request.projectId).linkedRecord(request.noteId))
   register(router, 'notes.promote', notesSchemas.notePromoteSchema, (request) => {
     requireWritable(deps, request.projectId)
     return deps.notes(request.projectId).promote(request.noteId, request.databaseId)

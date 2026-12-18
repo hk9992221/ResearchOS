@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto'
+import { sanitizeModelText } from './model-text'
+import type { SearchStrategy } from '@researchos/shared'
+import { SettingsStore } from '../../settings'
 
 import { AppErrorCode, appError } from '../../errors'
 import type { Clock } from '../../clock'
@@ -47,6 +50,11 @@ export interface SearchEngineOptions {
   logger?: Logger
   embedding?: EmbeddingPort
   rerank?: RerankPort
+  decision?: RerankPort
+  defaultStrategy?: SearchStrategy
+  rankingModelKey?: () => string
+  queryEmbeddingTimeoutMs?: number
+  decisionTimeoutMs?: number
   parser?: PdfParser
   vectorAvailable?: boolean
   fts5TrigramAvailable?: boolean
@@ -80,6 +88,11 @@ export interface EngineConfig {
   logger?: Logger
   embedding?: EmbeddingPort
   rerank?: RerankPort
+  decision?: RerankPort
+  defaultStrategy: SearchStrategy
+  rankingModelKey?: () => string
+  queryEmbeddingTimeoutMs: number
+  decisionTimeoutMs: number
   debounceMs: number
   keywordTopK: number
   vectorTopK: number
@@ -131,6 +144,7 @@ interface DirtyRow {
   run_after: string
   last_error: string | null
   created_at: string
+  revision: number
 }
 
 export const INDEX_STATUS = {
@@ -157,6 +171,9 @@ export class SearchEngine {
   readonly extractor: Extractor
   private readonly runners = new Map<string, ScopeRunner>()
   private closed = false
+  private started = false
+  private pollTimer?: NodeJS.Timeout
+  readonly rankingCache = new Map<string, readonly import('./types').RerankHit[]>()
 
   constructor(workspace: WorkspaceManager, options: SearchEngineOptions = {}) {
     this.workspace = workspace
@@ -168,10 +185,15 @@ export class SearchEngine {
       logger: options.logger,
       embedding: options.embedding,
       rerank: options.rerank,
+      decision: options.decision,
+      defaultStrategy: options.defaultStrategy ?? 'hybrid',
+      rankingModelKey: options.rankingModelKey,
+      queryEmbeddingTimeoutMs: options.queryEmbeddingTimeoutMs ?? 800,
+      decisionTimeoutMs: options.decisionTimeoutMs ?? 1500,
       debounceMs: options.debounceMs ?? 1500,
       keywordTopK: options.keywordTopK ?? 50,
       vectorTopK: options.vectorTopK ?? 50,
-      rerankTopN: options.rerankTopN ?? 40,
+      rerankTopN: options.rerankTopN ?? 20,
       rrfK: options.rrfK ?? 60,
       keywordWeight: options.keywordWeight ?? 1,
       vectorWeight: options.vectorWeight ?? 1,
@@ -201,6 +223,30 @@ export class SearchEngine {
     return formatTimestamp(this.now())
   }
 
+  strategy(): SearchStrategy {
+    const value = new SettingsStore(this.workspace.global.db, 'workspace', this.cfg.clock).get('search.strategy')
+    return value === 'keyword' || value === 'hybrid' || value === 'decision' || value === 'rerank' || value === 'rerank_decision' ? value : this.cfg.defaultStrategy
+  }
+
+  setStrategy(strategy: SearchStrategy): void {
+    new SettingsStore(this.workspace.global.db, 'workspace', this.cfg.clock).set('search.strategy', strategy)
+    this.rankingCache.clear()
+    if (strategy !== 'keyword') {
+      void this.refreshProfiles().catch((error) => this.cfg.logger?.warn('search: profile refresh failed', { error: String(error) }))
+    }
+  }
+
+  private async refreshProfiles(): Promise<void> {
+    for (const scope of [{ kind: 'global' as const }, ...this.projectIds().map((projectId) => ({ kind: 'project' as const, projectId }))]) {
+      if (this.closed) return
+      try {
+        const context = this.scopeContext(scope)
+        await this.reconcile(context)
+        if (!this.closed) this.runnerFor(context).wake()
+      } catch (error) { this.cfg.logger?.warn('search: profile reconciliation failed', { error: String(error) }) }
+    }
+  }
+
   /** Rerank capability of this engine: no port means keyword/vector only. */
   rerankStatus(): 'available' | 'unavailable' {
     return this.cfg.rerank === undefined ? 'unavailable' : 'available'
@@ -208,7 +254,10 @@ export class SearchEngine {
 
   /** Runs the hybrid retrieval pipeline of the search spec */
   query(request: SearchRequest): Promise<SearchResponse> {
-    return runSearch(this, request)
+    return runSearch(this, request).then((response) => {
+      this.assertOpen()
+      return response
+    })
   }
 
   /** Resolves an entity reference plus locator into a jump target. */
@@ -289,14 +338,21 @@ export class SearchEngine {
    * is processed.
    */
   async start(): Promise<void> {
+    if (this.started || this.closed) return
+    this.started = true
     this.applySettings()
+    this.pollTimer = setInterval(() => this.poll(), 1000)
+    this.pollTimer.unref()
     const issues: Error[] = []
     const scopes: Scope[] = [{ kind: 'global' }, ...this.projectIds().map((id) => ({ kind: 'project' as const, projectId: id }))]
     for (const scope of scopes) {
       try {
         const context = this.scopeContext(scope)
         this.syncSourceRegistry(context)
+        context.db.prepare(`UPDATE ${context.jobs} SET status = 'canceled', finished_at = ? WHERE status IN ('pending','running')`).run(this.nowIso())
         await this.reconcile(context)
+        if (this.closed) return
+        this.transferPending(context)
         this.runnerFor(context).wake()
       } catch (error) {
         issues.push(error instanceof Error ? error : new Error(String(error)))
@@ -326,6 +382,7 @@ export class SearchEngine {
   /** Marks schema/parser/profile mismatches stale and queues a re-upsert. */
   private async reconcile(context: ScopeContext): Promise<void> {
     const expectedModel = await this.expectedEmbeddingModel()
+    if (this.closed) return
     const rows = context.db
       .prepare(
         `SELECT doc_id, source, entity_type, entity_id, index_status, schema_version,
@@ -380,7 +437,7 @@ export class SearchEngine {
   }
 
   private async expectedEmbeddingModel(): Promise<string> {
-    if (this.cfg.embedding === undefined) return ''
+    if (this.strategy() === 'keyword' || this.cfg.embedding === undefined) return ''
     try {
       return (await this.cfg.embedding.currentProfile())?.id ?? ''
     } catch {
@@ -400,6 +457,8 @@ export class SearchEngine {
       ['search.debounce_ms', (value) => (this.cfg.debounceMs = value), 0, 60000, true],
       ['search.keyword_topk', (value) => (this.cfg.keywordTopK = value), 1, 500, false],
       ['search.vector_topk', (value) => (this.cfg.vectorTopK = value), 1, 500, false],
+      ['search.query_embedding_timeout_ms', (value) => (this.cfg.queryEmbeddingTimeoutMs = value), 1, 60000, false],
+      ['search.decision_timeout_ms', (value) => (this.cfg.decisionTimeoutMs = value), 1, 60000, false],
       ['search.rerank_topn', (value) => (this.cfg.rerankTopN = value), 1, 200, false],
       ['search.project_timeout_ms', (value) => (this.cfg.projectTimeoutMs = value), 1, 60000, false],
       ['search.snippet_runes', (value) => (this.cfg.snippetRunes = value), 50, 1000, false]
@@ -413,9 +472,48 @@ export class SearchEngine {
     }
   }
 
+  private assertOpen(): void {
+    if (this.closed) throw appError(AppErrorCode.Unsupported, 'search engine is closed')
+  }
+
+  /** Transfer bounded committed changes into the durable debounced queue. */
+  transferPending(context: ScopeContext): number {
+    const db = context.db
+    const pending = db.prepare(
+      'SELECT entity_type, entity_id FROM search_pending ORDER BY entity_type, entity_id LIMIT 128'
+    ).all() as Array<{ entity_type: EntityType; entity_id: string }>
+    db.transaction(() => {
+      for (const row of pending) {
+        this.upsertDirty(context, {
+          projectId: context.projectId,
+          entityType: row.entity_type,
+          entityId: row.entity_id,
+          kind: 'upsert'
+        }, this.cfg.debounceMs)
+        db.prepare('DELETE FROM search_pending WHERE entity_type = ? AND entity_id = ?')
+          .run(row.entity_type, row.entity_id)
+      }
+    })()
+    return pending.length
+  }
+
+  private poll(): void {
+    if (this.closed) return
+    for (const scope of [{ kind: 'global' as const }, ...this.projectIds().map((projectId) => ({ kind: 'project' as const, projectId }))]) {
+      try {
+        const context = this.scopeContext(scope)
+        this.transferPending(context)
+        this.runnerFor(context).wake()
+      } catch (error) {
+        this.cfg.logger?.warn('search: scope update failed', { scope, error: String(error) })
+      }
+    }
+  }
+
   /* ---------------------------------------------------------------- notify */
 
   async notify(change: Change): Promise<void> {
+    this.assertOpen()
     if (!isEntityType(change.entityType)) {
       throw appError(AppErrorCode.InvalidArgument, `entity type ${JSON.stringify(change.entityType)} is not indexed`)
     }
@@ -452,7 +550,7 @@ export class SearchEngine {
          VALUES (?, ?, ?, ?, 0, ?, NULL, ?, ?)
          ON CONFLICT(project_id, entity_type, entity_id) DO UPDATE SET
            op = excluded.op, attempts = 0, run_after = excluded.run_after,
-           last_error = NULL, updated_at = excluded.updated_at`
+           last_error = NULL, updated_at = excluded.updated_at, revision = revision + 1`
       )
       .run(
         change.projectId,
@@ -475,6 +573,7 @@ export class SearchEngine {
     for (const item of scopes) {
       try {
         const context = this.scopeContext(item)
+        while (this.transferPending(context) > 0) { /* drain durable source changes */ }
         await this.runnerFor(context).processDue(true)
       } catch (error) {
         issues.push(error instanceof Error ? error : new Error(String(error)))
@@ -519,6 +618,7 @@ export class SearchEngine {
   }
 
   async profile(): Promise<EmbeddingProfile | null> {
+    if (this.strategy() === 'keyword') return null
     if (this.cfg.embedding === undefined) return null
     try {
       const profile = await this.cfg.embedding.currentProfile()
@@ -544,6 +644,7 @@ export class SearchEngine {
 
   async applyDoc(context: ScopeContext, doc: IndexDoc, options: { force?: boolean } = {}): Promise<void> {
     const profile = await this.profile()
+    this.assertOpen()
     const previous = this.readDocState(context, doc.docId)
     const effectiveProfile = this.vectorAvailable ? profile?.id ?? '' : ''
     if (options.force !== true && previous.exists && this.canSkip(previous.state, doc, effectiveProfile)) return
@@ -593,16 +694,19 @@ export class SearchEngine {
         }
       }
     }
+    this.assertOpen()
     this.updateDocMeta(context, doc, status, modelId, dim, errorText)
     this.cfg.hooks?.docIndexed?.(context.projectId, doc.docId, status)
   }
 
   private async writeVectors(context: ScopeContext, doc: IndexDoc, profileId: string): Promise<number> {
-    if (!this.vectorAvailable || this.cfg.embedding === undefined) return 0
+    if (!this.vectorAvailable || this.cfg.embedding === undefined || this.strategy() === 'keyword') return 0
     const vectors: Array<{ chunkId: string; vector: readonly number[] }> = []
     for (let start = 0; start < doc.chunks.length; start += this.cfg.embedBatchSize) {
+      if (this.strategy() === 'keyword') throw new Error('search models disabled')
       const batch = doc.chunks.slice(start, start + this.cfg.embedBatchSize)
-      const embedded = await this.cfg.embedding.embed(batch.map((chunk) => chunk.text))
+      const embedded = await this.cfg.embedding.embed(batch.map((chunk) => sanitizeModelText(chunk.text)))
+      this.assertOpen()
       if (embedded.length !== batch.length) {
         throw new Error(`embedding returned ${embedded.length} vectors for ${batch.length} chunks`)
       }
@@ -711,12 +815,23 @@ export class SearchEngine {
       change.entityId,
       {}
     )
+    this.assertOpen()
     for (const problem of result.problems) this.markProblem(context, problem.docId, problem.error)
     if (result.docs.length === 0 && result.problems.length === 0) {
       this.markDeleted(context, change.entityType, change.entityId)
       return
     }
+    const seen = new Set([...result.docs.map((doc) => doc.docId), ...result.problems.map((problem) => problem.docId)])
     for (const doc of result.docs) await this.applyDoc(context, doc)
+    this.assertOpen()
+    const existing = context.db.prepare(
+      `SELECT doc_id FROM ${context.tables.docs} WHERE entity_type = ? AND entity_id = ?`
+    ).pluck().all(change.entityType, change.entityId) as string[]
+    for (const id of existing) {
+      if (!seen.has(id)) context.db.prepare(
+        `UPDATE ${context.tables.docs} SET index_status = ?, indexed_at = ? WHERE doc_id = ?`
+      ).run(INDEX_STATUS.deleted, this.nowIso(), id)
+    }
   }
 
   /* ------------------------------------------------------------------ jobs */
@@ -761,7 +876,7 @@ export class SearchEngine {
       const seen = new Set<string>()
       for (const doc of extracted.docs) {
         if (this.jobCanceled(context, jobId)) {
-          this.finishJob(context, jobId, 'canceled', processed, failed, null)
+          if (!this.closed) this.finishJob(context, jobId, 'canceled', processed, failed, null)
           return
         }
         seen.add(doc.docId)
@@ -778,7 +893,7 @@ export class SearchEngine {
       }
       for (const problem of extracted.problems) {
         if (this.jobCanceled(context, jobId)) {
-          this.finishJob(context, jobId, 'canceled', processed, failed, null)
+          if (!this.closed) this.finishJob(context, jobId, 'canceled', processed, failed, null)
           return
         }
         await runner.serialize(() => this.markProblem(context, problem.docId, problem.error))
@@ -786,11 +901,17 @@ export class SearchEngine {
         processed += 1
         this.updateProgress(context, jobId, processed, failed)
       }
-      await runner.serialize(() => this.markVanished(context, seen))
-      this.finishJob(context, jobId, 'done', processed, failed, null)
+      if (this.jobCanceled(context, jobId)) {
+        if (!this.closed) this.finishJob(context, jobId, 'canceled', processed, failed, null)
+        return
+      }
+      await runner.serialize(() => {
+        if (!this.jobCanceled(context, jobId)) this.markVanished(context, seen)
+      })
+      if (!this.closed) this.finishJob(context, jobId, this.jobCanceled(context, jobId) ? 'canceled' : 'done', processed, failed, null)
     } catch (error) {
       const cause = error instanceof Error ? error : new Error(String(error))
-      this.finishJob(context, jobId, 'failed', 0, 0, cause)
+      if (!this.closed) this.finishJob(context, jobId, 'failed', 0, 0, cause)
     }
   }
 
@@ -808,15 +929,16 @@ export class SearchEngine {
   }
 
   private jobCanceled(context: ScopeContext, jobId: string): boolean {
+    if (this.closed) return true
     const row = context.db
       .prepare(`SELECT cancel_requested FROM ${context.jobs} WHERE job_id = ?`)
       .get(jobId) as { cancel_requested: number } | undefined
     return row === undefined || row.cancel_requested !== 0
   }
 
-  async cancelJob(jobId: string): Promise<void> {
+  async cancelJob(jobId: string, requestedScope?: Scope): Promise<void> {
     if (jobId === '') throw appError(AppErrorCode.InvalidArgument, 'job id is required')
-    const scopes: Scope[] = [
+    const scopes: Scope[] = requestedScope ? [requestedScope] : [
       { kind: 'global' },
       ...this.projectIds().map((id) => ({ kind: 'project' as const, projectId: id }))
     ]
@@ -904,7 +1026,7 @@ export class SearchEngine {
         )
         .get(INDEX_STATUS.deleted) as { n: number }
     ).n
-    const dirty = (context.db.prepare(`SELECT COUNT(*) AS n FROM ${context.dirty}`).get() as { n: number }).n
+    const dirty = (context.db.prepare(`SELECT (SELECT COUNT(*) FROM ${context.dirty}) + (SELECT COUNT(*) FROM search_pending) AS n`).get() as { n: number }).n
     const failedDocs = (
       context.db
         .prepare(`SELECT COUNT(*) AS n FROM ${context.tables.docs} WHERE index_status = ?`)
@@ -961,14 +1083,14 @@ export class SearchEngine {
   }
 
   /** Latest jobs of one scope, newest first (status views and MCP jobs). */
-  jobs(context: ScopeContext, limit = 10): IndexJob[] {
+  jobs(context: ScopeContext, limit = 10, jobId?: string): IndexJob[] {
     const rows = context.db
       .prepare(
         `SELECT job_id, scope_kind, scope_id, reparse_pdf, rebuild_vector, status, total, processed,
                 failed, last_error, cancel_requested, created_at, started_at, finished_at
-         FROM ${context.jobs} ORDER BY created_at DESC, job_id DESC LIMIT ?`
+         FROM ${ context.jobs } ${jobId === undefined ? '' : 'WHERE job_id = ?'} ORDER BY created_at DESC, job_id DESC LIMIT ?`
       )
-      .all(limit) as Array<{
+      .all(...(jobId === undefined ? [limit] : [jobId,limit])) as Array<{
       job_id: string
       scope_kind: string
       scope_id: string
@@ -1003,30 +1125,30 @@ export class SearchEngine {
   }
 
   /** Stable epoch of the involved index batches (cache keying). */
-  indexEpoch(targets: readonly { key: string; db: Db; tables: { docs: string } }[]): string {
+  indexEpoch(targets: readonly { key: string; db: Db; tables: { docs: string }; restrictDocIds?: string[] }[]): string {
     const parts = targets.map((target) => {
       const row = target.db
         .prepare(`SELECT COUNT(*) AS n, MAX(indexed_at) AS last FROM ${target.tables.docs}`)
         .get() as { n: number; last: string | null }
-      return `${target.key}:${row.n}:${row.last ?? ''}`
+      return `${target.key}:${row.n}:${row.last ?? ''}:${target.restrictDocIds?.join(',') ?? ''}`
     })
     return createHashHex(parts.join('|')).slice(0, 16)
   }
 
   /** Dirty-queue rows ready to run, ordered by due time. */
   dueRows(context: ScopeContext, force: boolean): DirtyRow[] {
-    const columns = `project_id, entity_type, entity_id, op, attempts, run_after, last_error, created_at`
+    const columns = `project_id, entity_type, entity_id, op, attempts, run_after, last_error, created_at, revision`
     const rows = force
       ? context.db
           .prepare(
             `SELECT ${columns} FROM ${context.dirty}
-             WHERE attempts < ? ORDER BY run_after, entity_id`
+             WHERE attempts < ? ORDER BY run_after, entity_id LIMIT 128`
           )
           .all(this.cfg.maxAttempts)
       : context.db
           .prepare(
             `SELECT ${columns} FROM ${context.dirty}
-             WHERE run_after <= ? AND attempts < ? ORDER BY run_after, entity_id`
+             WHERE run_after <= ? AND attempts < ? ORDER BY run_after, entity_id LIMIT 128`
           )
           .all(this.nowIso(), this.cfg.maxAttempts)
     return rows as DirtyRow[]
@@ -1044,8 +1166,8 @@ export class SearchEngine {
 
   deleteDirty(context: ScopeContext, row: DirtyRow): void {
     context.db
-      .prepare(`DELETE FROM ${context.dirty} WHERE project_id = ? AND entity_type = ? AND entity_id = ?`)
-      .run(row.project_id, row.entity_type, row.entity_id)
+      .prepare(`DELETE FROM ${context.dirty} WHERE project_id = ? AND entity_type = ? AND entity_id = ? AND revision = ?`)
+      .run(row.project_id, row.entity_type, row.entity_id, row.revision)
   }
 
   rescheduleDirty(
@@ -1058,9 +1180,9 @@ export class SearchEngine {
     context.db
       .prepare(
         `UPDATE ${context.dirty} SET attempts = ?, run_after = ?, last_error = ?, updated_at = ?
-         WHERE project_id = ? AND entity_type = ? AND entity_id = ?`
+         WHERE project_id = ? AND entity_type = ? AND entity_id = ? AND revision = ?`
       )
-      .run(attempts, runAfter, errorText, this.nowIso(), row.project_id, row.entity_type, row.entity_id)
+      .run(attempts, runAfter, errorText, this.nowIso(), row.project_id, row.entity_type, row.entity_id, row.revision)
   }
 
   async processRow(context: ScopeContext, row: DirtyRow): Promise<void> {
@@ -1085,8 +1207,9 @@ export class SearchEngine {
       if (change.kind === 'delete') this.markDeleted(context, change.entityType, change.entityId)
       else if (change.kind === 'upsert' || change.kind === 'restore') await this.indexEntity(context, change)
       else throw new Error(`unknown index change ${row.op}`)
-      this.deleteDirty(context, row)
+      if (!this.closed) this.deleteDirty(context, row)
     } catch (error) {
+      if (this.closed) return
       const cause = error instanceof Error ? error : new Error(String(error))
       const attempts = row.attempts + 1
       if (attempts >= this.cfg.maxAttempts) {
@@ -1140,6 +1263,8 @@ export class SearchEngine {
   close(): void {
     if (this.closed) return
     this.closed = true
+    clearInterval(this.pollTimer)
+    this.rankingCache.clear()
     for (const runner of this.runners.values()) runner.stop()
     this.runners.clear()
   }
@@ -1210,6 +1335,7 @@ export class ScopeRunner {
     })
     await previous.catch(() => undefined)
     try {
+      if (this.stopped) throw new Error('search scope stopped')
       return await fn()
     } finally {
       release()

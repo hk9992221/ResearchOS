@@ -5,9 +5,23 @@ import type { EntityId, IsoDateTime, Locator, Page } from '../types/common'
 
 /* ------------------------------------------------------------- ideas view */
 
+export interface VerificationPlan {
+  support: string
+  oppose: string
+  boundary: string
+}
+
+export interface DecisionBasis {
+  evidenceIds: string[]
+  includeVerificationPlan?: boolean
+  alternatives?: string
+  reviewCondition?: string
+}
+
 export interface IdeaPatch {
   title?: string
   description?: string
+  verificationPlan?: VerificationPlan
 }
 
 /**
@@ -59,6 +73,7 @@ export interface IdeaHistoryEntry {
   new: string
   ref: IdeaEntityRef | null
   synthesized: boolean
+  decision?: { basis: Array<{ id: string; direction: EvidenceDirection; content: string; source: EvidenceSourceRef; version: string; sourceDeleted: boolean; sourceBroken: boolean }>; verificationPlan?: VerificationPlan; alternatives?: string; reviewCondition?: string; reason?: string; note?: string }
 }
 
 export interface IdeaEvidenceSummary {
@@ -136,6 +151,19 @@ export interface EvidenceCreateInput {
   direction: EvidenceDirection
   content: string
   source: EvidenceSourceRef
+  result?: EvidenceResultSelection
+  condition?: string
+  comparison?: { runId: string; basis: string }
+  pending?: boolean
+}
+
+export interface EvidenceResultSelection {
+  snapshotId: string
+  metricKey?: string
+  metricIndex?: number
+  sourceVersion: string
+  value?: number
+  unit?: string
 }
 
 export interface EvidencePatch {
@@ -159,6 +187,7 @@ export interface EvidenceView extends Evidence {
   sourceTitle: string
   sourceDeleted: boolean
   sourceBroken: boolean
+  sourceChanged?: boolean
 }
 
 export interface EvidencePage extends Page<EvidenceView> {
@@ -258,6 +287,7 @@ export interface IdeaCommands {
       status: IdeaStatus
       rejectionReason?: string
       note?: string
+      decision?: DecisionBasis
       expectedUpdatedAt?: IsoDateTime
     }
     res: Idea
@@ -278,7 +308,7 @@ export interface IdeaCommands {
     res: EvidenceView
   }
   'ideas.evidence.delete': { req: { projectId: string; evidenceId: string }; res: { deleted: boolean } }
-  'ideas.evidence.confirm': { req: { projectId: string; evidenceId: string }; res: EvidenceView }
+  'ideas.evidence.confirm': { req: { projectId: string; evidenceId: string; direction?: EvidenceDirection }; res: EvidenceView }
   'ideas.evidence.discard': {
     req: { projectId: string; ideaId: string; evidenceId: string }
     res: { discarded: boolean }
@@ -295,4 +325,3 @@ export interface IdeaCommands {
     res: { removed: boolean }
   }
 }
-

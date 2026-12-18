@@ -6,7 +6,6 @@
   "pages.pdf.close_find": "关闭查找",
   "pages.pdf.create_evidence": "记为想法证据",
   "pages.pdf.create_excerpt": "记入论文笔记",
-  "pages.pdf.remove_highlight": "取消高亮",
   "pages.pdf.create_highlight": "高亮",
   "pages.pdf.direction_oppose": "反对",
   "pages.pdf.direction_support": "支持",
@@ -20,7 +19,7 @@
   "pages.pdf.evidence_no_ideas": "该项目还没有想法，请先创建想法。",
   "pages.pdf.evidence_title": "添加想法证据",
   "pages.pdf.excerpt_saved": "摘录已写入论文笔记",
-  "pages.pdf.find": "在本页查找",
+  "pages.pdf.find": "查找全文",
   "pages.pdf.fit_page": "适应页面",
   "pages.pdf.fit_width": "适应宽度",
   "pages.pdf.hide_sidebar": "收起侧栏",
@@ -45,5 +44,13 @@
   "pages.pdf.subtitle": "选中文字即可高亮，或一键生成论文笔记摘录、想法证据。",
   "pages.pdf.title": "PDF",
   "pages.pdf.zoom_in": "放大",
-  "pages.pdf.zoom_out": "缩小"
+  "pages.pdf.zoom_out": "缩小",
+  "pages.pdf.find_results": "结果",
+  "pages.pdf.find_progress": "已扫描 {scanned} / {total} 页",
+  "pages.pdf.find_empty_pages": "{count} 页无可检索文本",
+  "pages.pdf.find_no_text": "此 PDF 无可检索文本。",
+  "pages.pdf.find_failed": "{count} 页读取失败",
+  "pages.pdf.location_expired": "原定位已失效。",
+  "pages.pdf.location_candidates": "请选择对应的原文。",
+  "pages.pdf.remove_highlight": "取消高亮"
 }

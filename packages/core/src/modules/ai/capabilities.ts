@@ -14,7 +14,7 @@ export const DEFAULT_BASE_URLS: Readonly<Record<AiProtocol, string>> = {
 }
 
 const CAPABILITIES: Readonly<Record<AiProtocol, readonly AiCapability[]>> = {
-  openai_chat: ['chat', 'embedding'],
+  openai_chat: ['chat', 'embedding', 'rerank'],
   openai_responses: ['chat', 'embedding'],
   gemini: ['chat', 'embedding'],
   anthropic: ['chat']

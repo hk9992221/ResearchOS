@@ -59,3 +59,41 @@ const bridge: ResearchOsBridge = {
 }
 
 contextBridge.exposeInMainWorld('researchos', bridge)
+
+// The channel is private to the desktop process. Never accept a storage key,
+// arbitrary URL or executable code from a client.
+ipcRenderer.on('dashboard.local', (event, payload: {
+  root: string
+  request: import('@researchos/core/modules/dashboard/mcp').DesktopRequest
+}) => {
+  const port = event.ports[0]
+  if (!port) return
+  try {
+    const { root, request } = payload
+    const pinnedKey = 'researchos.home.pinned:' + root
+    const captureKey = 'researchos.home.capture:' + root
+    const read = (key: string): unknown => {
+      try { return JSON.parse(localStorage.getItem(key) ?? '[]') }
+      catch { return [] }
+    }
+    if (request.op === 'update') {
+      const { pinned, capture } = request.changes
+      if (pinned) {
+        localStorage.setItem(pinnedKey, JSON.stringify(pinned))
+        window.dispatchEvent(new StorageEvent('storage', { key: pinnedKey }))
+      }
+      if (capture === null) localStorage.removeItem(captureKey)
+      else if (capture) localStorage.setItem(captureKey, capture)
+    } else if (request.op === 'open') {
+      if (!request.path.startsWith('/p/')) throw Error('Invalid material')
+      window.location.hash = request.path
+    }
+    port.postMessage({
+      pinned: read(pinnedKey), capture: localStorage.getItem(captureKey),
+      recent: read('researchos.recent-work.v1:' + root),
+      positions: request.op === 'read' && request.projectId
+        ? read('researchos.positions.v1:' + JSON.stringify([root, request.projectId])) : []
+    })
+  } catch { port.postMessage(null) }
+  finally { port.close() }
+})

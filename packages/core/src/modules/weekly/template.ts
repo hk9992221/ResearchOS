@@ -108,7 +108,7 @@ export function skeletonLines(key: SectionKey, digest?: ActivityDigest): string[
       const lines: string[] = []
       for (const task of digest.blocked) {
         lines.push(
-          `- 受阻任务：${task.title}（列：${task.columnName}；原因未记录）[[ref:task:${task.ref.id}]]`
+          `- ${task.state === 'period' ? '本周受阻' : '当前受阻'}：${task.title}（列：${task.columnName}；原因：${task.reason || '未记录'}${task.nextStep ? '；下一步：' + task.nextStep : ''}${task.reviewDate ? '；复查日：' + task.reviewDate : ''}）[[ref:task:${task.ref.id}]]`
         )
       }
       for (const item of sectionItems(digest, 'problem')) lines.push(renderDigestItem(item, digest.timeZone))

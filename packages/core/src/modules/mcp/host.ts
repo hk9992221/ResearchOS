@@ -111,7 +111,10 @@ export class ToolHost {
       const input = stripIdempotencyKey(call.args)
       const result = await definition.handler(ctx, input as never)
       if (claimedKey !== null) {
-        this.options.idempotency.complete(principal.clientId, claimedKey, result.structuredContent)
+        // Some domain adapters report a failure with a ToolResult instead of throwing.
+        // Replaying an error as a successful write would mask failed harness retries.
+        if (result.isError) this.options.idempotency.release(principal.clientId, claimedKey)
+        else this.options.idempotency.complete(principal.clientId, claimedKey, result.structuredContent)
       }
       return result
     } catch (error) {

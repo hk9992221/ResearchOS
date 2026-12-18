@@ -194,6 +194,7 @@ export interface DashboardProjectCard {
   project: Project
   stats: ProjectStats
   lastActivityAt: IsoDateTime | null
+  lastResearchActivityAt?: IsoDateTime | null
   archived: boolean
   /** Statistics could not be read inside the per-project budget. */
   degraded: boolean
@@ -226,6 +227,42 @@ export interface DashboardSnapshot {
   totals: DashboardTotals
   degradedProjects: EntityId[]
   generatedAt: IsoDateTime
+}
+
+export type DashboardTaskGroup = 'all' | 'overdue' | 'today' | 'upcoming' | 'future' | 'undated'
+export interface DashboardTasksQuery {
+  projectIds?: string[]
+  includeArchived?: boolean
+  group?: DashboardTaskGroup
+  blocked?: boolean
+  cursor?: string
+  limit?: number
+}
+export interface DashboardTask {
+  id: string
+  projectId: string
+  projectName: string
+  title: string
+  deadline: string | null
+  blocked: boolean
+  archivedProject: boolean
+}
+export interface DashboardTaskCounts {
+  all: number
+  overdue: number
+  today: number
+  upcoming: number
+  future: number
+  undated: number
+  blocked: number
+}
+export interface DashboardTasksPage {
+  items: DashboardTask[]
+  counts: DashboardTaskCounts
+  total: number
+  nextCursor: string | null
+  asOf: string
+  unavailableProjects: Array<{id:string; name:string}>
 }
 
 /* ---------------------------------------------------------------- overview */
@@ -697,6 +734,7 @@ export interface ProjectCommands {
     res: OverviewSnapshot
   }
   'project.dashboard': { req: { refresh?: boolean }; res: DashboardSnapshot }
+  'project.dashboardTasks': { req: DashboardTasksQuery; res: DashboardTasksPage }
   'project.provenance': { req: ProvenanceFilter & { format?: ProvenanceFormat }; res: ProvenanceReport }
   'project.context': {
     req: {

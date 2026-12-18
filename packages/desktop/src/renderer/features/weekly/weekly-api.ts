@@ -15,6 +15,7 @@ import type {
   WeeklyDigest,
   WeeklyExportResult,
   WeeklyReportPage,
+  WeeklyPlanInput,
   WeeklyReportStatus,
   WeeklyReportView,
   WeeklyReportsListQuery,
@@ -75,6 +76,7 @@ export interface ConfirmReportRequest {
   readonly reportId: string
   readonly ackFingerprints: readonly string[]
   readonly ackNotes: Readonly<Record<string, string>>
+  readonly plan?: WeeklyPlanInput
 }
 
 export interface ExportReportRequest {
@@ -122,7 +124,8 @@ export const weeklyApi = {
       projectId: request.projectId,
       reportId: request.reportId,
       ackFingerprints: [...request.ackFingerprints],
-      ackNotes: { ...request.ackNotes }
+      ackNotes: { ...request.ackNotes },
+      plan: request.plan
     }),
   revert: (projectId: string, reportId: string): Promise<WeeklyReportView> =>
     ipc.invoke('weekly.reports.revert', { projectId, reportId }),

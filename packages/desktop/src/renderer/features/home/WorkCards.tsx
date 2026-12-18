@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
+import { AppError, AppErrorCode } from '@researchos/shared'
+import { ipc } from '../../lib/ipc'
+import { AllTasks } from './AllTasks'
 import { useNavigate } from 'react-router-dom'
 
 import type { DashboardProjectCard, DashboardResume, DashboardSnapshot } from '@researchos/shared'
@@ -40,13 +44,47 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
   const root = snapshot.workspace?.root ?? workspaceRoot
   const cards = snapshot.projects.filter((card) => !card.archived && !card.degraded)
   const active = new Map(cards.map((card) => [card.project.id, card]))
-  const history = root ? recentWork(root).filter((item) => active.has(item.projectId)) : []
-  const paper = history.find((item) => item.kind === 'pdf' && item.page !== undefined)
-  const notes = collect(cards, (work) => work.notes)
-  // A live note list wins over cached titles and excludes deleted notes.
+  const storedHistory = root ? recentWork(root).filter((item) => active.has(item.projectId)) : []
+  const checkedHistory = useQuery({
+    queryKey: ['projects', 'recentWork', root, storedHistory],
+    enabled: storedHistory.length > 0,
+    queryFn: async () => {
+      const results = await Promise.all(storedHistory.map(async item => {
+        const projectId = item.projectId
+        try {
+          if (item.kind === 'pdf') {
+            const paper = await ipc.invoke('literature.papers.get', { projectId, paperId: item.entityId })
+            return !paper.broken && paper.linkedAt ? item : null
+          }
+          if (item.kind === 'run') {
+            const run = await ipc.invoke('experiments.runs.get', { projectId, runId: item.entityId })
+            return run.deletedAt ? null : { ...item, title: run.title || item.title, experimentId: run.experimentId }
+          }
+          const note = await ipc.invoke('notes.get', { projectId, noteId: item.entityId })
+          return note.deletedAt ? null : { ...item, title: note.title || item.title }
+        } catch (error) {
+          if (error instanceof AppError && (
+            error.code === AppErrorCode.NotFound || error.code === AppErrorCode.EntityDeleted ||
+            error.code === AppErrorCode.Forbidden || error.code === AppErrorCode.NoteFileMissing
+          )) return null
+          return item
+        }
+      }))
+      return results.filter(item => item !== null)
+    }
+  })
+  const history = checkedHistory.data ?? storedHistory
+  const paper = history.find(item => item.kind === 'pdf' && item.page !== undefined)
+  const latestRun = history.find(item => item.kind === 'run')
+  const notes = collect(cards, work => work.notes).map(note => ({ ...note, viewed: false }))
   for (const item of history) {
-    if (item.kind === 'note' && !active.get(item.projectId)?.resume) {
-      notes.push({ projectId: item.projectId, id: item.entityId, title: item.title, updatedAt: item.at })
+    if (item.kind !== 'note') continue
+    const note = notes.find(n => n.id === item.entityId && n.projectId === item.projectId)
+    if (!note) {
+      notes.push({ projectId:item.projectId, id:item.entityId, title:item.title, updatedAt:item.at, viewed:true })
+    } else if (item.at > note.updatedAt) {
+      note.updatedAt = item.at
+      note.viewed = true
     }
   }
   const recent: Shortcut[] = []
@@ -57,11 +95,19 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
       query: `?page=${paper.page}`
     })
   }
+  if (latestRun) {
+    recent.push({
+      ...latestRun, detail: t('home.lastViewed'),
+      query: latestRun.experimentId ? '?experiment=' + encodeURIComponent(latestRun.experimentId) : undefined
+    })
+  }
   for (const note of notes.sort(newest).slice(0, 2)) {
     const time = relativeTime(note.updatedAt)
+    const saved=history.find(item=>item.kind==='note'&&item.projectId===note.projectId&&item.entityId===note.id)
     recent.push({
       kind: 'note', projectId: note.projectId, entityId: note.id, title: note.title,
-      detail: t('shell.home.edited', { time: t(time.key, time.vars) })
+      query: saved?.cursor !== undefined ? '?cursor='+saved.cursor : undefined,
+      detail: note.viewed ? t('home.lastViewed') : t('shell.home.edited', { time: t(time.key, time.vars) })
     })
   }
 
@@ -94,12 +140,13 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
     })
   }))
 
+  if (snapshot.projects.every(card => card.archived)) return null
   const groups = [
-    { title: t('shell.home.resume'), items: recent },
-    { title: t('shell.home.review'), items: review },
-    { title: t('shell.home.deadlines'), items: deadlines }
-  ].filter((group) => group.items.length > 0)
-  if (groups.length === 0) return null
+    { title:t('shell.home.resume'), items:recent, empty:t('home.nothingRecent') },
+    { title:t('shell.home.review'), items:review, empty:t('home.nothingPending') },
+    { title:t('shell.home.deadlines'), items:deadlines, empty:t('home.nothingDue'),
+      actions:<AllTasks snapshot={snapshot} /> }
+  ]
 
   const open = (item: Shortcut): void => {
     const href = routeHref(item.kind, item)
@@ -110,8 +157,9 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
 
   return (
     <div className={styles.work}>
-      {groups.map(({ title, items }) => (
-        <Card key={title} title={title}>
+      {groups.map(({ title, items, empty, actions }) => (
+        <Card key={title} title={title} actions={actions}>
+          {items.length === 0 && <p className={styles.muted}>{empty}</p>}
           <ul className={styles.feed}>
             {items.map((item) => {
               const Icon = iconFor(activityIcon(item.kind === 'pdf' ? 'paper' : item.kind))

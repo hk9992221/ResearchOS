@@ -28,6 +28,7 @@ import { useShellStore } from '../../state/shell'
 import { overviewApi, overviewKeys } from './api'
 import { ResumeCard } from '../resume/ResumeCard'
 import { OverviewBoard } from './Widgets'
+import { WritingDialog } from '../writing/WritingDialog'
 import { ConnectionsView, ProvenanceView, type GraphTarget } from './provenance'
 import styles from './overview.module.css'
 
@@ -57,6 +58,7 @@ function ProjectOverview({ pid }: { pid: string }): JSX.Element {
   const setCurrentProjectId = useShellStore((state) => state.setCurrentProjectId)
 
   const [view, setView] = useState<OverviewView>('board')
+  const [writing, setWriting] = useState(false)
   const [target, setTarget] = useState<GraphTarget | null>(null)
   const [refreshing, setRefreshing] = useState<OverviewWidgetKind | null>(null)
   const [widgetErrors, setWidgetErrors] = useState<
@@ -322,11 +324,13 @@ function ProjectOverview({ pid }: { pid: string }): JSX.Element {
                 {t('shell.overview.btn_export')}
               </Button>
             )}
+            <Button variant="secondary" size="sm" onClick={() => setWriting(true)}>{t('writing.title')}</Button>
             <Menu label={t('shell.overview.btn_more')} items={menuItems} />
           </>
         }
       />
 
+      {writing && <WritingDialog projectId={pid} onClose={() => setWriting(false)} />}
       {archived && (
         <Banner tone="warning" title={t('shell.overview.readonly_title')}>
           {t('shell.overview.readonly_message')}

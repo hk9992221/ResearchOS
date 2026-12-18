@@ -20,6 +20,8 @@ import type {
   RunSummary,
   RunView,
   ScanFileEntry,
+  StatisticsRequest,
+  SeriesRequest,
   ScanMetadata,
   ScanPlan,
   ScanResult,
@@ -65,6 +67,8 @@ import {
   type EffectiveScanRules
 } from './rules'
 import { scanDirectory } from './scan'
+import { statistics } from './statistics'
+import { readSeries } from './series'
 import {
   appendSnapshot,
   decodeMetricSet,
@@ -980,6 +984,14 @@ export class ExperimentsService {
   }
 
   /* -------------------------------------------------------------- comparison */
+
+  statistics(input: StatisticsRequest) {
+    return statistics(this.handle().db, input)
+  }
+
+  series(input: SeriesRequest, signal?: AbortSignal) {
+    return readSeries(this.scanPlan({ kind: 'run', id: input.runId }, undefined, signal), input, signal)
+  }
 
   compareMatrix(query: CompareQuery): ComparisonMatrix {
     const handle = this.handle()

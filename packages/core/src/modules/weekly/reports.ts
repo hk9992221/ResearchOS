@@ -3,6 +3,7 @@ import { AppError, AppErrorCode } from '@researchos/shared'
 import { newId } from '../../ids'
 import type { Actor as EventActor } from '../../schema'
 import type { WeeklyContext } from './context'
+import { applyPlan, readApplication } from './plan'
 import { defaultPeriod, validatePeriod } from './period'
 import {
   assertContentSize,
@@ -322,6 +323,7 @@ export function confirm(context: WeeklyContext, input: ConfirmInput): WeeklyRepo
   requireWritable(context.globalDb, context.projectId)
   const settings = readWeeklySettings(context)
   const report = requireReport(context.handle.db, input.reportId, settings.timeZone)
+  if (report.status === 'confirmed' && input.plan && readApplication(context, report.id, input.plan)) return getReport(context, report.id)
   if (report.status !== 'draft') {
     throw new AppError(AppErrorCode.InvalidArgument, '只有草稿可以确认', {
       reason: 'report.not_draft'
@@ -353,6 +355,7 @@ export function confirm(context: WeeklyContext, input: ConfirmInput): WeeklyRepo
     if (current.contentHash !== report.contentHash) {
       throw conflict('报告内容在校验后发生变化，请重新确认', current)
     }
+    const plan = input.plan === undefined ? undefined : applyPlan(context, current, digest, input.plan)
     const outputIds = sectionOutputIds(current)
     if (outputIds.length > 0) {
       if (context.ai === undefined) {
@@ -368,6 +371,7 @@ export function confirm(context: WeeklyContext, input: ConfirmInput): WeeklyRepo
     current.meta = {
       ...current.meta,
       confirmed_hash: contentHash(current.contentMd),
+      ...(plan === undefined ? {} : {plan}),
       checks: buildCheckState(violations, now)
     }
     updateReportRow(context.handle.db, current)

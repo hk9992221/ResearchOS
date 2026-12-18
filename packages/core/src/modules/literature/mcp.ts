@@ -14,6 +14,7 @@ import { appError } from '../../errors'
 import { argsHash } from '../mcp/idempotency'
 import { jobQueued, jobTool, ok, pending, readTool, writeTool, confirmTool } from '../mcp/tools'
 import type { ToolDefinition } from '../mcp/types'
+import { createReviewTools } from './mcp-review'
 import { createLibraryTools, filterFields, paperFilters } from './mcp-library'
 import { confirmationsOf, runtimeOf, serviceOf, submitJob } from './mcp-runtime'
 
@@ -358,6 +359,7 @@ export function createLiteratureTools(): ToolDefinition[] {
     }),
 
     ...createLibraryTools(),
+    ...createReviewTools(),
 
     jobTool({
       name: 'paper_sync_check',
@@ -723,5 +725,23 @@ export const LITERATURE_TOOL_NAMES = [
   'paper_note_update',
   'paper_note_save_body',
   'literature_overview_get',
-  'literature_overview_update'
+  'literature_overview_update',
+  'literature_matrix_get',
+  'literature_matrix_configure',
+  'literature_matrix_save',
+  'literature_matrix_extract',
+  'literature_matrix_freeze',
+  'literature_overview_comparison',
+  'literature_subscription_list',
+  'literature_subscription_results',
+  'literature_subscription_state',
+  'literature_subscription_seen',
+  'literature_subscription_create',
+  'literature_subscription_delete',
+  'literature_subscription_refresh',
+  'paper_pdf_find',
+  'paper_annotation_list',
+  'paper_annotation_create',
+  'paper_annotation_update',
+  'paper_annotation_delete'
 ] as const

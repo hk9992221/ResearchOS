@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
+import { routeHref } from '../../routes'
 
 import type { PluginFrameTheme, PluginHostEvent, PluginInfo } from '@researchos/shared'
 
@@ -21,6 +22,7 @@ import styles from './PluginManagerPage.module.css'
  */
 export function PluginHostPage(): JSX.Element {
   const t = useT()
+  const navigate = useNavigate()
   const params = useParams<{ projectId?: string; pluginId?: string; entry?: string }>()
   const pluginId = params.pluginId ?? ''
   const entry = params.entry ?? ''
@@ -100,9 +102,43 @@ export function PluginHostPage(): JSX.Element {
           entry={plugin.renderer}
           title={contribution.title}
           theme={frameTheme}
-          invoke={(method, methodParams) =>
-            ipc.invoke('plugins.rpc.call', { pluginId, method, params: methodParams })
-          }
+          invoke={async (method, methodParams) => {
+            if (method === 'reader.current') return null
+            if (method === 'reader.open') {
+              const target = methodParams as {
+                projectId?: unknown
+                paperId?: string
+                page?: number
+                annotationId?: string
+              }
+              const id = target?.paperId
+              if (!projectId || target?.projectId !== projectId || typeof id !== 'string' || !id ||
+                  id.length > 128 || !plugin.granted.includes('literature.read')) {
+                throw new Error('Invalid paper')
+              }
+              const paper = await ipc.invoke('plugins.rpc.call', {
+                pluginId,
+                method: 'literature.get',
+                params: { projectId, paperId: id }
+              }) as { linkedAt?: string; filePath?: string; fileState?: string }
+              if (!paper.linkedAt || !paper.filePath || paper.fileState === 'missing') throw new Error('PDF unavailable')
+              const href = routeHref('pdf', { projectId, entityId: id })
+              if (!href) throw new Error('Invalid PDF destination')
+              const query = new URLSearchParams()
+              if (target.page && Number.isSafeInteger(target.page) && target.page > 0) {
+                query.set('page', String(target.page))
+              }
+              if (typeof target.annotationId === 'string') {
+                query.set('annotation', target.annotationId.slice(0, 128))
+              }
+              if (plugin.contributions.inspector?.some((slot) => slot.id.startsWith('pdf.'))) {
+                query.set('reader', plugin.id)
+              }
+              navigate(query.size > 0 ? href + '?' + query.toString() : href)
+              return { opened: true }
+            }
+            return ipc.invoke('plugins.rpc.call', { pluginId, method, params: methodParams })
+          }}
           events={[contextEvent, ...events]}
         />
       </div>

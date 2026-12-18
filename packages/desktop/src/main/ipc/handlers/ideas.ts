@@ -51,6 +51,7 @@ export function registerIdeasHandlers(router: CommandRouter, deps: IdeasHandlerD
       status: request.status,
       rejectionReason: request.rejectionReason,
       note: request.note,
+      decision: request.decision,
       expectedUpdatedAt: request.expectedUpdatedAt,
       actor: 'user'
     })
@@ -102,7 +103,11 @@ export function registerIdeasHandlers(router: CommandRouter, deps: IdeasHandlerD
       ideaId: request.ideaId,
       direction: request.direction,
       content: request.content,
-      source: { type: request.source.type, id: request.source.id },
+      source: request.source,
+      result: request.result,
+      condition: request.condition,
+      comparison: request.comparison,
+      pending: request.pending,
       actor: 'user'
     })
   )
@@ -122,7 +127,7 @@ export function registerIdeasHandlers(router: CommandRouter, deps: IdeasHandlerD
   )
 
   router.registerHandler('ideas.evidence.confirm', validators['ideas.evidence.confirm'], (request) =>
-    service.confirmEvidenceItem(request.projectId, request.evidenceId, 'user')
+    service.confirmEvidenceItem(request.projectId, request.evidenceId, 'user', request.direction)
   )
 
   router.registerHandler('ideas.evidence.discard', validators['ideas.evidence.discard'], (request) =>

@@ -21,6 +21,8 @@ import { jobQueued, jobTool, ok, readTool, runHandler, toolError, writeTool } fr
 import type { HandlerContext, ProgressReporter, ToolDefinition } from '../mcp/types'
 import { invalidInput } from './errors'
 import type { ExperimentsService } from './service'
+import { statisticsSchema, seriesSchema } from '../../validation/experiments'
+import { exportSeries, exportStatistics, statisticsManifest } from './analysis-export'
 
 /** Services-bag key the composition root uses to hand over the runtime. */
 export const EXPERIMENTS_RUNTIME_KEY = 'experiments.runtime'
@@ -323,7 +325,114 @@ const experimentIdSchema = z.string().min(1).describe('实验 ID')
  * 4 `run_*`). Names, categories and annotations are unchanged; every write
  * tool declares `idempotency_key` through `writeTool`/`jobTool` (defect 5).
  */
+
+type ChartPdfPort = (svg: string) => Promise<string>
+
+function chartPdfOf(ctx: HandlerContext): ChartPdfPort {
+  const port = ctx.services['chart.pdf']
+  if (typeof port !== 'function') {
+    throw toolError(AppErrorCode.Unsupported, '当前运行环境不支持 PDF 图表导出')
+  }
+  return port as ChartPdfPort
+}
+
+async function printChart<T>(port: ChartPdfPort, result: { content: string; manifest: T }, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const content = await port(result.content)
+  signal.throwIfAborted()
+  return { format: 'pdf', encoding: 'base64', content, manifest: result.manifest }
+}
+
+const statisticsFields = {
+  project_id: projectIdSchema,
+  experiment_ids: statisticsSchema.shape.experimentIds,
+  versions: statisticsSchema.shape.versions,
+  run_versions: statisticsSchema.shape.runVersions,
+  selected: statisticsSchema.shape.selected,
+  measure: statisticsSchema.shape.measure,
+  metric_indices: statisticsSchema.shape.metricIndices,
+  reviewed: statisticsSchema.shape.reviewed,
+  repeat_note: statisticsSchema.shape.repeatNote
+}
+function statisticsInput(args:z.infer<z.ZodObject<typeof statisticsFields>>) {
+  return statisticsSchema.parse({projectId:args.project_id,experimentIds:args.experiment_ids,
+    versions:args.versions,runVersions:args.run_versions,selected:args.selected,measure:args.measure,
+    metricIndices:args.metric_indices,reviewed:args.reviewed,repeatNote:args.repeat_note})
+}
+const seriesFields = {
+  project_id:projectIdSchema,run_id:seriesSchema.shape.runId,file:seriesSchema.shape.file,
+  x:seriesSchema.shape.x,y:seriesSchema.shape.y,sha256:seriesSchema.shape.sha256
+}
+function seriesInput(args:z.infer<z.ZodObject<typeof seriesFields>>) {
+  return seriesSchema.parse({projectId:args.project_id,runId:args.run_id,file:args.file,x:args.x,y:args.y,sha256:args.sha256})
+}
+
 export const experimentsTools: readonly ToolDefinition[] = [
+  readTool({
+    name:'experiment_statistics',title:'指定快照实验统计',
+    description:'读取选定实验运行及显式快照的分组统计和来源清单。versions 是 Run ID 到快照 ID 的映射，空映射使用最近已确认快照；返回版本和排除理由。',
+    inputSchema:statisticsFields,
+    handler:(ctx,args)=>runHandler(()=>{
+      const input=statisticsInput(args)
+      const report=runtimeOf(ctx).service(projectIdOf(ctx,args)).statistics(input)
+      return ok({...report,manifest:statisticsManifest(report,input)})
+    },ctx.traceId)
+  }),
+  readTool({
+    name:'experiment_statistics_export',title:'实验统计图表与数据导出',
+    description:'使用同一快照统计生成汇总 CSV、原始观测 CSV、SVG/PDF 图形或 JSON 来源清单。可指定基准组、参数轴和图形类型。PDF 返回 base64，不在服务端写文件。',
+    inputSchema:{...statisticsFields,format:z.enum(['csv','raw_csv','svg','pdf','json']),
+      mode:z.enum(['errorBars','scatter','heat']).optional(),x:z.string().optional(),y:z.string().optional(),
+      baseline_id:z.string().optional()},
+    handler: (ctx, args) => runHandler(async () => {
+      const input = statisticsInput(args)
+      const pdf = args.format === 'pdf' ? chartPdfOf(ctx) : undefined
+      const report = runtimeOf(ctx).service(projectIdOf(ctx, args)).statistics(input)
+      const result = exportStatistics(report, input, {
+        format: args.format === 'pdf' ? 'svg' : args.format,
+        mode: args.mode, x: args.x, y: args.y, baselineId: args.baseline_id
+      })
+      return ok(pdf ? await printChart(pdf, result, ctx.signal) : result)
+    },ctx.traceId)
+  }),
+  jobTool({
+    name:'experiment_series',title:'读取运行序列',readOnly:true,
+    description:'读取登记运行目录扫描清单中允许读取的 CSV/TSV 路径及哈希。不提供列名时仅返回表头；提供 x 与 y 时返回分段数值。通过 job get 获取结果，job cancel 取消。',
+    inputSchema:seriesFields,
+    handler:(ctx,args)=>runHandler(async()=>{
+      const input=seriesInput(args)
+      if ((input.x===undefined)!==(input.y===undefined)) throw invalidInput('x 与 y 必须同时提供')
+      const projectId=projectIdOf(ctx,args),runtime=runtimeOf(ctx)
+      const job=await submitJob(ctx,runtime,'experiment_series',projectId,true,args,async({signal,progress})=>{
+        progress(10,'读取运行序列')
+        return runtime.service(projectId).series(input,signal)
+      })
+      return jobQueued({job_id:job.jobId,poll_after_ms:500})
+    },ctx.traceId)
+  }),
+  jobTool({
+    name:'experiment_series_export',title:'运行序列图表与数据导出',readOnly:true,
+    description:'按已登记运行文件及指定哈希生成 CSV、JSON、SVG 或 PDF。使用 job get 获取文件内容及来源清单，通过 job cancel 取消。PDF 内容为 base64。',
+    inputSchema:{...seriesFields,x:z.string().min(1),y:z.string().min(1),sha256:seriesSchema.shape.sha256.unwrap(),
+      format:z.enum(['csv','svg','pdf','json'])},
+    handler:(ctx,args)=>runHandler(async()=>{
+      const input = seriesInput(args)
+      const pdf = args.format === 'pdf' ? chartPdfOf(ctx) : undefined
+      const projectId = projectIdOf(ctx,args), runtime = runtimeOf(ctx)
+      const job=await submitJob(ctx,runtime,'experiment_series_export',projectId,true,args,async({signal,progress})=>{
+        progress(10,'读取运行序列')
+        const series=await runtime.service(projectId).series(input,signal)
+        signal.throwIfAborted()
+        const result = exportSeries(series, {
+          projectId: input.projectId, runId: input.runId, file: input.file, x: args.x, y: args.y
+        }, args.format === 'pdf' ? 'svg' : args.format)
+        if (!pdf) return result
+        progress(90, '生成 PDF 图形')
+        return printChart(pdf, result, signal)
+      })
+      return jobQueued({job_id:job.jobId,poll_after_ms:500})
+    },ctx.traceId)
+  }),
   readTool({
     name: 'experiment_list',
     title: '实验列表',
@@ -843,7 +952,7 @@ export function experimentsToolByName(name: string): ToolDefinition | undefined 
 }
 
 export function assertExperimentsToolCount(): void {
-  if (experimentsTools.length !== 17) {
-    throw new Error(`experiments tools must be 17, got ${experimentsTools.length}`)
+  if (experimentsTools.length !== 21) {
+    throw new Error(`experiments tools must be 21, got ${experimentsTools.length}`)
   }
 }

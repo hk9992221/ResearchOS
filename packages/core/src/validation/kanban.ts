@@ -38,6 +38,7 @@ const patch = z
     deadline: deadline.nullable().optional(),
     weekPlan: weekPlan.nullable().optional(),
     blocked: z.boolean().optional(),
+    blockedInfo: z.strictObject({reason: z.string().max(2000).optional(), nextStep: z.string().max(2000).optional(), reviewDate: deadline.nullable().optional()}).nullable().optional(),
     labels: labels.optional(),
     column: columnName.optional()
   })

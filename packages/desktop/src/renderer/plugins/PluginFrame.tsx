@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { PluginEvent, PluginFrameTheme, PluginHostEvent } from '@researchos/shared'
 
+import { FramePanel } from './FramePanel'
 import styles from './PluginFrame.module.css'
 import { createPluginFrameBridge, pluginFrameUrl, type PluginFrameBridge } from './bridge'
 
@@ -105,17 +106,19 @@ export function PluginFrame({
 
   return (
     <div className={styles.frameHost} data-plugin={pluginId}>
-      {failed && <p className={styles.error}>This plugin panel could not start.</p>}
-      <iframe
-        ref={frameRef}
-        className={styles.frame}
-        title={title ?? `Plugin ${pluginId}`}
-        src={pluginFrameUrl(pluginId, entry)}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        height={height}
-        onLoad={handleLoad}
-      />
+      <FramePanel key={`${pluginId}:${entry}`} title={title ?? pluginId}>
+        {failed && <p className={styles.error}>This plugin panel could not start.</p>}
+        <iframe
+          ref={frameRef}
+          className={styles.frame}
+          title={title ?? `Plugin ${pluginId}`}
+          src={pluginFrameUrl(pluginId, entry)}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          height={height}
+          onLoad={handleLoad}
+        />
+      </FramePanel>
     </div>
   )
 }

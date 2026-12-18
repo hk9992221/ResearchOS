@@ -6,7 +6,6 @@
   "pages.pdf.close_find": "Close search",
   "pages.pdf.create_evidence": "Idea evidence",
   "pages.pdf.create_excerpt": "Paper Note excerpt",
-  "pages.pdf.remove_highlight": "Remove highlight",
   "pages.pdf.create_highlight": "Highlight",
   "pages.pdf.direction_oppose": "Opposes",
   "pages.pdf.direction_support": "Supports",
@@ -20,7 +19,7 @@
   "pages.pdf.evidence_no_ideas": "This project has no ideas yet. Create an idea first.",
   "pages.pdf.evidence_title": "Add evidence to an idea",
   "pages.pdf.excerpt_saved": "Excerpt added to the Paper Note",
-  "pages.pdf.find": "Find on page",
+  "pages.pdf.find": "Find in PDF",
   "pages.pdf.fit_page": "Fit page",
   "pages.pdf.fit_width": "Fit width",
   "pages.pdf.hide_sidebar": "Hide sidebar",
@@ -45,5 +44,13 @@
   "pages.pdf.subtitle": "Select text to highlight it or turn it into a Paper Note excerpt or idea evidence.",
   "pages.pdf.title": "PDF",
   "pages.pdf.zoom_in": "Zoom in",
-  "pages.pdf.zoom_out": "Zoom out"
+  "pages.pdf.zoom_out": "Zoom out",
+  "pages.pdf.find_results": "Results",
+  "pages.pdf.find_progress": "{scanned} / {total} pages scanned",
+  "pages.pdf.find_empty_pages": "{count} pages without searchable text",
+  "pages.pdf.find_no_text": "This PDF has no searchable text.",
+  "pages.pdf.find_failed": "Could not read {count} pages",
+  "pages.pdf.location_expired": "The original location is no longer available.",
+  "pages.pdf.location_candidates": "Choose the matching passage.",
+  "pages.pdf.remove_highlight": "Remove highlight"
 }

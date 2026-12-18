@@ -141,12 +141,13 @@ function startSession(
   const persistCursor = () => {
     window.clearTimeout(cursorTimer)
     if (cursor !== undefined) rememberPosition(root, projectId, { kind: 'note', entityId: noteId, cursor })
+    if (cursor !== undefined && title) rememberWork(root, {kind:'note', projectId, entityId:noteId, title, cursor})
     cursor = undefined
   }
   const detach = registerFlushHandler(async (reason) => {
     persistCursor()
     await writer.flush()
-    if (reason === 'end-session' && writer.pending() !== null) {
+    if ((reason === 'end-session' || reason === 'backup') && writer.pending() !== null) {
       throw new Error(translate('pages.notes.toast_save_fail'))
     }
   })

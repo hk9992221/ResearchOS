@@ -15,6 +15,9 @@ import {
   aiOutlineSchema,
   aiResultsSchema,
   compareSchema,
+  cancelSeriesSchema,
+  seriesSchema,
+  statisticsSchema,
   experimentCreateSchema,
   experimentIdSchema,
   experimentListSchema,
@@ -208,6 +211,19 @@ export function registerExperimentsHandlers(router: CommandRouter, deps: Experim
     serviceFor(request.projectId).gitInfo(request.target)
   )
 
+  router.registerHandler('experiments.statistics', statisticsSchema, input => serviceFor(input.projectId).statistics(input))
+  const activeSeries = new Map<string, AbortController>()
+  router.registerHandler('experiments.series.cancel', cancelSeriesSchema, ({ jobId }) => { activeSeries.get(jobId)?.abort() })
+  router.registerHandler('experiments.series', seriesSchema, async input => {
+    const service = serviceFor(input.projectId)
+    const { jobId } = input
+    if (!jobId) return service.series(input)
+    const token = new AbortController()
+    activeSeries.get(jobId)?.abort()
+    activeSeries.set(jobId, token)
+    try { return await service.series(input, token.signal) }
+    finally { if (activeSeries.get(jobId) === token) activeSeries.delete(jobId) }
+  })
   router.registerHandler('experiments.compare', compareSchema, (request) =>
     serviceFor(request.projectId).compareTable(
       {

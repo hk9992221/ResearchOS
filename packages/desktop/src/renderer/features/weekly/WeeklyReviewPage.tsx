@@ -24,6 +24,7 @@ import {
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { useI18n, useT } from '../../i18n'
 import { routeHref, type RouteFeatureProps } from '../../routes'
+import { CrossProjectSummary } from './CrossProjectSummary'
 import { GenerateDialog } from './GenerateDialog'
 import { weeklyApi, weeklyKeys } from './weekly-api'
 import { formatDay, formatInstant, periodLabel } from './weekly-format'
@@ -53,6 +54,7 @@ export default function WeeklyReviewPage({ projectId: routeProjectId }: RouteFea
   const [showDeleted, setShowDeleted] = useState(false)
   const [page, setPage] = useState(1)
   const [generateOpen, setGenerateOpen] = useState(false)
+  const [summaryOpen, setSummaryOpen] = useState(false)
 
   const preferencesQuery = useQuery({
     queryKey: weeklyKeys.preferences,
@@ -113,17 +115,19 @@ export default function WeeklyReviewPage({ projectId: routeProjectId }: RouteFea
     <Page>
       <PageHeader
         title={t('pages.weekly_review.title')}
-        actions={
+        actions={<>
+          <Button onClick={() => setSummaryOpen(true)}>{t('pages.weekly_review.summary_title')}</Button>
           <Button
             variant="primary"
             onClick={() => setGenerateOpen(true)}
             disabled={archived}
           >
             {t('pages.weekly_review.btn_generate')}
-          </Button>
+          </Button></>
         }
       />
 
+      <CrossProjectSummary open={summaryOpen} onClose={() => setSummaryOpen(false)} />
       {archived && (
         <Banner tone="warning" title={t('pages.weekly_review.archived_title')}>
           {t('pages.weekly_review.archived_message')}

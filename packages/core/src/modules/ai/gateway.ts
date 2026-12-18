@@ -48,6 +48,7 @@ export const DEFAULT_MAX_OUTPUT_TOKENS = 8192
 export const DEFAULT_ATTEMPTS = 3
 
 export interface AiGateway {
+  rerank?(query: string, documents: readonly string[], limit: number, signal?: AbortSignal): Promise<readonly { index: number; score: number }[]>
   /** Resolves `chat_main` (or any chat-capable role) and returns the reply. */
   chat(role: AiRole, request: AiChatCallRequest): Promise<AiChatCallResult>
   /**
@@ -148,6 +149,21 @@ export class Gateway implements AiGateway {
       ((milliseconds, signal) =>
         delay(milliseconds, undefined, signal === undefined ? {} : { signal }))
     this.random = options.random ?? Math.random
+  }
+
+  async rerank(query: string, documents: readonly string[], limit: number, signal?: AbortSignal): Promise<readonly { index: number; score: number }[]> {
+    const resolved = this.roles.resolve('rerank')
+    const key = await this.keyFor(resolved.provider)
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (key) headers.Authorization = 'Bearer ' + key
+    const response = await fetch(resolved.provider.baseUrl + '/rerank', {
+      method: 'POST', headers, signal, redirect: 'error',
+      body: JSON.stringify({ model: resolved.model.modelId, query, documents, top_n: limit })
+    })
+    if (!response.ok) throw new AiError('server_error', 'rerank request failed')
+    const payload = await response.json() as { results?: Array<{ index: number; relevance_score: number }> }
+    if (!Array.isArray(payload.results)) throw new AiError('server_error', 'invalid rerank response')
+    return payload.results.map((row) => ({ index: row.index, score: row.relevance_score }))
   }
 
   async chat(role: AiRole, request: AiChatCallRequest): Promise<AiChatCallResult> {
@@ -419,16 +435,17 @@ export class Gateway implements AiGateway {
       }
     }
 
-    missing.push('rerank')
-    reasons.push('rerank: no rerank protocol is registered')
+    const rerankResolved = this.tryResolve('rerank')
+    const rerank = rerankResolved.error === null && (await this.tryKey(rerankResolved.resolved.provider)).error === null
+    if (!rerank) { missing.push('rerank'); reasons.push('rerank: unavailable') }
 
     const probeEntry = this.probeCache.get('chat_main')
     return {
       available: chat,
       chat,
       embedding: embedding !== null && !missing.includes('embedding'),
-      rerank: false,
-      rerankReason: 'rerank_unavailable',
+      rerank,
+      rerankReason: rerank ? null : 'rerank_unavailable',
       missingRoles: [...new Set(missing)],
       reason: reasons.length === 0 ? null : reasons[0]!,
       chatProfile,

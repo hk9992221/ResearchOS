@@ -5,7 +5,7 @@
  * The PDF URL is the imported copy's file URL.
  */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   GlobalWorkerOptions,
   TextLayer,
@@ -18,6 +18,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { PaperAnnotation, Rect } from '@researchos/shared'
 
 import { PdfFind, type PageSearch } from './PdfFind'
+import { DocumentTextCache } from './document-find'
 import styles from '../paper.module.css'
 
 GlobalWorkerOptions.workerSrc = workerUrl
@@ -32,6 +33,8 @@ export type PdfFit = 'none' | 'width' | 'page'
 
 export interface PdfCanvasProps {
   readonly url: string
+  readonly documentVersion: string
+  readonly fileHash?: string | null
   readonly pageNo: number
   readonly zoom: number
   readonly fit: PdfFit
@@ -39,6 +42,9 @@ export interface PdfCanvasProps {
   readonly focusAnnotation: { id: string } | null
   readonly search: PageSearch | null
   readonly onSearchChange: (search: PageSearch | null) => void
+  readonly onSearchJump: (page: number) => void
+  readonly onCloseSearch: () => void
+  readonly onPageText?: (page: number, text: string) => void
   readonly onPageCount: (count: number) => void
   readonly onScale: (scale: number) => void
   readonly onSelection: (selection: PdfSelection | null) => void
@@ -57,6 +63,8 @@ function isCancelled(error: unknown): boolean {
 
 export default function PdfCanvas({
   url,
+  documentVersion,
+  fileHash,
   pageNo,
   zoom,
   fit,
@@ -64,7 +72,10 @@ export default function PdfCanvas({
   focusAnnotation,
   search,
   onSearchChange,
+  onSearchJump,
+  onCloseSearch,
   onPageCount,
+  onPageText,
   onScale,
   onSelection,
   onError,
@@ -76,11 +87,13 @@ export default function PdfCanvas({
   const pageFrameRef = useRef<HTMLDivElement>(null)
   const versionRef = useRef(0)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
+  const textCache = useMemo(() => doc ? new DocumentTextCache(doc, documentVersion) : null, [doc, documentVersion])
   const [page, setPage] = useState<{ data: PDFPageProxy; number: number } | null>(null)
   const [readyPage, setReadyPage] = useState<{ number: number; element: HTMLElement } | null>(null)
   const [container, setContainer] = useState({ width: 0, height: 0 })
   const [display, setDisplay] = useState({ width: 0, height: 0 })
   const [scale, setScale] = useState(1)
+  const [exactRects, setExactRects] = useState<ReadonlyMap<string, Rect[]>>(new Map())
 
   useEffect(() => {
     let cancelled = false
@@ -231,6 +244,63 @@ export default function PdfCanvas({
   }, [page, pageNo, zoom, fit, container.width, container.height, onError, onRendering, onScale])
 
   useEffect(() => {
+    if (readyPage?.number !== pageNo || !onPageText) return
+    const text = Array.from(readyPage.element.querySelectorAll('span:not(:has(span))'))
+      .map((span) => span.textContent)
+      .join(' ')
+      .replace(/\s+/gu, ' ')
+      .trim()
+    onPageText(pageNo, text.slice(0, 32000))
+  }, [pageNo, readyPage, onPageText])
+
+  // CLI highlights use the same page code-point offsets as Find in PDF.
+  // Derive their exact geometry from the rendered text nodes on every zoom.
+  useLayoutEffect(() => {
+    const frame = pageFrameRef.current
+    const next = new Map<string, Rect[]>()
+    if (!frame || readyPage?.number !== pageNo || !fileHash) {
+      setExactRects(next)
+      return
+    }
+    const bounds = frame.getBoundingClientRect()
+    if (!bounds.width || !bounds.height) {
+      setExactRects(next)
+      return
+    }
+    const walker = document.createTreeWalker(readyPage.element, NodeFilter.SHOW_TEXT)
+    const nodes: Array<{ node: Text; start: number; end: number; characters: string[] }> = []
+    let offset = 0
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const characters = Array.from(node.textContent ?? '')
+      nodes.push({ node: node as Text, start: offset, end: offset + characters.length, characters })
+      offset += characters.length
+    }
+    for (const annotation of annotations) {
+      const locator = annotation.locator
+      if (!locator || locator.fileHash !== fileHash || locator.charStart === undefined || locator.charEnd === undefined) continue
+      const start = locator.charStart
+      const end = locator.charEnd
+      const quote = nodes.flatMap(({ start: from, end: to, characters }) =>
+        to > start && from < end ? characters.slice(Math.max(0, start - from), Math.min(to, end) - from) : []).join('')
+      if (quote !== annotation.quote) continue
+      const rects: Rect[] = []
+      for (const { node, start: from, end: to, characters } of nodes) {
+        if (to <= start || from >= end) continue
+        const range = document.createRange()
+        range.setStart(node, characters.slice(0, Math.max(0, start - from)).join('').length)
+        range.setEnd(node, characters.slice(0, Math.min(to, end) - from).join('').length)
+        for (const rect of Array.from(range.getClientRects())) {
+          if (rect.width <= 0 || rect.height <= 0) continue
+          rects.push({ x: clamp01((rect.left - bounds.left) / bounds.width), y: clamp01((rect.top - bounds.top) / bounds.height),
+            width: clamp01(rect.width / bounds.width), height: clamp01(rect.height / bounds.height) })
+        }
+      }
+      next.set(annotation.id, rects)
+    }
+    setExactRects(next)
+  }, [annotations, fileHash, pageNo, readyPage, display.width, display.height])
+
+  useEffect(() => {
     if (focusAnnotation === null || readyPage?.number !== pageNo) return
     const frame = pageFrameRef.current
     if (frame === null) return
@@ -246,7 +316,7 @@ export default function PdfCanvas({
       window.clearTimeout(timer)
       clear()
     }
-  }, [focusAnnotation, annotations, pageNo, readyPage])
+  }, [focusAnnotation, annotations, pageNo, readyPage, exactRects])
 
   const captureSelection = useCallback((): void => {
     const frame = pageFrameRef.current
@@ -304,8 +374,11 @@ export default function PdfCanvas({
     <>
     {search !== null && (
       <PdfFind
-        key={pageNo}
         search={search}
+        cache={textCache}
+        pageNo={pageNo}
+        onJump={onSearchJump}
+        onClose={onCloseSearch}
         onChange={onSearchChange}
         layer={readyPage?.number === pageNo ? readyPage : null}
       />
@@ -317,7 +390,7 @@ export default function PdfCanvas({
           <div className={styles.highlightLayer} aria-hidden="true">
             {annotations.map((annotation) => (
               <div key={annotation.id}>
-                {annotation.rects.map((rect, index) => (
+                {(annotation.locator?.fileHash ? exactRects.get(annotation.id) ?? [] : annotation.rects).map((rect, index) => (
                   <span
                     key={`${annotation.id}-${index}`}
                     data-annotation-id={annotation.id}

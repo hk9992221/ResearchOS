@@ -3,6 +3,7 @@ import { closeSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { CliError, LocalClient, type Data } from './client'
 import { argumentsFor, commandName, help, overview, parseFlags, toolName } from './commands'
+import { runWriting } from './writing'
 
 function projectFields(result: Data, fields: string[]): Data {
   const select = (item: Data) => Object.fromEntries(fields.filter((f) => Object.hasOwn(item, f)).map((f) => [f, item[f]]))
@@ -32,10 +33,46 @@ function tree(rows: Data[]) {
   return lines.join('\n')
 }
 
+function chartBody(payload: Data): string | Buffer | undefined {
+  if (typeof payload.content !== 'string') return
+  if (payload.format !== 'pdf') return payload.content
+  const pdf = Buffer.from(payload.content, 'base64')
+  if (payload.encoding !== 'base64' || !pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+    throw new CliError('未收到有效的 PDF 数据', 'INVALID_EXPORT')
+  }
+  return pdf
+}
+
+function exportBody(name: string, result: Data): string | Buffer | undefined {
+  if (name === 'paper_export_bibtex' && typeof result.bibtex === 'string') return result.bibtex
+  if (name === 'project_provenance' && typeof result.markdown === 'string') return result.markdown
+  if (name === 'experiment_compare_table' && typeof result.table === 'string') return result.table
+  if (name === 'experiment_statistics_export') return chartBody(result)
+  if (name === 'job_get' && result.tool === 'experiment_series_export') {
+    const payload = result.result as Data | undefined
+    if (payload) return chartBody(payload)
+  }
+  return undefined
+}
+
+async function waitForSeries(connection: LocalClient, jobId: string): Promise<Data> {
+  const until = Date.now() + 120000
+  while (Date.now() < until) {
+    const job = await connection.call('job_get', { job_id: jobId })
+    if (job.state === 'succeeded') return job
+    if (job.state === 'failed' || job.state === 'cancelled') {
+      throw new CliError(String((job.error as Data)?.message ?? job.state) + ' · ' + jobId, 'JOB_FAILED')
+    }
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  throw new CliError('请继续查询 job get --job-id ' + jobId, 'JOB_PENDING')
+}
+
 export async function runCli(argv: string[]): Promise<string> {
   const flags = parseFlags(argv)
   const { parts, json, fields, out } = flags
   if (!parts.length || parts[0] === 'help') return overview
+  if (parts[0] === 'writing') return runWriting(flags)
   const connection = new LocalClient(flags.port)
   await connection.connect()
   const tools = await connection.tools()
@@ -48,6 +85,9 @@ export async function runCli(argv: string[]): Promise<string> {
   if (list || (!tool && parts.length === 1 && parts[0] !== 'call')) {
     const matches = tools.filter(({ name }) => !prefix || name.startsWith(prefix) || commandName(name).startsWith(prefix))
     if (!matches.length) throw new CliError('无可用工具，请检查命令名和访问模式')
+    if (list && flags.options.has('schemas')) {
+      return JSON.stringify({ tools: matches.map(t => ({ ...t, command: commandName(t.name) })) })
+    }
     return json ? JSON.stringify({ tools: matches.map((t) => t.name) })
       : matches.map((t) => list ? t.name : commandName(t.name)).join('\n')
   }
@@ -61,18 +101,27 @@ export async function runCli(argv: string[]): Promise<string> {
   const fd = path ? openSync(path, 'wx', 0o600) : undefined
   let written = false
   try {
-    const result = await connection.call(tool.name, args)
+    let result = await connection.call(tool.name, args)
+    let outputTool = tool.name
+    if (fd !== undefined && tool.name === 'experiment_series_export' && typeof result.job_id === 'string') {
+      result = await waitForSeries(connection, result.job_id)
+      outputTool = 'job_get'
+    }
     const data = fields ? projectFields(result, fields) : result
     if (key !== undefined) data.idempotency_key = key
     const bib = tool.name === 'paper_export_bibtex' && typeof result.bibtex === 'string'
+    const body = fields && !bib ? undefined : exportBody(outputTool, result)
     if (fd !== undefined) {
       if (bib && result.count === 0) throw new CliError('没有匹配的文献，未生成文件', 'EMPTY_EXPORT')
-      writeFileSync(fd, bib ? String(result.bibtex) : JSON.stringify(data), 'utf8')
+      if (outputTool === 'job_get' && result.tool === 'experiment_series_export' && !fields && body === undefined) {
+        throw new CliError('序列导出尚未成功，当前状态 ' + result.state, 'JOB_NOT_READY')
+      }
+      writeFileSync(fd, body ?? JSON.stringify(data), 'utf8')
       written = true
-      return JSON.stringify({ path, count: result.count ?? (Array.isArray(data.items) ? data.items.length : undefined),
+      return JSON.stringify({ path, job_id: result.job_id, count: result.count ?? (Array.isArray(data.items) ? data.items.length : undefined),
         incomplete: result.incomplete, next_cursor: result.next_cursor })
     }
-    if (!json && !fields && bib) return String(result.bibtex)
+    if (!json && !fields && typeof body === 'string') return body
     if (!json && !fields && tool.name === 'paper_folder_list') return tree(result.folders as Data[])
     return JSON.stringify(data, null, json ? undefined : 2)
   } catch (error) {

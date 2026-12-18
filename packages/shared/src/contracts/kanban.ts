@@ -1,4 +1,4 @@
-import type { EntityType, RelationType, Task, TaskPriority } from '../entities'
+import type { EntityType, RelationType, Task, TaskPriority, TaskBlockInfo } from '../entities'
 import { TASK_PRIORITIES } from '../entities'
 import type { EntityId, IsoDateTime } from '../types/common'
 
@@ -47,6 +47,7 @@ export interface TaskSummary {
   priority: TaskPriority
   deadline: string | null
   blocked: boolean
+  blockedInfo?: TaskBlockInfo
   labels: string[]
   weekPlan: string | null
   sortOrder: number
@@ -138,6 +139,7 @@ export interface TaskPatch {
   deadline?: string | null
   weekPlan?: string | null
   blocked?: boolean
+  blockedInfo?: TaskBlockInfo | null
   labels?: string[]
   column?: string
 }

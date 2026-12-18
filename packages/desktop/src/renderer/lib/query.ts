@@ -176,7 +176,7 @@ const ENTITY_QUERY_ROOTS: Readonly<Record<string, readonly string[]>> = {
   experiment: ['experiments', 'project'],
   run: ['experiments', 'project'],
   snapshot: ['experiments'],
-  task: ['kanban', 'project'],
+  task: ['kanban', 'project', 'projects'],
   weekly_report: ['weekly', 'project'],
   // A relation edit changes the relation lists of both endpoints; the safest
   // project-scoped answer is every module that renders relations.
@@ -205,7 +205,7 @@ export function createQueryClient(): QueryClient {
 
 /* ------------------------------------------------------------ flush hooks */
 
-export type FlushReason = 'close' | 'switch-workspace' | 'end-session'
+export type FlushReason = 'close' | 'switch-workspace' | 'backup' | 'end-session'
 export type FlushHandler = (reason: FlushReason) => void | Promise<void>
 
 const flushHandlers = new Set<FlushHandler>()
@@ -321,12 +321,15 @@ export function wireAppEvents(client: QueryClient, source: AppEventSource = ipc)
   detach.push(
     source.on('app.flush', (event) => {
       void (async () => {
+        let failed = false
         try {
           await flushEditors(event.reason)
+        } catch {
+          failed = true
         } finally {
           // Acknowledge the close handshake after every editor save settled.
           try {
-            await ipc.invoke('app.flush', { reason: event.reason })
+            await ipc.invoke('app.flush', { reason: event.reason, ...(event.reason === 'backup' ? { requestId: event.requestId, failed } : {}) })
           } catch {
             // The window is closing; the main timeout is the backstop.
           }

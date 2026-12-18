@@ -1,0 +1,7 @@
+# 搜索与索引
+
+- `researchos search --scope project --project P --query "type:paper year:2024 graph" --sources '["paper_fulltext"]' --authors '["Smith"]' --limit 20 --json` 支持条件前缀 type、year、updated（如 30d）；可加 `--year-min`、`--year-max`、`--updated-after`（UTC 毫秒时间戳）、`--paper-ids`、`--kinds`、`--offset` 和 `--parse-conditions false`。独立筛选优先于同类前缀。
+- 结果包含完整片段、高亮、定位、目标、归档和删除状态及项目名称、阶段耗时、index_epoch；CLI 调用方可保存返回状态并在 index_epoch 改变后重查。
+- `researchos search index-status --scope project --project P --json` 查询索引进度、降级和作业状态。加 `--job-id I` 可查询指定索引作业。 `researchos search reindex --scope project --project P` 返回后台作业 ID，通过 `researchos job get --job-id J --json` 等待，`researchos job cancel --job-id J` 请求取消。若从 index-status 获得索引自身 ID，可用读写模式 `researchos search index-cancel --scope project --project P --job-id I --key K` 取消。
+- `researchos search policy-get --json` 查看已授权策略。 `researchos search policy-set --strategy hybrid --key K` 会进入桌面确认队列；只有桌面确认后才能更改工作区策略。默认 keyword。请求的 strategy 或 rerank force 不会扩大工作区授权的模型阶段。支持 keyword、hybrid、decision、rerank、rerank_decision 策略及 auto、off、force 重排模式。策略改变可能触发索引模型处理，任何非关键词策略均可能向配置模型发送检索词与文档片段。CLI 不返回模型密钥。
+- `researchos search preferences-get --json` 查看工作区搜索收藏、历史、记录开关。用 `researchos search preferences-update --action save --entry '{"query":"graph","scope":"project","projectId":"P"}' --key K` 收藏。使用 history_enabled 和 `--enabled true` 明确授权记录历史，随后 action=remember 可用同样 entry 写入。action=clear_history 或 clear_saved 清除对应列表。历史默认关闭；CLI 搜索不会自动记录。桌面与 CLI 共用此工作区偏好。

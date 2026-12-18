@@ -126,6 +126,7 @@ export function registerProjectHandlers(router: CommandRouter, deps: ProjectHand
     })
   )
 
+  router.registerHandler('project.dashboardTasks', projectValidators['project.dashboardTasks'], request => deps.dashboard.tasks(request))
   router.registerHandler('project.dashboard', projectValidators['project.dashboard'], (request) =>
     deps.dashboard.load({ refresh: request.refresh === true })
   )

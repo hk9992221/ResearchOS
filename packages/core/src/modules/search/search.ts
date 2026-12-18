@@ -1,3 +1,5 @@
+import { rankScores } from './ranking-policy'
+import { sanitizeModelText } from './model-text'
 import { AppErrorCode, appError } from '../../errors'
 import { KeywordIndex, VectorIndex, type ChunkHit } from '../../index-store'
 import type { SearchEngine } from './engine'
@@ -10,7 +12,7 @@ import {
   resolveDocFilter,
   type SearchTarget
 } from './filters'
-import { buildSnippet, containsPhrases, normalizeQuery, retrievalText, type NormalizedQuery } from './query'
+import { buildSnippet, containsPhrases, MAX_QUERY_RUNES, normalizeQuery, retrievalText, type NormalizedQuery } from './query'
 import { jumpTargetFor } from './target'
 import { foldRunes, truncateRunes } from './chunk'
 import {
@@ -114,12 +116,24 @@ export async function runSearch(engine: SearchEngine, request: SearchRequest): P
   }
 
   const degraded = new Set<DegradeReason>()
-  let partial = false
+  let partial = request.scope.kind === 'global' && targets.length < engine.projectIds().length + 1
+  if (partial) degraded.add('index_stale')
+  for (const target of targets) {
+    try {
+      const table = target.partition === 'global' ? 'paper_index_dirty' : 'index_dirty'
+      if (target.db.prepare(`SELECT EXISTS(SELECT 1 FROM ${table}) OR EXISTS(SELECT 1 FROM search_pending)`).pluck().get()) {
+        partial = true
+        degraded.add('index_stale')
+      }
+    } catch { partial = true; degraded.add('index_stale') }
+  }
   const budgetDeadline = started + engine.cfg.globalBudgetMs
-  const profile = await engine.profile()
+  const configuredStrategy = engine.strategy()
+  const strategy = configuredStrategy === 'keyword' ? 'keyword' : request.strategy ?? configuredStrategy
+  const profile = strategy === 'keyword' ? null : await engine.profile()
   let embedding: number[] | null = null
   if (profile === null) {
-    degraded.add('vector_unavailable')
+    if (strategy !== 'keyword') degraded.add('vector_unavailable')
   } else {
     embedding = await queryEmbedding(engine, normalized, profile, degraded)
   }
@@ -140,6 +154,7 @@ export async function runSearch(engine: SearchEngine, request: SearchRequest): P
     if (recall.error !== undefined) {
       if (request.scope.kind === 'project') throw recall.error
       partial = true
+      degraded.add('index_stale')
       engine.cfg.logger?.warn('search: project recall failed', {
         projectId: targets[index]?.projectId ?? '',
         error: recall.error.message
@@ -199,14 +214,18 @@ export async function runSearch(engine: SearchEngine, request: SearchRequest): P
   const fusionMs = Date.now() - fusionStart
 
   const rerankStart = Date.now()
-  if (mode !== 'off' && merged.length > 0) {
-    if (engine.cfg.rerank === undefined) {
-      if (mode === 'force') degraded.add('rerank_unavailable')
-    } else {
-      const reason = await rerank(engine, normalized.raw, merged, mode)
+  if (mode !== 'off' && merged.length > 0 && strategy !== 'keyword') {
+    const cacheKey = JSON.stringify([request.scope, request.filters, normalized.raw, engine.indexEpoch(targets), engine.cfg.rankingModelKey?.(), strategy, merged.map(sortedKey)])
+    const dedicated = strategy === 'rerank' || strategy === 'rerank_decision' || mode === 'force'
+    if (dedicated) {
+      const reason = await rerank(engine, normalized.raw, merged, engine.cfg.rerank, Math.min(engine.cfg.rerankTimeoutMs, Math.max(1, budgetDeadline - Date.now())), cacheKey + '/rerank')
       if (reason !== null) degraded.add(reason)
     }
-  }
+    if (strategy === 'decision' || strategy === 'rerank_decision') {
+      const reason = await rerank(engine, normalized.raw, merged, engine.cfg.decision, Math.min(engine.cfg.decisionTimeoutMs, Math.max(1, budgetDeadline - Date.now())), cacheKey + '/decision')
+      if (reason !== null) degraded.add(reason)
+    }
+  } else if (mode === 'force') degraded.add('rerank_unavailable')
   const rerankMs = Date.now() - rerankStart
 
   const epoch = engine.indexEpoch(targets)
@@ -218,6 +237,8 @@ export async function runSearch(engine: SearchEngine, request: SearchRequest): P
       hits.push(await assembleResult(engine, item, normalized.terms))
     } catch (error) {
       if (request.scope.kind === 'project') throw error
+      partial = true
+      degraded.add('index_stale')
       engine.cfg.logger?.warn('search: result assembly failed', { error: String(error) })
     }
   }
@@ -225,7 +246,7 @@ export async function runSearch(engine: SearchEngine, request: SearchRequest): P
   return {
     hits,
     total,
-    hasMore: offset + hits.length < total,
+    hasMore: offset + limit < total,
     partial,
     degraded: [...degraded],
     tookMs: Date.now() - started,
@@ -362,8 +383,8 @@ async function queryEmbedding(
   const controller = new AbortController()
   try {
     const vectors = await withTimeout(
-      port.embed([retrievalText(normalized)], controller.signal),
-      engine.cfg.rerankTimeoutMs,
+      port.embed([sanitizeModelText(retrievalText(normalizeQuery(truncateRunes(sanitizeModelText(normalized.raw), MAX_QUERY_RUNES))))], controller.signal),
+      engine.cfg.queryEmbeddingTimeoutMs,
       controller
     )
     const vector = vectors[0]
@@ -566,32 +587,29 @@ function rerankText(merged: MergedResult): string {
       count += 1
     }
   }
-  return parts.join('\n')
+  return truncateRunes(sanitizeModelText(parts.join('\n')), 600)
 }
 
 async function rerank(
   engine: SearchEngine,
   query: string,
   merged: MergedResult[],
-  mode: RerankMode
+  port: import('./types').RerankPort | undefined,
+  timeout: number,
+  cacheKey: string
 ): Promise<DegradeReason | null> {
-  const port = engine.cfg.rerank
-  if (port === undefined) return mode === 'force' ? 'rerank_unavailable' : null
+  if (!port) return 'rerank_unavailable'
   const count = Math.min(engine.cfg.rerankTopN, merged.length)
   if (count === 0) return null
   const documents = merged.slice(0, count).map(rerankText)
   const controller = new AbortController()
   try {
-    const hits = await withTimeout(
-      port.rerank(query, documents, count, controller.signal),
-      engine.cfg.rerankTimeoutMs,
-      controller
+    const hits = engine.rankingCache.get(cacheKey) ?? await withTimeout(
+      port.rerank(sanitizeModelText(query), documents, count, controller.signal), timeout, controller
     )
-    if (hits.length === 0) return 'rerank_unavailable'
-    const scores = new Map<number, number>()
-    for (const hit of hits) {
-      if (hit.index >= 0 && hit.index < count) scores.set(hit.index, hit.score)
-    }
+    const scores = rankScores(hits, count)
+    if (engine.rankingCache.size >= 64) engine.rankingCache.clear()
+    engine.rankingCache.set(cacheKey, hits)
     const head = merged.slice(0, count)
     for (const [index, item] of head.entries()) {
       const score = scores.get(index)
@@ -602,7 +620,7 @@ async function rerank(
       const rightScore = right.rerank
       if (leftScore !== null && rightScore !== null) {
         if (leftScore !== rightScore) return rightScore - leftScore
-        return right.score - left.score
+        return 0
       }
       if (leftScore !== null) return -1
       if (rightScore !== null) return 1
@@ -668,7 +686,7 @@ async function assembleResult(engine: SearchEngine, merged: MergedResult, terms:
   const target = await jumpTargetFor(engine, primary.target, {
     entityType: primary.meta.entityType as EntityType,
     entityId: primary.meta.entityId,
-    projectId: primary.target.projectId,
+    projectId: primary.target.key.startsWith('global:') ? primary.target.key.slice(7) : primary.target.projectId,
     source: primary.meta.source as SourceType,
     locator
   })
@@ -677,8 +695,8 @@ async function assembleResult(engine: SearchEngine, merged: MergedResult, terms:
     source: primary.meta.source as SourceType,
     entityType: primary.meta.entityType as EntityType,
     entityId: primary.meta.entityId,
-    projectId: primary.target.projectId,
-    projectName: primary.target.name,
+    projectId: target.projectId,
+    projectName: primary.target.name || (target.projectId ? String(engine.workspace.global.db.prepare('SELECT name FROM projects WHERE id = ?').pluck().get(target.projectId) ?? '') : ''),
     archived: primary.target.archived,
     deleted,
     title,
@@ -708,6 +726,7 @@ async function browse(
 ): Promise<SearchResponse> {
   const rows: BrowseRow[] = []
   let total = 0
+  let partial = request.scope.kind === 'global' && targets.length < engine.projectIds().length + 1
   const need = offset + limit
   for (const target of targets) {
     let filter: DocFilter
@@ -715,6 +734,7 @@ async function browse(
       filter = resolveDocFilter(target, request.filters ?? {}, request.includeDeleted === true, engine.workspace.global.db)
     } catch (error) {
       if (request.scope.kind === 'project') throw error
+      partial = true
       continue
     }
     if (filter.restricted && (filter.allowed ?? []).length === 0) continue
@@ -808,9 +828,9 @@ async function browse(
   return {
     hits,
     total,
-    hasMore: offset + hits.length < total,
-    partial: false,
-    degraded: [],
+    hasMore: offset + limit < total,
+    partial,
+    degraded: partial ? ['index_stale'] : [],
     tookMs: Date.now() - started,
     timings: { normalize: normalizeMs, total: Date.now() - started },
     indexEpoch: epoch

@@ -121,7 +121,8 @@ export const weeklyReportsConfirmSchema = z
     projectId,
     reportId,
     ackFingerprints: z.array(z.string().min(1).max(128)).max(200).optional(),
-    ackNotes: z.record(z.string().min(1).max(128), z.string().max(2000)).optional()
+    ackNotes: z.record(z.string().min(1).max(128), z.string().max(2000)).optional(),
+    plan: z.strictObject({expectedUpdatedAt:z.string().min(1).max(64), expectedHash:z.string().min(1).max(128), targetWeek:z.string().regex(/^\d{4}-W\d{2}$/), carryOver:z.array(z.strictObject({taskId:z.uuidv7(), expectedUpdatedAt:z.string().min(1).max(64)})).max(1000), newTasks:z.array(z.strictObject({clientId:z.string().min(1).max(64), title:z.string().trim().min(1).max(200)})).max(100).optional()}).optional()
   })
   .strict()
 

@@ -79,16 +79,20 @@ const createSchema = z.strictObject({
   description: descriptionSchema.optional()
 })
 
+const verificationPlanSchema = z.strictObject({ support: z.string().max(2000), oppose: z.string().max(2000), boundary: z.string().max(2000) })
+
 const updateSchema = z.strictObject({
   ...projectId,
   ideaId: idSchema,
   patch: z
-    .strictObject({ title: titleSchema.optional(), description: descriptionSchema.optional() })
-    .refine((patch) => patch.title !== undefined || patch.description !== undefined, {
+    .strictObject({ title: titleSchema.optional(), description: descriptionSchema.optional(), verificationPlan: verificationPlanSchema.optional() })
+    .refine((patch) => patch.title !== undefined || patch.description !== undefined || patch.verificationPlan !== undefined, {
       message: 'patch must change title or description'
     }),
   expectedUpdatedAt: timestampSchema.optional()
 })
+
+const decisionSchema = z.strictObject({ evidenceIds: z.array(idSchema).max(200), includeVerificationPlan: z.boolean().optional(), alternatives: z.string().max(2000).optional(), reviewCondition: z.string().max(2000).optional() })
 
 const changeStatusSchema = z.strictObject({
   ...projectId,
@@ -96,6 +100,7 @@ const changeStatusSchema = z.strictObject({
   status: ideaStatusSchema,
   rejectionReason: rejectionReasonSchema.optional(),
   note: z.string().max(2_000).optional(),
+  decision: decisionSchema.optional(),
   expectedUpdatedAt: timestampSchema.optional()
 })
 
@@ -134,7 +139,11 @@ const evidenceCreateSchema = z.strictObject({
     type: evidenceSourceTypeSchema,
     id: idSchema,
     locator: locatorSchema
-  })
+  }),
+  condition: z.string().max(2000).optional(),
+  comparison: z.strictObject({ runId: idSchema, basis: z.string().trim().min(1).max(2000) }).optional(),
+  pending: z.boolean().optional(),
+  result: z.strictObject({ snapshotId: idSchema, metricKey: z.string().max(500).optional(), metricIndex: z.number().int().nonnegative().optional(), sourceVersion: timestampSchema, value: z.number().optional(), unit: z.string().max(200).optional() }).optional()
 })
 
 const evidenceUpdateSchema = z.strictObject({
@@ -149,7 +158,7 @@ const evidenceUpdateSchema = z.strictObject({
 })
 
 const evidenceIdSchema = z.strictObject({ ...projectId, evidenceId: idSchema })
-const evidenceConfirmSchema = z.strictObject({ ...projectId, evidenceId: idSchema })
+const evidenceConfirmSchema = z.strictObject({ ...projectId, evidenceId: idSchema, direction: evidenceDirectionSchema.optional() })
 const evidenceDiscardSchema = z.strictObject({
   ...projectId,
   ideaId: idSchema,

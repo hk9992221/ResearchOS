@@ -47,6 +47,8 @@ export interface ZoteroItemsRequest {
 }
 
 export const literatureApi = {
+  comparison: (input: LiteratureCommands['literature.overview.comparison']['req']) =>
+    ipc.invoke('literature.overview.comparison', input),
   matrix: (input: LiteratureCommands['literature.matrix.get']['req']) =>
     ipc.invoke('literature.matrix.get', input),
   configureMatrix: (input: LiteratureCommands['literature.matrix.configure']['req']) =>
@@ -79,6 +81,9 @@ export const literatureApi = {
     ipc.invoke('literature.library.updateEntry', { projectId, paperId, entry }),
   discover: (kind: DiscoveryKind, value: string) =>
     ipc.invoke('literature.library.discover', { kind, value }),
+  subscriptionResults: (projectId: string) => ipc.invoke('literature.library.subscriptionResults', { projectId }),
+  subscriptionState: (input: LiteratureCommands['literature.library.subscriptionState']['req']) => ipc.invoke('literature.library.subscriptionState', input),
+  subscriptionSeen: (projectId: string, batch: number) => ipc.invoke('literature.library.subscriptionSeen', { projectId, batch }),
   subscriptions: (projectId: string) =>
     ipc.invoke('literature.library.subscriptions', { projectId }),
   subscribe: (projectId: string, kind: SubscriptionKind, value: string) =>

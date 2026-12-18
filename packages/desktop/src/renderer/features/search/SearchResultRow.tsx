@@ -5,6 +5,7 @@ import { iconFor, type IconName } from '../../app/icons'
 import styles from '../../app/CommandPalette.module.css'
 
 export interface SearchResultRowProps {
+  readonly as?: 'li' | 'div'
   readonly hit: SearchHitView
   readonly selected: boolean
   readonly id: string
@@ -22,6 +23,7 @@ const KIND_ICON: Record<string, IconName> = {
 
 /** One search hit: type, title, snippet, project and the jump locator. */
 export function SearchResultRow({
+  as: Row = 'li',
   hit,
   selected,
   id,
@@ -38,7 +40,7 @@ export function SearchResultRow({
         : ''
 
   return (
-    <li
+    <Row
       id={id}
       role="option"
       aria-selected={selected}
@@ -56,6 +58,6 @@ export function SearchResultRow({
         {locator === '' ? '' : ` · ${locator}`}
         {hit.archived ? ` · ${t('shell.search.archived')}` : ''}
       </span>
-    </li>
+    </Row>
   )
 }

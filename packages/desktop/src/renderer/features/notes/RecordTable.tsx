@@ -263,7 +263,7 @@ export function RecordTable({
             {rows.map((row) => {
               const record = row.original
               return (
-                <tr key={record.id} className={styles.recordRow}>
+                <tr key={record.id} id={'record-' + record.id} className={styles.recordRow}>
                   <td className={styles.td}>
                     {record.noteId === null ? (
                       <span>—</span>

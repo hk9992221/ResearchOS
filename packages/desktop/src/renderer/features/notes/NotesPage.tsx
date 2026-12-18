@@ -15,6 +15,7 @@ import {
   Page,
   PageHeader,
   Skeleton,
+  SelectField,
   Tabs,
   TextInput,
   type TabItem
@@ -27,6 +28,8 @@ import { routeHref } from '../../routes'
 import { DatabaseView } from './DatabaseView'
 import { notesApi } from './notes-api'
 import { formatRelative } from './format'
+import { initialLecture, lectureInfo, noteTemplate, type NoteTemplate } from './note-templates'
+import { LectureFields } from './LectureFields'
 import styles from './notes.module.css'
 
 type NotesTab = NoteKind | 'databases'
@@ -83,6 +86,12 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
   const [createOpen, setCreateOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [template, setTemplate] = useState<NoteTemplate>('blank')
+  const [lecture, setLecture] = useState(initialLecture)
+  const [lecturesOnly, setLecturesOnly] = useState(false)
+  const [course, setCourse] = useState('')
+  const [date, setDate] = useState('')
+  const [review, setReview] = useState('all')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<unknown>(null)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
@@ -98,9 +107,11 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
       kind,
       q: search.trim() === '' ? undefined : search.trim(),
       tags: tags.length === 0 ? undefined : [...tags],
+      lecture: kind === 'scratchpad' && lecturesOnly ? { course: course.trim() || undefined, date: date || undefined,
+        reviewed: review === 'all' ? undefined : review === 'done' } : undefined,
       limit: 500
     }),
-    [kind, search, tags]
+    [kind, search, tags, lecturesOnly, course, date, review]
   )
 
   const listQuery = useQuery({
@@ -145,18 +156,22 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
   }
 
   const createNote = async (): Promise<void> => {
-    if (title.trim() === '') return
+    if (title.trim() === '' || (template === 'lecture' && (!lecture.course.trim() || !lecture.session.trim() || !lecture.date))) return
     setBusy(true)
     setActionError(null)
     try {
       const note = await notesApi.create(projectId, {
         title: title.trim(),
         description: description.trim() === '' ? undefined : description.trim(),
-        kind
+        kind,
+        bodyMd: noteTemplate(kind === 'scratchpad' ? template : 'blank', t, { ...lecture, topic: lecture.topic || title.trim() }),
+        lecture: kind === 'scratchpad' && template === 'lecture' ? { ...lecture, topic: lecture.topic || title.trim() } : undefined
       })
       setCreateOpen(false)
       setTitle('')
       setDescription('')
+      setTemplate('blank')
+      setLecture(initialLecture())
       await refreshNotes()
       openNote(note.id)
     } catch (error) {
@@ -214,7 +229,7 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
               variant="primary"
               icon={iconFor('plus')}
               disabled={archived}
-              onClick={() => setCreateOpen(true)}
+              onClick={() => { setTemplate('blank'); setLecture(initialLecture()); setCreateOpen(true) }}
             >
               {t('pages.notes.btn_create')}
             </Button>
@@ -258,7 +273,7 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
       />
 
       {tab === 'databases' ? (
-        <DatabaseView projectId={projectId} archived={archived} />
+        <DatabaseView projectId={projectId} archived={archived} initialDatabase={searchParams.get('database')} initialRecord={searchParams.get('record')} />
       ) : (
         <>
           <div className={styles.filters}>
@@ -269,6 +284,14 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
               value={search}
               onChange={setSearch}
             />
+            {kind === 'scratchpad' && <>
+              <label><input type="checkbox" checked={lecturesOnly} onChange={event => setLecturesOnly(event.target.checked)} />{t('lecture.template_lecture')}</label>
+              {lecturesOnly && <>
+                <TextInput label={t('lecture.course')} value={course} onChange={setCourse} />
+                <TextInput type="date" label={t('lecture.date')} value={date} onChange={setDate} />
+                <SelectField label={t('lecture.reviewed')} value={review} options={['all', 'pending', 'done'].map(value => ({ value, label: t('lecture.review_' + value) }))} onChange={setReview} />
+              </>}
+            </>}
             {tagsQuery.isError && (
               <span className={styles.warnText}>{t('pages.notes.banner_problem')}</span>
             )}
@@ -331,7 +354,7 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
                       <span className={styles.noteDescription}>{note.description}</span>
                     )}
                     <span className={styles.noteMeta}>
-                      <span>{t(noteKindLabel(note.kind))}</span>
+                      <span>{lectureInfo(note) ? lectureInfo(note)!.course + ' · ' + lectureInfo(note)!.session : t(noteKindLabel(note.kind))}</span>
                       <span>{formatRelative(t, note.updatedAt)}</span>
                       {note.fileState === 'missing' && (
                         <span className={styles.warnText}>{t('pages.notes.missing_title')}</span>
@@ -363,13 +386,17 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
             <Button
               variant="primary"
               onClick={() => void createNote()}
-              disabled={busy || title.trim() === ''}
+              disabled={busy || title.trim() === '' || (template === 'lecture' && (!lecture.course.trim() || !lecture.session.trim() || !lecture.date))}
             >
               {t('pages.notes.dialog_create')}
             </Button>
           </>
         }
       >
+        {kind === 'scratchpad' && <SelectField label={t('lecture.template')} value={template}
+          options={['blank', 'lecture', 'meeting', 'reading', 'experiment'].map(value => ({ value, label: t('lecture.template_' + value) }))}
+          onChange={value => setTemplate(value as NoteTemplate)} />}
+        {kind === 'scratchpad' && template === 'lecture' && <LectureFields projectId={projectId} value={lecture} onChange={setLecture} />}
         <TextInput
           label={t('pages.notes.field_title')}
           value={title}

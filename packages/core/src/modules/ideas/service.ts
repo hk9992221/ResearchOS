@@ -65,6 +65,7 @@ import {
 } from './text'
 import { IDEA_LIMITS, runeCount } from './limits'
 import { DatabaseSourceResolver } from './sources'
+import { decodeMetricSet } from '../experiments/store'
 import {
   PROMPT_VERSION,
   SKILL_NAME,
@@ -238,7 +239,7 @@ export class IdeasService {
       if (description !== undefined && runeCount(description) > IDEA_LIMITS.descriptionRunes) {
         throw invalidInput(`description must be at most ${IDEA_LIMITS.descriptionRunes} characters`)
       }
-      if (title === undefined && description === undefined) {
+      if (title === undefined && description === undefined && patch.verificationPlan === undefined) {
         updated = idea
         return
       }
@@ -248,13 +249,13 @@ export class IdeasService {
       const atText = formatTimestamp(this.now())
       handle.db
         .prepare(
-          `UPDATE ideas SET title = COALESCE(?, title), description = COALESCE(?, description), updated_at = ?
+          `UPDATE ideas SET title = COALESCE(?, title), description = COALESCE(?, description), verification_plan = COALESCE(?, verification_plan), updated_at = ?
             WHERE id = ?${options.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'}`
         )
         .run(
           ...(options.expectedUpdatedAt === undefined
-            ? [title ?? null, description ?? null, atText, ideaId]
-            : [title ?? null, description ?? null, atText, ideaId, options.expectedUpdatedAt])
+            ? [title ?? null, description ?? null, patch.verificationPlan === undefined ? null : JSON.stringify(patch.verificationPlan), atText, ideaId]
+            : [title ?? null, description ?? null, patch.verificationPlan === undefined ? null : JSON.stringify(patch.verificationPlan), atText, ideaId, options.expectedUpdatedAt])
         )
       updated = requireIdea(handle.db, ideaId)
     })
@@ -314,8 +315,7 @@ export class IdeasService {
              AND e.confirmed = 1 AND e.deleted_at IS NULL) AS support_count,
           (SELECT count(*) FROM evidence e WHERE e.idea_id = i.id AND e.direction = 'oppose'
              AND e.confirmed = 1 AND e.deleted_at IS NULL) AS oppose_count,
-          (SELECT count(*) FROM evidence e WHERE e.idea_id = i.id AND e.ai_generated = 1
-             AND e.confirmed = 0 AND e.deleted_at IS NULL) AS draft_count,
+          (SELECT count(*) FROM evidence e WHERE e.idea_id = i.id AND e.confirmed = 0 AND e.deleted_at IS NULL) AS draft_count,
           (SELECT count(*) FROM entity_relations r WHERE r.src_type = 'idea' AND r.src_id = i.id
              AND r.relation = 'related_to' AND r.dst_type = 'paper') AS linked_papers,
           (SELECT count(*) FROM entity_relations r WHERE r.src_type = 'idea' AND r.src_id = i.id
@@ -347,6 +347,7 @@ export class IdeasService {
         description: String(row.description),
         status: String(row.status),
         rejection_reason: String(row.rejection_reason),
+        verification_plan: String(row.verification_plan),
         created_at: String(row.created_at),
         updated_at: String(row.updated_at),
         deleted_at: row.deleted_at === null ? null : String(row.deleted_at)
@@ -401,6 +402,21 @@ export class IdeasService {
       // Leaving Rejected keeps the historical reason; entering Rejected
       // Requires a new one.
       const reason = input.status === 'Rejected' ? normalizeRejectionReason(input.rejectionReason ?? '') : idea.rejectionReason
+      const decision = input.decision === undefined ? undefined : {
+        basis: [...new Set(input.decision.evidenceIds)].map((id) => {
+          const row = requireEvidence(handle.db, id)
+          if (row.ideaId !== ideaId || !row.confirmed) throw invalidInput('Decision evidence must be confirmed and belong to this idea')
+          const source = { type: row.sourceType, id: row.sourceId }
+          return { id, direction: row.direction, content: row.content, source,
+            version: this.recordedSourceVersion(row) || this.currentSourceVersion(handle, source.type, source.id),
+            provenance: row.provenance }
+        }),
+        verificationPlan: input.decision.includeVerificationPlan ? idea.verificationPlan : undefined,
+        alternatives: input.decision.alternatives,
+        reviewCondition: input.decision.reviewCondition,
+        reason: input.rejectionReason,
+        note: input.note
+      }
       const at = this.now()
       handle.db
         .prepare('UPDATE ideas SET status = ?, rejection_reason = ?, updated_at = ? WHERE id = ?')
@@ -413,7 +429,7 @@ export class IdeasService {
         entityType: 'idea',
         entityId: ideaId,
         old: { status: idea.status },
-        new: { status: input.status },
+        new: { status: input.status, ...(decision === undefined ? {} : { decision }) },
         summary,
         actor,
         at
@@ -833,6 +849,15 @@ export class IdeasService {
         ref,
         synthesized: false
       }
+      if (entry.kind === 'status' && row.entity_type === 'idea') {
+        const decision = (payload.new as {decision?: IdeaHistoryEntry['decision']} | undefined)?.decision
+        if (decision !== undefined && Array.isArray(decision.basis)) {
+          entry.decision = { ...decision, basis: decision.basis.map((basis) => {
+            const source = resolveTarget(handle.db, this.workspace.global.db, handle.id, basis.source.type, basis.source.id)
+            return {...basis, sourceDeleted: source.deleted, sourceBroken: source.broken}
+          }) }
+        }
+      }
       return { entry, atText: row.created_at, sortId: row.id }
     })
 
@@ -888,11 +913,16 @@ export class IdeasService {
     handle.inTx(() => {
       requireIdea(handle.db, input.ideaId)
       title = validateEvidenceSource(handle.db, this.workspace.global.db, projectId, input.source.type, input.source.id)
+      const version = this.currentSourceVersion(handle, input.source.type, input.source.id)
+      const result = input.result === undefined ? undefined : this.validateResult(handle, input, version)
+      const comparison = input.comparison === undefined ? undefined : this.validateManualComparison(handle, input)
+      const provenance = { v: 1, sourceVersion: version, locator: input.source.locator, condition: input.condition?.trim(), comparison,
+        pending: input.pending === true, result }
       handle.db
         .prepare(
           `INSERT INTO evidence(id, idea_id, direction, content, source_type, source_id,
              ai_generated, confirmed, ai_output_id, provenance, content_hash, created_at, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, 1, NULL, '{}', ?, ?, ?, NULL)`
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, NULL)`
         )
         .run(
           id,
@@ -901,6 +931,8 @@ export class IdeasService {
           content,
           input.source.type,
           input.source.id,
+          input.pending ? 0 : 1,
+          JSON.stringify(provenance),
           hashContent(content),
           formatTimestamp(at),
           formatTimestamp(at)
@@ -909,7 +941,7 @@ export class IdeasService {
         type: 'entity.created',
         entityType: 'evidence',
         entityId: id,
-        summary: `添加${DIRECTION_LABEL[input.direction]}证据（来源：${title}）`,
+        summary: input.pending ? `添加待判断材料（来源：${title}）` : `添加${DIRECTION_LABEL[input.direction]}证据（来源：${title}）`,
         actor,
         at
       })
@@ -1045,7 +1077,8 @@ export class IdeasService {
     handle: ProjectHandle,
     ideaId: string,
     evidenceId: string,
-    actor: IdeasActor
+    actor: IdeasActor,
+    direction?: EvidenceDirection
   ): EvidenceBatchFailure | undefined {
     if (!isValidId(evidenceId)) {
       return { id: evidenceId, code: IDEA_ERROR.evidenceNotFound, message: 'invalid evidence id' }
@@ -1060,7 +1093,7 @@ export class IdeasService {
           })
         }
         requireIdea(handle.db, ideaId)
-        if (!evidence.aiGenerated) {
+        if (!evidence.aiGenerated && (evidence.provenance?.pending !== true || direction === undefined)) {
           throw ideaError(
             IDEA_ERROR.evidenceNotAIDraft,
             AppErrorCode.InvalidArgument,
@@ -1069,15 +1102,16 @@ export class IdeasService {
           )
         }
         if (evidence.confirmed) return
+        validateEvidenceSource(handle.db, this.workspace.global.db, handle.id, evidence.sourceType, evidence.sourceId)
         const at = this.now()
-        handle.db.prepare('UPDATE evidence SET confirmed = 1, updated_at = ? WHERE id = ?').run(formatTimestamp(at), evidenceId)
+        handle.db.prepare('UPDATE evidence SET confirmed = 1, direction = ?, updated_at = ? WHERE id = ?').run(direction ?? evidence.direction, formatTimestamp(at), evidenceId)
         this.emit(handle, {
           type: 'status.changed',
           entityType: 'evidence',
           entityId: evidenceId,
           old: { status: 'draft' },
           new: { status: 'confirmed' },
-          summary: `确认${DIRECTION_LABEL[evidence.direction]}证据`,
+          summary: `确认${DIRECTION_LABEL[direction ?? evidence.direction]}证据`,
           actor,
           at
         })
@@ -1170,11 +1204,10 @@ export class IdeasService {
   }
 
   /** Single-item confirm used by the IPC command. */
-  confirmEvidenceItem(projectId: string, evidenceId: string, actor: IdeasActor = 'user'): EvidenceView {
+  confirmEvidenceItem(projectId: string, evidenceId: string, actor: IdeasActor = 'user', direction?: EvidenceDirection): EvidenceView {
     const handle = this.begin(projectId)
     const evidence = requireEvidence(handle.db, evidenceId)
-    const result = this.confirmEvidence(projectId, evidence.ideaId, [evidenceId], actor)
-    const failure = result.failed[0]
+    const failure = this.confirmOne(handle, evidence.ideaId, evidenceId, this.actorOf(actor), direction)
     if (failure !== undefined) {
       throw ideaError(
         IDEA_ERROR.invalidInput,
@@ -1209,11 +1242,59 @@ export class IdeasService {
     const info = resolveTarget(handle.db, this.workspace.global.db, projectId, row.sourceType, row.sourceId)
     return {
       ...toEvidence(row),
-      source: { type: row.sourceType, id: row.sourceId },
+      source: { type: row.sourceType, id: row.sourceId, ...(row.provenance?.locator ? {locator: row.provenance.locator as EvidenceView['source']['locator']} : {}) },
       sourceTitle: info.title,
       sourceDeleted: info.deleted,
-      sourceBroken: info.broken
+      sourceBroken: info.broken,
+      sourceChanged: this.comparisonChanged(handle, row) || (!info.deleted && !info.broken && !!this.recordedSourceVersion(row) && this.currentSourceVersion(handle, row.sourceType, row.sourceId) !== this.recordedSourceVersion(row))
     }
+  }
+
+  private validateManualComparison(handle: ProjectHandle, input: AddEvidenceInput): unknown {
+    const comparison = input.comparison!
+    if (input.source.type !== 'run' || comparison.runId === input.source.id || !comparison.basis.trim()) throw invalidInput('Comparison requires two distinct finished runs and an explanation')
+    const runs = handle.db.prepare("SELECT id, experiment_id, updated_at FROM runs WHERE id IN (?, ?) AND deleted_at IS NULL AND status = 'finished'").all(input.source.id, comparison.runId) as Array<{id: string; experiment_id: string; updated_at: string}>
+    if (runs.length !== 2 || runs[0]?.experiment_id !== runs[1]?.experiment_id) throw invalidInput('Comparison requires two finished runs of the same experiment')
+    return { ...comparison, versions: Object.fromEntries(runs.map(run => [run.id, run.updated_at])) }
+  }
+
+  private comparisonChanged(handle: ProjectHandle, row: EvidenceRow): boolean {
+    const comparison = row.provenance?.comparison as {versions?: Record<string,string>} | undefined
+    if (!comparison?.versions) return false
+    return Object.entries(comparison.versions).some(([id, version]) => {
+      const run = handle.db.prepare("SELECT updated_at FROM runs WHERE id = ? AND deleted_at IS NULL AND status = 'finished'").get(id) as {updated_at: string} | undefined
+      return run?.updated_at !== version
+    })
+  }
+
+  private currentSourceVersion(handle: ProjectHandle, type: string, id: string): string {
+    const db = type === 'paper' ? this.workspace.global.db : handle.db
+    const table = ({ paper: 'papers', experiment: 'experiments', run: 'runs', note: 'notes' } as Record<string, string>)[type]
+    if (!table) return ''
+    const row = db.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`).get(id) as {updated_at: string} | undefined
+    return row?.updated_at ?? ''
+  }
+
+  private recordedSourceVersion(row: EvidenceRow): string {
+    const provenance = row.provenance
+    if (typeof provenance?.sourceVersion === 'string') return provenance.sourceVersion
+    if (Array.isArray(provenance?.sources)) {
+      const source = provenance.sources.find((item) => item.id === row.sourceId && item.type === row.sourceType)
+      return typeof source?.version === 'string' ? source.version : ''
+    }
+    return ''
+  }
+
+  private validateResult(handle: ProjectHandle, input: AddEvidenceInput, version: string): unknown {
+    const result = input.result!
+    if (input.source.type !== 'run' || result.sourceVersion !== version) throw invalidInput('Run changed. Reopen the selected result.')
+    const snapshot = handle.db.prepare(`SELECT s.metrics, s.created_at FROM snapshots s LEFT JOIN ai_outputs o ON o.id = s.ai_output_id WHERE s.id = ? AND s.target_type = 'run' AND s.target_id = ? AND (s.ai_output_id IS NULL OR o.status = 'confirmed')`).get(result.snapshotId, input.source.id) as {metrics: string; created_at: string} | undefined
+    if (!snapshot) throw invalidInput('Result snapshot is unavailable')
+    if (!result.metricKey) return { snapshotId: result.snapshotId, createdAt: snapshot.created_at }
+    const metrics = decodeMetricSet(snapshot.metrics).metrics
+    const metric = result.metricIndex === undefined ? metrics.find((m) => m.key === result.metricKey && m.value === result.value && (m.unit ?? '') === (result.unit ?? '')) : metrics[result.metricIndex]
+    if (!metric || metric.key !== result.metricKey || metric.value !== result.value || (metric.unit ?? '') !== (result.unit ?? '')) throw invalidInput('Selected metric is unavailable or changed')
+    return { snapshotId: result.snapshotId, createdAt: snapshot.created_at, metric }
   }
 
   /* ---------------------------------------------------------- AI extract */

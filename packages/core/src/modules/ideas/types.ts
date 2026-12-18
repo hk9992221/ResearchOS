@@ -11,7 +11,11 @@ import type {
   EvidenceSkippedDraft,
   EvidenceSourceType,
   IdeaStatus,
-  JsonObject
+  JsonObject,
+  VerificationPlan,
+  DecisionBasis,
+  EvidenceSourceRef,
+  EvidenceResultSelection
 } from '@researchos/shared'
 
 import type { Clock } from '../../clock'
@@ -109,6 +113,7 @@ export interface IdeasServiceOptions {
 export interface UpdateIdeaPatch {
   title?: string
   description?: string
+  verificationPlan?: VerificationPlan
 }
 
 export interface WriteOptions {
@@ -120,13 +125,18 @@ export interface ChangeStatusInput extends WriteOptions {
   status: IdeaStatus
   rejectionReason?: string
   note?: string
+  decision?: DecisionBasis
 }
 
 export interface AddEvidenceInput extends WriteOptions {
   ideaId: string
   direction: EvidenceDirection
   content: string
-  source: { type: EvidenceSourceType; id: string }
+  source: EvidenceSourceRef
+  result?: EvidenceResultSelection
+  condition?: string
+  comparison?: { runId: string; basis: string }
+  pending?: boolean
 }
 
 export interface UpdateEvidenceInput extends WriteOptions {
