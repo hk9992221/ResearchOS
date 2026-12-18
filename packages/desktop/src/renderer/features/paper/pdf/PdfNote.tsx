@@ -190,6 +190,7 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
         <MarkdownEditor
           key={note.note.id}
           value={editor.text}
+          onCursor={editor.rememberCursor}
           projectId={projectId}
           readOnly={disabled}
           onChange={(value) => { if (!disabled) editor.change(value) }}

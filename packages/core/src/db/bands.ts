@@ -221,10 +221,17 @@ export const MIGRATION_SOURCES: Readonly<Record<MigrationKind, readonly Migratio
       band: "rewrite",
       sql: "CREATE TABLE paper_library (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  reading_status TEXT NOT NULL DEFAULT 'unread'\n    CHECK (reading_status IN ('unread','reading','read','studied')),\n  tags TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags)),\n  metadata TEXT CHECK (metadata IS NULL OR json_valid(metadata)),\n  PRIMARY KEY (project_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\n\nCREATE TABLE paper_versions (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  primary_id TEXT NOT NULL CHECK (primary_id <> paper_id),\n  PRIMARY KEY (project_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE,\n  FOREIGN KEY (project_id, primary_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_paper_versions_primary ON paper_versions(primary_id);\n\nCREATE TABLE smart_folders (\n  id TEXT NOT NULL PRIMARY KEY,\n  name TEXT NOT NULL,\n  name_key TEXT NOT NULL UNIQUE,\n  folder_id TEXT REFERENCES paper_folders(id) ON DELETE CASCADE,\n  filters TEXT NOT NULL CHECK (json_valid(filters))\n);\n"
     },
+    {
+      version: 504,
+      name: "literature_matrix",
+      checksum: "171c8b6780eaa3b4609451a0382d34447f614e84b0605669cb298a794ae0e123",
+      band: "rewrite",
+      sql: "CREATE TABLE literature_matrix_columns (\n  id TEXT NOT NULL PRIMARY KEY,\n  name TEXT NOT NULL,\n  instruction TEXT NOT NULL,\n  position INTEGER NOT NULL\n);\n\nCREATE TABLE literature_matrix_cells (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  column_id TEXT NOT NULL REFERENCES literature_matrix_columns(id) ON DELETE CASCADE,\n  content TEXT NOT NULL CHECK (json_valid(content)),\n  PRIMARY KEY (project_id, paper_id, column_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_matrix_column ON literature_matrix_cells(column_id);\n"
+    },
   ],
 }
 
 export const TARGET_VERSIONS: Readonly<Record<MigrationKind, number>> = {
   global: 510,
-  project: 503,
+  project: 504,
 }

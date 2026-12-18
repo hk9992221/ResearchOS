@@ -35,6 +35,11 @@ export function registerLiteratureHandlers(router: CommandRouter, deps: Literatu
     )
   }
 
+  register('literature.matrix.get', request => deps.module().matrix.get(request))
+  register('literature.matrix.configure', request => deps.module().matrix.configure(request))
+  register('literature.matrix.save', request => deps.module().matrix.save(request))
+  register('literature.matrix.extract', request => deps.module().matrix.extract(request))
+
   register('literature.library.organization', ({ projectId }) =>
     deps.module().library.organization(projectId))
   register('literature.library.organize', ({ projectId, paperIds, patch }) =>

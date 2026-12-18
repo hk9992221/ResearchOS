@@ -100,6 +100,14 @@ export function registerProjectHandlers(router: CommandRouter, deps: ProjectHand
     deps.projects.open(request.id)
   )
 
+  router.registerHandler('project.resume', projectValidators['project.resume'], (request) =>
+    deps.projects.researchResume(request.projectId, request.positions)
+  )
+
+  router.registerHandler('project.endSession', projectValidators['project.endSession'], (request) =>
+    deps.projects.endSession(request.projectId, request.reminder, request.positions)
+  )
+
   router.registerHandler('project.stats', projectValidators['project.stats'], (request) =>
     deps.projects.stats(request.id)
   )

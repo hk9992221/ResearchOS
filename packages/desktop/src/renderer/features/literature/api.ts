@@ -19,6 +19,7 @@ import type {
   ImportPreview,
   ImportReport,
   ImportSelection,
+  LiteratureCommands,
   LiteratureOverview,
   PaperAnnotation,
   PaperListQuery,
@@ -46,6 +47,14 @@ export interface ZoteroItemsRequest {
 }
 
 export const literatureApi = {
+  matrix: (input: LiteratureCommands['literature.matrix.get']['req']) =>
+    ipc.invoke('literature.matrix.get', input),
+  configureMatrix: (input: LiteratureCommands['literature.matrix.configure']['req']) =>
+    ipc.invoke('literature.matrix.configure', input),
+  saveCell: (input: LiteratureCommands['literature.matrix.save']['req']) =>
+    ipc.invoke('literature.matrix.save', input),
+  extractMatrix: (input: LiteratureCommands['literature.matrix.extract']['req']) =>
+    ipc.invoke('literature.matrix.extract', input),
   organization: (projectId: string) =>
     ipc.invoke('literature.library.organization', { projectId }),
   organize: (projectId: string, paperIds: string[], patch: OrganizePatch) =>

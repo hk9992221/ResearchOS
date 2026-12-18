@@ -205,10 +205,14 @@ export function createQueryClient(): QueryClient {
 
 /* ------------------------------------------------------------ flush hooks */
 
-export type FlushReason = 'close' | 'switch-workspace'
+export type FlushReason = 'close' | 'switch-workspace' | 'end-session'
 export type FlushHandler = (reason: FlushReason) => void | Promise<void>
 
 const flushHandlers = new Set<FlushHandler>()
+
+export async function flushEditors(reason: FlushReason): Promise<void> {
+  await Promise.all([...flushHandlers].map((handler) => handler(reason)))
+}
 
 /**
  * registerFlushHandler lets an editor flush its pending save before the window
@@ -318,7 +322,7 @@ export function wireAppEvents(client: QueryClient, source: AppEventSource = ipc)
     source.on('app.flush', (event) => {
       void (async () => {
         try {
-          await Promise.all([...flushHandlers].map((handler) => handler(event.reason)))
+          await flushEditors(event.reason)
         } finally {
           // Acknowledge the close handshake after every editor save settled.
           try {

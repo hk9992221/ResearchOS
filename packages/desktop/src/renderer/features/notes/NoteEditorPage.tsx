@@ -58,9 +58,10 @@ export default function NoteEditorPage({
   const { key: locationKey } = useLocation()
   const [params, setParams] = useSearchParams()
   const jump = useMemo(() => {
-    if (!params.has('q') && !params.has('heading') && !params.has('offset') && !params.has('annotation')) return undefined
+    if (!params.has('q') && !params.has('heading') && !params.has('offset') && !params.has('annotation') && !params.has('cursor')) return undefined
     return { query: params.get('q') ?? '', heading: params.get('heading') ?? '',
       annotation: params.get('annotation') ?? undefined,
+      cursor: params.has('cursor') ? Number(params.get('cursor')) : undefined,
       offset: params.has('offset') ? Number(params.get('offset')) : undefined }
   }, [params, locationKey])
   useEffect(() => {
@@ -486,9 +487,10 @@ export default function NoteEditorPage({
             <MarkdownEditor
               key={noteId}
               jump={jump}
+              onCursor={editor.rememberCursor}
               onDismissJump={() => {
                 const next = new URLSearchParams(params)
-                for (const key of ['q', 'offset', 'heading', 'annotation']) next.delete(key)
+                for (const key of ['q', 'offset', 'heading', 'annotation', 'cursor']) next.delete(key)
                 setParams(next, { replace: true })
               }}
               value={markdown}

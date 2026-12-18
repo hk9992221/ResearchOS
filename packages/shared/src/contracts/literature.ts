@@ -361,7 +361,60 @@ export interface AnnotationInput {
 
 /* ------------------------------------------------------------- commands */
 
+export interface MatrixColumn {
+  id: string
+  name: string
+  instruction: string
+}
+
+export interface MatrixEntry {
+  value: string
+  missing: boolean
+  confirmed: boolean
+  source: 'pdf' | 'annotation' | 'abstract' | 'note' | 'manual'
+  page: number | null
+  quote: string
+  locator: string
+}
+
+export interface MatrixCell extends MatrixEntry {
+  columnId: string
+  revision: string
+  origin: 'user' | 'ai'
+}
+
+export interface MatrixRow {
+  paperId: string
+  title: string
+  authors: string
+  year: number | null
+  hasPdf: boolean
+  cells: MatrixCell[]
+}
+
+export interface LiteratureMatrix {
+  base: string
+  columns: MatrixColumn[]
+  rows: MatrixRow[]
+}
+
 export interface LiteratureCommands {
+  'literature.matrix.get': {
+    req: { projectId: string; paperIds?: string[]; filters?: PaperFilters }
+    res: LiteratureMatrix
+  }
+  'literature.matrix.configure': {
+    req: { projectId: string; base: string; columns: { id?: string; name: string; instruction: string }[] }
+    res: { base: string; columns: MatrixColumn[] }
+  }
+  'literature.matrix.save': {
+    req: { projectId: string; paperId: string; columnId: string; base: string | null; entry: MatrixEntry | null }
+    res: MatrixCell | null
+  }
+  'literature.matrix.extract': {
+    req: { projectId: string; paperId: string; columnIds: string[]; base: string; includeNotes: boolean }
+    res: { cells: MatrixCell[]; outcome: 'saved' | 'protected' | 'no_text' }
+  }
   'literature.library.organization': { req: { projectId: string }; res: LibraryOrganization }
   'literature.library.organize': { req: { projectId: string; paperIds: string[]; patch: OrganizePatch }; res: { count: number } }
   'literature.library.saveSmart': { req: { projectId: string; name: string; filters: PaperFilters }; res: { id: string } }

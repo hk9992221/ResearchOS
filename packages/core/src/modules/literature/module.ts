@@ -70,6 +70,7 @@ import {
   type ImportSelectionInternal
 } from './library/import'
 import { refreshMetadata, syncApply, syncCheck, type MetadataRefreshReport } from './library/sync'
+import { LiteratureMatrixService, type MatrixAi } from './matrix'
 import { LiteratureJobStore } from './jobs'
 import { PaperFolders, requireFolder } from './library/folders'
 import { exportBibTeX } from './library/bibtex'
@@ -81,6 +82,7 @@ import type { ZoteroConnection } from './zotero/connection'
 
 export interface LiteratureModuleOptions extends LiteratureContextOptions {
   library?: LibraryOptions
+  matrixAi?: MatrixAi
   connection?: ZoteroConnection
   jobs?: LiteratureJobStore
 }
@@ -151,12 +153,14 @@ export class LiteratureModule {
   readonly jobs: LiteratureJobStore
   readonly folders: PaperFolders
   readonly library: LibraryService
+  readonly matrix: LiteratureMatrixService
   private readonly connection: ZoteroConnection | undefined
 
   constructor(options: LiteratureModuleOptions) {
     this.ctx = new LiteratureContext(options)
     this.folders = new PaperFolders(this.ctx)
     this.library = new LibraryService(this.ctx, options.library ?? {})
+    this.matrix = new LiteratureMatrixService(this.ctx, options.library?.parser, options.matrixAi)
     this.connection = options.connection
     this.jobs = options.jobs ?? new LiteratureJobStore(this.ctx.clock)
   }

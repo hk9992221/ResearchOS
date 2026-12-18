@@ -15,6 +15,7 @@ import { CommandPalette } from './CommandPalette'
 import { buildCommands, type PaletteCommand } from './commands'
 import { ProjectSwitcher } from './ProjectSwitcher'
 import { Sidebar, sidebarPluginEntries } from './Sidebar'
+import { EndSession } from '../features/resume/EndSession'
 import { PluginPromptDialog } from '../features/plugins/PluginPromptDialog'
 import { TaskStrip, type TaskProgress } from './TaskStrip'
 import { Toasts } from './Toasts'
@@ -99,6 +100,7 @@ export function AppShell({
 
   const resolved = resolveRoute(location.pathname)
   const routeProjectId = resolved?.params.projectId
+  const routeProject = projects.find((item) => item.id === routeProjectId)
 
   // A project route names its project; adopt it so the sidebar and palette
   // agree with the URL (deep links and reloads included).
@@ -298,6 +300,10 @@ export function AppShell({
           onOpenPalette={() => openPalette('commands')}
           onOpenSearch={() => openPalette('search')}
           projectSwitcher={<ProjectSwitcher enabled={workspaceOpen} />}
+          sessionAction={routeProject && statusQuery.data?.root && (
+            <EndSession key={JSON.stringify([statusQuery.data.root, routeProject.id])}
+              project={routeProject} root={statusQuery.data.root} />
+          )}
         />
         <TaskStrip tasks={taskItems} onCancel={cancelJob} onClear={clearFailures} />
         <div className={styles.body}>

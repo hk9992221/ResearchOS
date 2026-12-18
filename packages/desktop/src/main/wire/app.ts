@@ -608,6 +608,7 @@ export class AppIntegration {
     if (this.literatureService !== null) return this.literatureService
     const connection = new ZoteroConnection({ config: this.config, clock: this.clock })
     this.literatureService = new LiteratureModule({
+      matrixAi: this.ai?.gateway,
       library: {
         parser: this.deps.pdfParser,
         configPath: this.config.filePath,
@@ -1381,6 +1382,7 @@ export class AppIntegration {
     this.weeklySkills = null
     this.experimentsServices.clear()
     this.ideasService = null
+    this.literatureService?.matrix.close()
     this.literatureService?.library.close()
     this.literatureService = null
     this.pluginService = null

@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import type { CommandMap, CommandValidator } from '@researchos/shared'
 
+import { positionList, reminderText } from '../modules/project/research-resume'
 import { PROJECT_LIMITS } from '../modules/project/service'
 
 /**
@@ -159,6 +160,10 @@ export const projectValidators: {
   'project.delete.plan': byId,
   'project.delete.confirm': validator(projectDeleteConfirmSchema),
   'project.session': byId,
+  'project.resume': validator(z.strictObject({ projectId: identifier, positions: positionList })),
+  'project.endSession': validator(z.strictObject({
+    projectId: identifier, reminder: reminderText, positions: positionList
+  })),
   'project.stats': byId,
   'project.resources': byId,
   'project.activity': validator(projectActivitySchema),

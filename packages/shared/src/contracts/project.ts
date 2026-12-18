@@ -38,6 +38,45 @@ export interface ProjectSession {
   openedAt: IsoDateTime
 }
 
+/** A point in a project document. Cursor offsets use CodeMirror's UTF-16 units. */
+export interface ResearchPosition {
+  kind: 'note' | 'pdf' | 'experiment' | 'run' | 'idea' | 'task'
+  entityId: EntityId
+  at: IsoDateTime
+  page?: number
+  cursor?: number
+  view?: string
+}
+
+export interface ResearchMaterial extends ResearchPosition {
+  title: string
+  experimentId?: EntityId
+  snapshotId?: EntityId
+  source?: string
+}
+
+export interface ResearchChange {
+  actor: ActivityActor
+  summary: string
+  at: IsoDateTime
+}
+
+export interface ResearchSession {
+  endedAt: IsoDateTime
+  reminder: string
+  progress: ResearchChange[]
+  positions: ResearchPosition[]
+}
+
+export interface ResearchResume {
+  lastAt: IsoDateTime | null
+  sessions: ResearchSession[]
+  progress: ResearchChange[]
+  materials: ResearchMaterial[]
+  tasks: Array<{ id: EntityId; title: string; blocked: boolean; updatedAt: IsoDateTime }>
+  rejected: Array<{ id: EntityId; title: string; reason: string; updatedAt: IsoDateTime }>
+}
+
 export interface ResourcePaperRef {
   id: EntityId
   title: string
@@ -644,6 +683,11 @@ export interface ProjectCommands {
   }
 
   'project.session': { req: { id: EntityId }; res: ProjectSession }
+  'project.resume': { req: { projectId: EntityId; positions: ResearchPosition[] }; res: ResearchResume }
+  'project.endSession': {
+    req: { projectId: EntityId; reminder: string; positions: ResearchPosition[] }
+    res: ResearchSession
+  }
   'project.stats': { req: { id: EntityId }; res: ProjectStats }
   'project.resources': { req: { id: EntityId }; res: ProjectResources }
   'project.activity': { req: { projectId: EntityId; filter?: ActivityFilter }; res: ActivityPage }

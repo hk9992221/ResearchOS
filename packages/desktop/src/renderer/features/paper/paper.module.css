@@ -356,6 +356,22 @@
   font-size: var(--text-caption-size);
 }
 
+.removeHighlight {
+  margin-inline-start: auto;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+}
+
+.removeHighlight:enabled:hover {
+  background: var(--accent-subtle);
+  color: var(--accent-default);
+  cursor: pointer;
+}
+
 .linkBadge {
   padding: 0 var(--space-1);
   border: 0;

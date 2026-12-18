@@ -16,6 +16,9 @@ import type {
   ProjectResources,
   ProjectSession,
   ProjectStats,
+  ResearchPosition,
+  ResearchResume,
+  ResearchSession,
   ResourceNoteRef,
   ResourcePaperRef,
   ResourceTaskRef,
@@ -40,6 +43,7 @@ import {
   projectNotFound
 } from './errors'
 import { executePermanentDelete, prepareDeletePlan } from './delete'
+import { readResearchResume, saveResearchSession } from './research-resume'
 import { directoryBytes } from './util'
 import type {
   ActivityEmitter,
@@ -579,6 +583,17 @@ export class ProjectService {
         : appError(AppErrorCode.Internal, `project: persist ${LAST_PROJECT_KEY}`, { cause: error })
     }
     return session
+  }
+
+  researchResume(id: string, positions: ResearchPosition[]): ResearchResume {
+    this.get(id)
+    return readResearchResume(this.projectDb(id), this.clock, positions, (paperId) => this.paperRef(paperId), id)
+  }
+
+  endSession(id: string, reminder: string, positions: ResearchPosition[]): ResearchSession {
+    this.assertWritable(id)
+    const handle = this.projectHandle(id)
+    return handle.inTx(() => saveResearchSession(handle.db, this.clock, reminder, positions))
   }
 
   current(): ProjectSession | null {

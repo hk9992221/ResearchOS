@@ -116,7 +116,33 @@ const paperFilters = {
   hasNote: z.boolean().optional()
 }
 
+const matrixBase = z.string().regex(/^[0-9a-f]{64}$/)
+const matrixColumn = z.strictObject({
+  id: id.optional(), name: label(80), instruction: z.string().trim().max(500)
+})
+const matrixEntry = z.strictObject({
+  value: z.string().trim().max(2000),
+  missing: z.boolean(),
+  confirmed: z.boolean(),
+  source: z.enum(['pdf', 'annotation', 'abstract', 'note', 'manual']),
+  page: z.number().int().min(1).max(100000).nullable(),
+  quote: z.string().trim().max(4000),
+  locator: z.string().trim().max(200)
+})
+
 const validators = {
+  'literature.matrix.get': z.strictObject({
+    projectId, paperIds: z.array(id).max(10000).optional(), filters: z.strictObject(paperFilters).optional()
+  }),
+  'literature.matrix.configure': z.strictObject({
+    projectId, base: matrixBase, columns: z.array(matrixColumn).max(40)
+  }),
+  'literature.matrix.save': z.strictObject({
+    projectId, paperId: id, columnId: id, base: id.nullable(), entry: matrixEntry.nullable()
+  }),
+  'literature.matrix.extract': z.strictObject({
+    projectId, paperId: id, columnIds: z.array(id).min(1).max(40), base: matrixBase, includeNotes: z.boolean()
+  }),
   'literature.library.organization': z.strictObject({ projectId }),
   'literature.library.organize': z.strictObject({
     projectId, paperIds: z.array(id).min(1).max(10000), patch: organizePatch

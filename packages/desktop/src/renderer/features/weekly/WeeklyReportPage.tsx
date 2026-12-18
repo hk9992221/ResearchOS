@@ -181,10 +181,10 @@ export default function WeeklyReportPage({
   }, [saveNow])
   useEffect(
     () =>
-      registerFlushHandler(async () => {
-        await saveRef.current()
+      registerFlushHandler(async (reason) => {
+        if (!(await saveRef.current()) && reason === 'end-session') throw new Error(t('resume.unsaved'))
       }),
-    []
+    [t]
   )
 
   // A different report is a different editor: local acknowledgements, notes

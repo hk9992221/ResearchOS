@@ -35,6 +35,7 @@ import styles from './notes.module.css'
 export interface MarkdownEditorProps {
   readonly jump?: NoteJump
   readonly onDismissJump?: () => void
+  readonly onCursor?: (head: number) => void
   readonly value: string
   readonly projectId: string
   readonly readOnly?: boolean
@@ -140,6 +141,7 @@ const referencePlugin = ViewPlugin.fromClass(
 export function MarkdownEditor({
   jump,
   onDismissJump,
+  onCursor,
   value,
   projectId,
   readOnly = false,
@@ -151,6 +153,11 @@ export function MarkdownEditor({
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const [matches, setMatches] = useState<ReturnType<typeof noteMatches> | null>(null)
+  const [linkedHit, setLinkedHit] = useState(false)
+  const dismissRef = useRef(onDismissJump)
+  dismissRef.current = linkedHit || (jump?.query && matches) ? onDismissJump : undefined
+  const cursorRef = useRef(onCursor)
+  cursorRef.current = onCursor
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
   const onOpenReferenceRef = useRef(onOpenReference)
@@ -189,6 +196,14 @@ export function MarkdownEditor({
                 return true
               }
             },
+            {
+              key: 'Escape',
+              run: () => {
+                if (!dismissRef.current) return false
+                dismissRef.current()
+                return true
+              }
+            },
             ...defaultKeymap,
             ...historyKeymap
           ]),
@@ -210,8 +225,12 @@ export function MarkdownEditor({
             }
           }),
           EditorView.updateListener.of((update) => {
+            if ((update.selectionSet || update.docChanged) && !suppressRef.current) {
+              cursorRef.current?.(update.state.selection.main.head)
+            }
             if (!update.docChanged) return
             setMatches(null)
+            setLinkedHit(false)
             if (!suppressRef.current) onChangeRef.current(update.state.doc.toString())
           }),
           EditorView.theme({
@@ -266,9 +285,12 @@ export function MarkdownEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    setLinkedHit(false)
     if (!jump) {
       setMatches(null)
-      view.dispatch({ effects: markHit.of(null) })
+      if (view.state.field(searchMark).size) {
+        view.dispatch({ selection: { anchor: view.state.selection.main.head }, effects: markHit.of(null) })
+      }
       return
     }
     const text = view.state.doc.toString()
@@ -276,13 +298,22 @@ export function MarkdownEditor({
       const link = rosLinkMatches(text).find(({ href }) => parseRosTarget(href)?.annotation === jump.annotation)
       if (link) {
         setMatches(null)
+        setLinkedHit(true)
         reveal(view, link)
+        view.focus()
         return
       }
+    }
+    if (!jump.query && !jump.heading && jump.cursor !== undefined && Number.isSafeInteger(jump.cursor)) {
+      setMatches(null)
+      reveal(view, undefined, Math.min(text.length, Math.max(0, jump.cursor)))
+      view.focus()
+      return
     }
     const result = noteMatches(text, jump.query, jump.offset, jump.heading)
     setMatches(result)
     reveal(view, result.at(result.index), result.anchor)
+    if (jump.query) view.focus()
   }, [jump, projectId])
 
   const step = (delta: number) => {
@@ -301,6 +332,11 @@ export function MarkdownEditor({
           <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_prev')} disabled={matches.hits.length < 2} onClick={() => step(-1)}>↑</Button>
           <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_next')} disabled={matches.hits.length < 2} onClick={() => step(1)}>↓</Button>
           <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_close')} onClick={onDismissJump}>×</Button>
+        </div>
+      )}
+      {linkedHit && (
+        <div className={styles.matchBar}>
+          <Button size="sm" variant="ghost" onClick={onDismissJump}>{t('pages.notes.clear_highlight')}</Button>
         </div>
       )}
       <div ref={hostRef} className={styles.editor} data-testid="markdown-editor" />

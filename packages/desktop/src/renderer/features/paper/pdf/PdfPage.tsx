@@ -38,6 +38,7 @@ import { pushToast } from '../../../state/toasts'
 import { paperApi } from '../api'
 import { resolveEvidenceHref } from '../../ideas/evidence-link'
 import { rosAssetUrl } from '../../literature/model'
+import { useMatrixNavigation } from '../../literature/matrix/navigation'
 import type { PdfFit, PdfSelection } from './PdfCanvas'
 import type { PageSearch } from './PdfFind'
 import { PdfNote, usePdfNote } from './PdfNote'
@@ -116,6 +117,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const matrix = useMatrixNavigation(resolvedProjectId)
 
   const [initial] = useState(() => readProgress(progressKey))
   const [pageNo, setPageNoState] = useState(() => pageHint(searchParams) ?? initial.page)
@@ -130,7 +132,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
   const [focusAnnotation, setFocusAnnotation] = useState<{ id: string } | null>(null)
   const [search, setSearch] = useState<PageSearch | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [busyAction, setBusyAction] = useState<'highlight' | 'excerpt' | 'savingExcerpt' | 'evidence' | null>(null)
+  const [busyAction, setBusyAction] = useState<'highlight' | 'remove' | 'excerpt' | 'savingExcerpt' | 'evidence' | null>(null)
   const [panel, setPanel] = useState('highlights')
   const [expanded, setExpanded] = useState(true)
   const noteModel = usePdfNote(resolvedProjectId, paperId, archived || !root)
@@ -217,8 +219,8 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     next.delete('annotation')
     next.delete('q')
     next.delete('offset')
-    setSearchParams(next, { replace: true })
-  }, [pageCount, searchParams, setPageNo, setSearchParams])
+    setSearchParams(next, { replace: true, state: matrix.state })
+  }, [pageCount, searchParams, setPageNo, setSearchParams, matrix.state])
 
   useEffect(() => {
     if (!root || !resolvedProjectId || !paperQuery.data || pageCount === 0 ||
@@ -332,6 +334,32 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     }
     lastAnnotation.current = { selection: current, annotation }
     return annotation
+  }
+
+  const removeHighlight = async (annotation: PaperAnnotation): Promise<void> => {
+    if (!resolvedProjectId || archived || busyAction !== null) return
+    setBusyAction('remove')
+    setActionError(null)
+    try {
+      const key = ['literature', resolvedProjectId, 'annotations', paperId]
+      await queryClient.cancelQueries({ queryKey: key })
+      const { deleted } = await paperApi.deleteAnnotation(resolvedProjectId, annotation.id)
+      if (!deleted) {
+        invalidateAnnotations()
+        return
+      }
+      if (lastAnnotation.current?.annotation.id === annotation.id) lastAnnotation.current = null
+      setFocusAnnotation((focus) => focus?.id === annotation.id ? null : focus)
+      queryClient.setQueryData<PaperAnnotation[]>(key, (items) =>
+        items?.filter((item) => item.id !== annotation.id)
+      )
+      if (selection && sameSelection(annotation, selection)) clearSelection()
+      invalidateAnnotations()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusyAction(null)
+    }
   }
 
   const highlight = async (): Promise<void> => {
@@ -470,6 +498,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     () => annotationsQuery.data?.filter((annotation) => annotation.pageNo === pageNo) ?? [],
     [annotationsQuery.data, pageNo]
   )
+  const selectedHighlight = selection && pageAnnotations.find((item) => sameSelection(item, selection))
   const ideas = ideasQuery.data?.items ?? []
 
   if (resolvedProjectId === null || paperId === '') {
@@ -518,10 +547,11 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
           <Button
             variant="secondary"
             onClick={() => {
+              if (matrix.back) return matrix.back()
               if (backHref !== undefined) navigate(backHref)
             }}
           >
-            {t('pages.pdf.btn_paper')}
+            {t(matrix.back ? 'matrix.back' : 'pages.pdf.btn_paper')}
           </Button>
         }
       />
@@ -707,9 +737,9 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                   variant="secondary"
                   size="sm"
                   disabled={archived || busyAction !== null}
-                  onClick={() => void highlight()}
+                  onClick={() => void (selectedHighlight ? removeHighlight(selectedHighlight) : highlight())}
                 >
-                  {t('pages.pdf.create_highlight')}
+                  {t(selectedHighlight ? 'pages.pdf.remove_highlight' : 'pages.pdf.create_highlight')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -794,6 +824,14 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                             {t('pages.pdf.link_evidence')}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className={styles.removeHighlight}
+                          disabled={archived || busyAction !== null}
+                          onClick={() => void removeHighlight(annotation)}
+                        >
+                          {t('pages.pdf.remove_highlight')}
+                        </button>
                       </div>
                     </article>
                   )

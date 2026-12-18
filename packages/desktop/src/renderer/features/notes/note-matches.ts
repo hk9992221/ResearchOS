@@ -2,6 +2,7 @@ export interface NoteJump {
   query: string
   heading: string
   offset?: number
+  cursor?: number
   annotation?: string
 }
 

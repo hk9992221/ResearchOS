@@ -1,7 +1,7 @@
 /**
- * Literature browser. Two tabs share the route: project papers (search,
- * filters, per-paper and batch unlink, import, sync, metadata refresh) and the
- * overview editor. A single set of filters drives the list, smart folders and exports.
+ * Literature browser. Three tabs share the route: project papers (search,
+ * filters, unlink, import, sync and metadata refresh), the comparison matrix
+ * and the overview editor. The list and matrix share filters.
  */
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -32,6 +32,7 @@ import { literatureApi } from './api'
 import { waitForJob } from './model'
 import styles from './literature.module.css'
 
+const Matrix = lazy(() => import('./matrix/Matrix'))
 const OverviewEditor = lazy(() =>
   import('./OverviewEditor').then((module) => ({ default: module.OverviewEditor }))
 )
@@ -45,7 +46,7 @@ const SyncDialog = lazy(() =>
 const PAGE_SIZE = 50
 const SEARCH_DEBOUNCE_MS = 250
 
-type Tab = 'list' | 'overview'
+type Tab = 'list' | 'matrix' | 'overview'
 type LibraryDialog =
   | { kind: 'edit'; papers: readonly ProjectPaper[] }
   | { kind: 'unmerge'; paper: ProjectPaper }
@@ -73,7 +74,14 @@ export default function LiteraturePage({
   const value = paramsUrl.get('folder')
   const scope = value === 'unfiled' ? null : value || undefined
   const [filing, setFiling] = useState<string[] | null>(null)
-  const [tab, setTab] = useState<Tab>('list')
+  const view = paramsUrl.get('view')
+  const tab: Tab = view === 'overview' || view === 'matrix' ? view : 'list'
+  const setTab = (id: Tab) => {
+    const next = new URLSearchParams(paramsUrl)
+    if (id === 'list') next.delete('view')
+    else next.set('view', id)
+    setParamsUrl(next, { replace: true })
+  }
   const [dialog, setDialog] = useState<LibraryDialog | null>(null)
   const [draft, setDraft] = useState<FilterInput>({})
   const [applied, setApplied] = useState(draft)
@@ -312,13 +320,18 @@ export default function LiteraturePage({
         label={t('pages.literature.tab_label')}
         items={[
           { id: 'list', label: t('pages.literature.tab_list') },
+          { id: 'matrix', label: t('matrix.tab') },
           { id: 'overview', label: t('pages.literature.tab_overview') }
         ]}
         value={tab}
         onChange={(id) => setTab(id as Tab)}
       />
 
-      {tab === 'overview' ? (
+      {tab === 'matrix' ? (
+        <Suspense fallback={<Skeleton rows={7} />}>
+          <Matrix projectId={resolvedProjectId} filters={filters} selectedIds={[...selected.keys()]} readOnly={readOnly} />
+        </Suspense>
+      ) : tab === 'overview' ? (
         <Suspense fallback={<Skeleton rows={10} />}>
           <OverviewEditor projectId={resolvedProjectId} archived={readOnly} />
         </Suspense>
@@ -359,6 +372,9 @@ export default function LiteraturePage({
 
             {selectedPapers.length > 0 && (
               <div className={styles.selection}>
+                <Button size="sm" disabled={filtering} onClick={() => setTab('matrix')}>
+                  {t('matrix.compare')}
+                </Button>
                 <Button size="sm" icon={iconFor('folderOpen')} disabled={readOnly || filtering}
                   onClick={() => setFiling(selectedPapers.map((paper) => paper.id))}>
                   {t('pages.literature.file_selected')}
