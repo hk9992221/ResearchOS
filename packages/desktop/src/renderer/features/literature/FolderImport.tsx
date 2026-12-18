@@ -47,7 +47,7 @@ export function FolderImport({ projectId, folderId, disabled, onComplete }: {
 
   return (
     <>
-      <Button variant="secondary" icon={iconFor('folderOpen')} disabled={busy || disabled}
+      <Button variant="secondary" icon={iconFor('folderOpen')} disabled={disabled} loading={busy}
         onClick={() => void start()}>{t('pages.literature.import_folder')}</Button>
       <Modal open={open} title={t('pages.literature.import_folder')} width={520} escapeCloses={!busy}
         onClose={() => { if (!busy) setOpen(false) }}

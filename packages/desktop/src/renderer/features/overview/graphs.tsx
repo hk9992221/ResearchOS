@@ -156,11 +156,11 @@ export function EgoGraph({ graph, onOpen }: EgoGraphProps): JSX.Element {
     const out: Node[] = []
     for (const node of graph.nodes) {
       const style: CSSProperties = {
-        width: 170,
-        padding: 6,
+        width: 176,
+        padding: 'var(--space-2)',
         border: node.center
-          ? '2px solid var(--accent-default)'
-          : '1px solid var(--border-default)',
+          ? 'var(--border-focus-width) solid var(--accent-default)'
+          : 'var(--border-width) solid var(--border-default)',
         borderRadius: 'var(--radius-md)',
         background: 'var(--bg-surface)',
         color: 'var(--text-primary)',

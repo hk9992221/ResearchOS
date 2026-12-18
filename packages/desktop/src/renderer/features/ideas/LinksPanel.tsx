@@ -10,7 +10,16 @@ import type {
   ProjectResources
 } from '@researchos/shared'
 
-import { Badge, Button, Modal, SelectField, TextInput } from '../../design/components'
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorState,
+  Modal,
+  SelectField,
+  Skeleton,
+  TextInput
+} from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
@@ -44,6 +53,7 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
   const [chosen, setChosen] = useState<Candidate | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [removing, setRemoving] = useState<string | null>(null)
 
   const resources = useQuery({
     queryKey: ['project', projectId, 'resources'],
@@ -96,12 +106,16 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
 
   const remove = async (ref: IdeaEntityRef): Promise<void> => {
     if (ref.type !== 'paper' && ref.type !== 'note' && ref.type !== 'experiment') return
+    const key = `${ref.type}:${ref.id}`
     setError(null)
+    setRemoving(key)
     try {
       await ideasApi.links.remove(projectId, idea.id, { type: ref.type, id: ref.id })
       await refresh()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('pages.ideas.toast_unlink_fail'))
+    } finally {
+      setRemoving(null)
     }
   }
 
@@ -109,8 +123,9 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
     const destination = ref.brokenRef
       ? undefined
       : entityRoute({ type: ref.type, id: ref.id }, projectId)
+    const rowKey = `${ref.type}:${ref.id}`
     return (
-      <li key={`${ref.type}:${ref.id}`} className={styles.relationRow}>
+      <li key={rowKey} className={styles.relationRow}>
         <Badge tone="neutral">{t(LINK_KIND_KEY[ref.type] ?? 'pages.ideas.link_kind')}</Badge>
         {destination === undefined ? (
           <span>{ref.title.trim() === '' ? ref.id : ref.title}</span>
@@ -130,7 +145,12 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
           <Badge tone="warning">{t('pages.ideas.target_deleted')}</Badge>
         )}
         {removable && !archived && (
-          <Button variant="ghost" size="sm" onClick={() => void remove(ref)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={removing === rowKey}
+            onClick={() => void remove(ref)}
+          >
             {t('pages.ideas.btn_unlink')}
           </Button>
         )}
@@ -147,16 +167,17 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
   ]
 
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHead}>
-        <h2 className={styles.sectionTitle}>{t('pages.ideas.tab_relations')}</h2>
+    <Card
+      title={t('pages.ideas.tab_relations')}
+      actions={
         <Button variant="secondary" size="sm" disabled={archived} onClick={() => setAddOpen(true)}>
           {t('pages.ideas.btn_link')}
         </Button>
-      </div>
+      }
+    >
       {error !== null && <p className={styles.fieldError} role="alert">{error}</p>}
       {groups.map((group) => (
-        <section key={group.key} className={styles.relationGroup}>
+        <div key={group.key} className={styles.relationGroup}>
           <h3 className={styles.subTitle}>{t(group.key)}</h3>
           {group.refs.length === 0 ? (
             <p className={styles.muted}>{t('pages.ideas.rel_none')}</p>
@@ -165,7 +186,7 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
               {group.refs.map((ref) => relationRow(ref, group.removable))}
             </ul>
           )}
-        </section>
+        </div>
       ))}
 
       <Modal
@@ -186,53 +207,64 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
             </Button>
             <Button
               variant="primary"
+              loading={busy}
               onClick={() => void add()}
-              disabled={busy || chosen === null}
-              aria-busy={busy}
+              disabled={chosen === null}
             >
               {t('pages.ideas.link_confirm')}
             </Button>
           </>
         }
       >
-        <SelectField
-          label={t('pages.ideas.link_kind')}
-          value={targetType}
-          options={[
-            { value: 'paper', label: t('pages.ideas.link_paper') },
-            { value: 'note', label: t('pages.ideas.link_note') },
-            { value: 'experiment', label: t('pages.ideas.link_experiment') }
-          ]}
-          onChange={(next) => {
-            setTargetType(next as IdeaLinkTargetType)
-            setChosen(null)
-          }}
-        />
-        <TextInput
-          label={t('pages.ideas.link_search')}
-          hint={t('pages.ideas.link_search_hint')}
-          value={search}
-          onChange={setSearch}
-        />
-        {candidates.length === 0 ? (
-          <p className={styles.muted}>{t('pages.ideas.link_empty')}</p>
-        ) : (
-          <ul className={styles.candidateList}>
-            {candidates.map((candidate) => (
-              <li key={`${candidate.type}:${candidate.id}`}>
-                <button
-                  type="button"
-                  className={styles.candidate}
-                  aria-pressed={chosen?.id === candidate.id}
-                  onClick={() => setChosen(candidate)}
-                >
-                  {candidate.title}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className={styles.dialogStack}>
+          <SelectField
+            label={t('pages.ideas.link_kind')}
+            value={targetType}
+            options={[
+              { value: 'paper', label: t('pages.ideas.link_paper') },
+              { value: 'note', label: t('pages.ideas.link_note') },
+              { value: 'experiment', label: t('pages.ideas.link_experiment') }
+            ]}
+            onChange={(next) => {
+              setTargetType(next as IdeaLinkTargetType)
+              setChosen(null)
+            }}
+          />
+          <TextInput
+            label={t('pages.ideas.link_search')}
+            placeholder={t('pages.ideas.link_search_hint')}
+            value={search}
+            onChange={setSearch}
+          />
+          {resources.isPending ? (
+            <Skeleton rows={3} />
+          ) : resources.isError ? (
+            <ErrorState
+              title={t('pages.ideas.banner_problem')}
+              message={resources.error instanceof Error ? resources.error.message : undefined}
+              onRetry={() => void resources.refetch()}
+              retryLabel={t('pages.ideas.retry')}
+            />
+          ) : candidates.length === 0 ? (
+            <p className={styles.muted}>{t('pages.ideas.link_empty')}</p>
+          ) : (
+            <ul className={styles.candidateList}>
+              {candidates.map((candidate) => (
+                <li key={`${candidate.type}:${candidate.id}`}>
+                  <button
+                    type="button"
+                    className={styles.candidate}
+                    aria-pressed={chosen?.id === candidate.id}
+                    onClick={() => setChosen(candidate)}
+                  >
+                    {candidate.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Modal>
-    </section>
+    </Card>
   )
 }

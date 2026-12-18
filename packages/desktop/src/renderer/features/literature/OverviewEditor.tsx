@@ -26,6 +26,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  Segmented,
   Skeleton
 } from '../../design/components'
 import { useT } from '../../i18n'
@@ -247,19 +248,15 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
         title={t('pages.literature.tab_overview')}
         actions={
           <div className={styles.overviewModes}>
-            <div className={styles.segmented} role="group" aria-label={t('pages.literature.overview_mode_label')}>
-              {(['source', 'split', 'preview'] as const).map((entry) => (
-                <button
-                  key={entry}
-                  type="button"
-                  className={styles.segment}
-                  aria-pressed={mode === entry}
-                  onClick={() => setMode(entry)}
-                >
-                  {t(`pages.literature.overview_mode_${entry}`)}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label={t('pages.literature.overview_mode_label')}
+              value={mode}
+              items={(['source', 'split', 'preview'] as const).map((entry) => ({
+                id: entry,
+                label: t(`pages.literature.overview_mode_${entry}`)
+              }))}
+              onChange={(id) => setMode(id as Mode)}
+            />
             {saving && <span className={styles.saveState}>{t('pages.paper.state_saving')}</span>}
             {!saving && savedAt !== null && (
               <span className={styles.saveState}>{t('pages.literature.overview_saved')}</span>
@@ -268,7 +265,8 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
             <Button
               variant="primary"
               size="sm"
-              disabled={archived || saving || !dirty}
+              disabled={archived || !dirty}
+              loading={saving}
               onClick={() => void save()}
             >
               {t('pages.literature.overview_save')}

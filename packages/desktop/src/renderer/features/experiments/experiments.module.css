@@ -9,32 +9,71 @@
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
+  align-items: flex-end;
+  gap: var(--space-4);
 }
 
-.checkRow {
-  display: inline-flex;
+.chips {
+  display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-secondary-size);
+  flex-wrap: wrap;
+}
+
+.chip {
+  height: var(--control-height-sm);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
   color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-secondary-size);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
+}
+
+.chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-subtle);
+  color: var(--accent-default);
 }
 
 .cellStack {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
-.cellTitle {
-  font-weight: var(--text-numeric-weight);
+.titleButton {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--text-primary);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.titleButton:hover {
+  color: var(--accent-default);
+  text-decoration: underline;
 }
 
 .muted {
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: var(--text-secondary-size);
 }
 
@@ -60,18 +99,8 @@
 
 .detailHeader {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.breadcrumbs {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-secondary-size);
-  color: var(--text-secondary);
+  flex-direction: column;
+  gap: var(--component-gap);
 }
 
 .crumbLink {
@@ -99,26 +128,37 @@
 .panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--section-gap);
+  min-width: 0;
 }
 
-.split {
-  display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
+.subSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--border-subtle);
 }
 
-@media (max-width: 1080px) {
-  .split {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.subTitle {
+  margin: 0;
+  font-size: var(--text-card-title-size);
+  font-weight: var(--text-card-title-weight);
+  color: var(--text-primary);
+}
+
+.bannerList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
 }
 
 .stack {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--related-gap);
 }
 
 .rowBetween {
@@ -133,7 +173,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--component-gap);
 }
 
 /* --------------------------------------------------------------- file tree */
@@ -174,7 +214,7 @@
 
 .treeRowSelected {
   background: var(--bg-subtle);
-  box-shadow: inset 3px 0 0 var(--accent-default);
+  box-shadow: inset var(--space-1) 0 0 var(--accent-default);
 }
 
 .treePath {
@@ -224,11 +264,17 @@
 .runCard {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: var(--related-gap);
+  padding: var(--panel-padding);
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--motion-hover) var(--motion-ease);
+}
+
+.runCard:hover {
+  border-color: var(--border-strong);
 }
 
 .runParams {
@@ -283,10 +329,29 @@
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
+  transition:
+    border-color var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease);
+}
+
+.snapshotRow:hover {
+  background: var(--bg-hover);
 }
 
 .snapshotRowActive {
-  box-shadow: inset 3px 0 0 var(--accent-default);
+  border-color: var(--accent-border);
+  background: var(--bg-active);
+}
+
+.snapshotSelect {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .snapshotMeta {
@@ -303,7 +368,7 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   font-family: var(--font-mono);
   font-size: var(--text-caption-size);
   color: var(--text-secondary);
@@ -338,7 +403,7 @@
   color: var(--accent-default);
   font-family: var(--font-mono);
   font-size: var(--text-caption-size);
-  padding: 2px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   cursor: pointer;
   overflow-wrap: anywhere;
   text-align: left;
@@ -373,23 +438,37 @@
 .matrixTable {
   border-collapse: collapse;
   width: 100%;
-  font-size: var(--text-secondary-size);
+  font-size: var(--text-body-size);
 }
 
 .matrixTable th,
 .matrixTable td {
   padding: var(--space-2) var(--space-3);
-  border-bottom: var(--border-width) solid var(--border-default);
+  border-bottom: var(--border-width) solid var(--border-subtle);
   text-align: right;
+  vertical-align: middle;
   white-space: nowrap;
 }
 
 .matrixTable thead th {
   position: sticky;
   top: 0;
+  z-index: var(--z-sticky);
+  height: 36px;
+  border-bottom-color: var(--border-default);
   background: var(--bg-surface);
-  font-weight: var(--text-card-title-weight);
-  color: var(--text-primary);
+  font-weight: 400;
+  font-size: var(--text-caption-size);
+  color: var(--text-muted);
+}
+
+.matrixTable tbody tr {
+  height: var(--table-row-height);
+  transition: background-color var(--motion-hover) var(--motion-ease);
+}
+
+.matrixTable tbody tr:hover {
+  background: var(--bg-hover);
 }
 
 .matrixTable th:first-child,
@@ -494,8 +573,13 @@
 .dirRow {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--space-2);
+}
+
+.dirRow > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 .dirList {
@@ -527,7 +611,7 @@
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: var(--text-caption-size);
-  padding: 1px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   cursor: pointer;
 }
 

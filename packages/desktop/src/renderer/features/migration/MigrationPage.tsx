@@ -3,10 +3,22 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import type { MigratePlan, MigrateProgress } from '@researchos/shared'
 
-import { Banner, Button, Card, Page, PageHeader, Skeleton, TextInput } from '../../design/components'
+import {
+  Banner,
+  Button,
+  Card,
+  Page,
+  PageHeader,
+  ProgressBar,
+  Row,
+  Rows,
+  Skeleton,
+  TextInput
+} from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
+import styles from './MigrationPage.module.css'
 
 function bytes(value: number): string {
   if (value < 1024) return `${value} B`
@@ -29,7 +41,8 @@ export default function MigrationPage(): JSX.Element {
   const [jobId, setJobId] = useState<string | null>(null)
   const [progress, setProgress] = useState<MigrateProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'choose' | 'plan' | 'start' | null>(null)
+  const busy = busyAction !== null
 
   const changeTarget = (value: string): void => {
     setTarget(value)
@@ -40,7 +53,7 @@ export default function MigrationPage(): JSX.Element {
 
   const choose = async (): Promise<void> => {
     setError(null)
-    setBusy(true)
+    setBusyAction('choose')
     try {
       const picked = await ipc.invoke('app.pickFolder', {
         title: t('pages.migration.field_target_label')
@@ -49,7 +62,7 @@ export default function MigrationPage(): JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -57,20 +70,20 @@ export default function MigrationPage(): JSX.Element {
     setError(null)
     setProgress(null)
     setPlan(null)
-    setBusy(true)
+    setBusyAction('plan')
     try {
       setPlan(await ipc.invoke('workspace.migrate.plan', { targetRoot: target }))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const start = async (): Promise<void> => {
     if (!plan?.canProceed) return
     setError(null)
-    setBusy(true)
+    setBusyAction('start')
     setPlan(null)
     setTarget(plan.targetRoot)
     try {
@@ -80,7 +93,7 @@ export default function MigrationPage(): JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -123,6 +136,10 @@ export default function MigrationPage(): JSX.Element {
   }, [client, jobId])
 
   const running = jobId !== null
+  const percent =
+    progress !== null && progress.totalBytes > 0
+      ? (progress.processedBytes / progress.totalBytes) * 100
+      : 0
 
   return (
     <Page>
@@ -137,16 +154,33 @@ export default function MigrationPage(): JSX.Element {
         </Banner>
       )}
       <Card title={t('pages.migration.card_new_location')}>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
-          <TextInput
-            label={t('pages.migration.field_target_label')}
-            value={target}
-            onChange={changeTarget}
+        <div className={styles.fieldRow}>
+          <div className={styles.fieldGrow}>
+            <TextInput
+              label={t('pages.migration.field_target_label')}
+              value={target}
+              onChange={changeTarget}
+              disabled={busy || running}
+              hint={t('pages.migration.field_target_desc')}
+            />
+          </div>
+          <Button
+            variant="secondary"
+            loading={busyAction === 'choose'}
+            onClick={() => void choose()}
             disabled={busy || running}
-            hint={t('pages.migration.field_target_desc')}
-          />
-          <Button variant="secondary" onClick={() => void choose()} disabled={busy || running}>
+          >
             {t('pages.migration.btn_browse')}
+          </Button>
+        </div>
+        <div className={styles.actions}>
+          <Button
+            variant="secondary"
+            loading={busyAction === 'plan'}
+            onClick={() => void makePlan()}
+            disabled={target === '' || busy || running}
+          >
+            {t('pages.migration.btn_plan')}
           </Button>
         </div>
       </Card>
@@ -156,57 +190,55 @@ export default function MigrationPage(): JSX.Element {
           {progress === null ? (
             <Skeleton />
           ) : (
-            <div>
-              <div>{progress.currentStep}</div>
-              <div>
+            <div className={styles.progress}>
+              <ProgressBar value={percent} label={progress.currentStep} />
+              <span className={styles.progressStep}>{progress.currentStep}</span>
+              <span className={styles.progressBytes}>
                 {t('pages.migration.progress_bytes', {
                   done: bytes(progress.processedBytes),
                   total: bytes(progress.totalBytes)
                 })}
-              </div>
+              </span>
             </div>
           )}
-          <Button variant="danger" onClick={() => void cancel()}>
-            {t('pages.migration.btn_cancel')}
-          </Button>
+          <div className={styles.actions}>
+            <Button variant="danger" onClick={() => void cancel()}>
+              {t('pages.migration.btn_cancel')}
+            </Button>
+          </div>
         </Card>
       )}
 
       {plan !== null && (
         <Card title={t('pages.migration.card_plan')}>
-          <div>{t('pages.migration.plan_paths', { source: plan.sourceRoot, target: plan.targetRoot })}</div>
-          <div>
-            {t('pages.migration.row_required')}: {bytes(plan.requiredBytes)}
-          </div>
-          <div>
-            {t('pages.migration.row_free')}: {bytes(plan.freeBytes)}
-          </div>
-          <div>{t('pages.migration.row_items', { count: plan.items.length })}</div>
+          <p className={styles.planPath}>
+            {t('pages.migration.plan_paths', { source: plan.sourceRoot, target: plan.targetRoot })}
+          </p>
+          <Rows>
+            <Row label={t('pages.migration.row_required')} value={bytes(plan.requiredBytes)} />
+            <Row label={t('pages.migration.row_free')} value={bytes(plan.freeBytes)} />
+          </Rows>
+          <p className={styles.planMeta}>
+            {t('pages.migration.row_items', { count: plan.items.length })}
+          </p>
           {plan.warnings.map((warning) => (
             <Banner key={warning} tone="warning">
               {warning}
             </Banner>
           ))}
           {!plan.canProceed && <Banner tone="danger">{t('pages.migration.banner_target_blocked')}</Banner>}
+          <div className={styles.actions}>
+            <Button
+              variant="primary"
+              loading={busyAction === 'start'}
+              onClick={() => void start()}
+              disabled={!plan.canProceed || busy || running}
+            >
+              {t('pages.migration.btn_start')}
+            </Button>
+          </div>
         </Card>
       )}
-
-      <div style={{ display: 'flex', gap: 12 }}>
-        <Button
-          variant="secondary"
-          onClick={() => void makePlan()}
-          disabled={target === '' || busy || running}
-        >
-          {t('pages.migration.btn_plan')}
-        </Button>
-        <Button
-          variant="primary"
-          onClick={() => void start()}
-          disabled={plan === null || !plan.canProceed || busy || running}
-        >
-          {t('pages.migration.btn_start')}
-        </Button>
-      </div>
     </Page>
   )
 }

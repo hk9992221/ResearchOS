@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react'
 
 import type { ExperimentDetail, RunParams, RunSummary } from '@researchos/shared'
 
-import { Badge, Button, Card, EmptyState } from '../../design/components'
+import { Badge, Button, Card, EmptyState, Menu } from '../../design/components'
 import { useT } from '../../i18n'
 import { RunStatusBadge } from './StatusBadge'
 import { RunDialog } from './RunDialog'
@@ -71,46 +71,42 @@ export function RunsTab({ projectId, detail, archived, notify }: RunsTabProps): 
             {detail.runs.map((run) => (
               <div key={run.id} className={styles.runCard}>
                 <div className={styles.rowBetween}>
-                  <div className={styles.cellStack}>
-                    <span className={styles.cellTitle}>{run.displayName || run.title}</span>
-                    <span className={styles.muted}>
-                      {t('pages.experiments.col_analyzed')}: {formatTime(run.lastAnalyzedAt)}
-                    </span>
-                  </div>
+                  <button type="button" className={styles.titleButton} onClick={() => openRun(run.id)}>
+                    {run.displayName || run.title}
+                  </button>
                   <div className={styles.badges}>
                     <RunStatusBadge status={run.status} />
                     <Badge tone="neutral">{run.paramCount}</Badge>
+                    <Menu
+                      label={t('pages.experiments.row_actions')}
+                      items={[
+                        {
+                          id: 'edit',
+                          label: t('pages.experiments.btn_edit'),
+                          disabled: archived,
+                          onSelect: () => setDialog({ run })
+                        },
+                        ...(run.paramCount > 0
+                          ? [
+                              {
+                                id: 'reuse',
+                                label: t('pages.experiments.btn_reuse_params'),
+                                disabled: archived,
+                                onSelect: () => setDialog({ run: null, params: run.params })
+                              }
+                            ]
+                          : [])
+                      ]}
+                    />
                   </div>
                 </div>
+                <span className={styles.muted}>
+                  {t('pages.experiments.col_analyzed')}: {formatTime(run.lastAnalyzedAt)}
+                </span>
                 <div className={styles.runParams}>
                   {paramLine(run) === '' ? t('pages.experiments.params_none') : paramLine(run)}
                 </div>
                 {run.dirRef !== null && <span className={styles.mono}>{run.dirRef}</span>}
-                <div className={styles.actions}>
-                  <Button variant="ghost" size="sm" onClick={() => openRun(run.id)}>
-                    {t('pages.experiments.action_open')}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setDialog({ run })}
-                    disabled={archived}
-                    title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
-                  >
-                    {t('pages.experiments.btn_edit')}
-                  </Button>
-                  {run.paramCount > 0 && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setDialog({ run: null, params: run.params })}
-                      disabled={archived}
-                      title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
-                    >
-                      {t('pages.experiments.btn_reuse_params')}
-                    </Button>
-                  )}
-                </div>
               </div>
             ))}
           </div>

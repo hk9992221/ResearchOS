@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 
 import type { IdeaHistoryEntry, IdeaHistoryKind, IdeaStatus } from '@researchos/shared'
 
-import { Badge, Button, EmptyState, ErrorState, Skeleton } from '../../design/components'
+import { Badge, Button, Card, EmptyState, ErrorState, Skeleton } from '../../design/components'
 import { useT } from '../../i18n'
 import { ideasApi } from './api'
 import {
@@ -86,10 +86,7 @@ export function HistoryTimeline({ projectId, ideaId }: HistoryTimelineProps): JS
   }
 
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHead}>
-        <h2 className={styles.sectionTitle}>{t('pages.ideas.tab_history')}</h2>
-      </div>
+    <Card title={t('pages.ideas.tab_history')}>
       <div className={styles.chips} role="group" aria-label={t('pages.ideas.tab_history')}>
         {HISTORY_KINDS.map((kind) => (
           <button
@@ -174,13 +171,13 @@ export function HistoryTimeline({ projectId, ideaId }: HistoryTimelineProps): JS
           <Button
             variant="secondary"
             size="sm"
-            disabled={history.isFetchingNextPage}
+            loading={history.isFetchingNextPage}
             onClick={() => void history.fetchNextPage()}
           >
             {t('pages.ideas.history_more')}
           </Button>
         </div>
       )}
-    </section>
+    </Card>
   )
 }

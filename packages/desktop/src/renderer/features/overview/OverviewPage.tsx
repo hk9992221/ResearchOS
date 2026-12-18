@@ -320,7 +320,7 @@ function ProjectOverview({ pid }: { pid: string }): JSX.Element {
               onClick={() => void query.refetch()}
             />
             {exportHref !== undefined && (
-              <Button variant="secondary" size="sm" onClick={() => navigate(exportHref)}>
+              <Button variant="secondary" onClick={() => navigate(exportHref)}>
                 {t('shell.overview.btn_export')}
               </Button>
             )}

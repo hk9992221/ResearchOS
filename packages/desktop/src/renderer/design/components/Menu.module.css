@@ -1,22 +1,21 @@
 .root {
-  position: relative;
   display: inline-flex;
 }
 
 .popup {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  right: 0;
-  z-index: 50;
+  position: fixed;
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 200px;
   padding: var(--space-1);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
-  box-shadow: var(--shadow-overlay);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  box-shadow: var(--shadow-raised);
+  transform-origin: top right;
+  animation: scale-in var(--motion-transition) var(--motion-ease-out) both;
 }
 
 .item {
@@ -36,8 +35,10 @@
   transition: background var(--motion-hover) var(--motion-ease);
 }
 
-.item:hover {
+.item:hover,
+.item:focus-visible {
   background: var(--bg-hover);
+  outline: none;
 }
 
 .item:disabled {

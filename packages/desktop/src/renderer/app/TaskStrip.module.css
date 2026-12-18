@@ -1,9 +1,9 @@
 .strip {
   display: flex;
   align-items: center;
-  gap: var(--component-gap);
+  gap: var(--space-3);
   flex-wrap: wrap;
-  min-height: var(--space-10);
+  min-height: var(--space-9);
   padding: var(--space-1) var(--page-padding);
   border-bottom: var(--border-width) solid var(--border-default);
   background: var(--bg-subtle);
@@ -29,13 +29,14 @@
   width: 120px;
   height: var(--space-1);
   overflow: hidden;
-  border-radius: var(--radius-sm);
-  background: var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-active);
 }
 
 .bar {
   display: block;
   height: 100%;
+  border-radius: var(--radius-pill);
   background: var(--accent-default);
   transition: width var(--motion-transition) var(--motion-ease);
 }

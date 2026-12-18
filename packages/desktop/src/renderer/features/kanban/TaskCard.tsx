@@ -3,7 +3,7 @@ import { Star, TriangleAlert } from 'lucide-react'
 
 import type { TaskSummary } from '@researchos/shared'
 
-import { IconButton } from '../../design/components'
+import { Chip, IconButton } from '../../design/components'
 import { useT } from '../../i18n'
 import { iconFor } from '../../app/icons'
 import { isOverdue } from './board-model'
@@ -123,10 +123,9 @@ export function TaskCard({
       )}
       <div className={styles.cardMeta}>
         {task.blocked && (
-          <span className={styles.blockedBadge}>
-            <TriangleAlert aria-hidden="true" size={14} />
+          <Chip tone="danger" icon={TriangleAlert}>
             {t('pages.kanban.blocked_yes')}
-          </span>
+          </Chip>
         )}
         {task.deadline !== null && (
           <span className={[styles.due, isOverdue(task.deadline) ? styles.dueOverdue : ''].join(' ')}>
@@ -160,9 +159,7 @@ export function TaskCard({
       {task.labels.length > 0 && (
         <div className={styles.labels}>
           {task.labels.map((label) => (
-            <span key={label} className={styles.label}>
-              {label}
-            </span>
+            <Chip key={label}>{label}</Chip>
           ))}
         </div>
       )}

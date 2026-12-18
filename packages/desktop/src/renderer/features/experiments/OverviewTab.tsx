@@ -1,9 +1,8 @@
 import type { ExperimentDetail, SnapshotSummary } from '@researchos/shared'
 
-import { Badge, Button, Card, CardGrid } from '../../design/components'
+import { Badge, Button, Card, CardGrid, EmptyState } from '../../design/components'
 import { useT } from '../../i18n'
 import { GitPanel } from './GitPanel'
-import { DirBadge } from './StatusBadge'
 import { formatTime, rulesSummaryText } from './model'
 import styles from './experiments.module.css'
 
@@ -56,16 +55,6 @@ export function OverviewTab({
                 ? t('pages.experiments.value_none')
                 : t('pages.experiments.about_purpose', { value: experiment.purpose })}
             </p>
-            <p className={styles.muted}>
-              {t('pages.experiments.about_counts', {
-                runs: detail.runs.length,
-                ideas: detail.linkedIdeas.length,
-                snapshots: detail.recentSnapshots.length
-              })}
-            </p>
-            <div className={styles.badges}>
-              <DirBadge status={dirStatus} />
-            </div>
           </div>
         </Card>
 
@@ -138,7 +127,7 @@ export function OverviewTab({
 
       <Card title={t('pages.experiments.card_recent')}>
         {recent.length === 0 ? (
-          <p className={styles.muted}>{t('pages.experiments.recent_empty')}</p>
+          <EmptyState title={t('pages.experiments.recent_empty')} headingLevel={3} compact />
         ) : (
           <div className={styles.snapshotList}>
             {recent.map((snapshot) => (

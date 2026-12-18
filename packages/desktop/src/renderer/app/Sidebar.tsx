@@ -85,10 +85,11 @@ function NavEntry({ entry, href, active, collapsed, badge }: NavEntryProps): JSX
 }
 
 /**
- * Sidebar is the application navigation (§6.3): the workspace switcher, the
- * global entries, the module entries of the open project, and the system
- * entries. Folding hides the labels but keeps icons, names and tooltips; the
- * selected destination is marked for assistive tech.
+ * Sidebar is the application navigation: the workspace mark, the global
+ * entries, the module entries of the open project under its name, and the
+ * system entries pinned to the bottom. Folding hides the labels but keeps
+ * icons, names and tooltips; the selected destination is marked for
+ * assistive tech.
  */
 function pluginIcon(name: string | undefined): LucideIcon {
   if (name !== undefined && name in ICONS) return ICONS[name as IconName]
@@ -196,15 +197,15 @@ export function Sidebar({
     >
       <button
         type="button"
-        className={styles.workspace}
+        className={styles.brand}
         aria-label={workspaceName}
         title={collapsed ? workspaceName : undefined}
         onClick={() => navigate('/')}
       >
-        <span className={styles.workspaceIcon}>
+        <span className={styles.brandMark}>
           <WorkspaceIcon aria-hidden="true" strokeWidth={2} />
         </span>
-        {!collapsed && <span className={styles.workspaceName}>{workspaceName}</span>}
+        {!collapsed && <span className={styles.brandName}>{workspaceName}</span>}
       </button>
 
       <div className={styles.group}>
@@ -216,6 +217,11 @@ export function Sidebar({
               activeProject !== null &&
               (projectItems.length > 0 || projectPlugins.length > 0) && (
                 <div className={styles.subGroup}>
+                  {!collapsed && (
+                    <p className={styles.subGroupLabel} title={activeProject.name}>
+                      {activeProject.name}
+                    </p>
+                  )}
                   {projectItems.map(renderEntry)}
                   {projectPlugins.map(renderPlugin)}
                 </div>
@@ -227,7 +233,10 @@ export function Sidebar({
 
       <div className={styles.spacer} />
 
-      <div className={styles.group}>{system.map(renderEntry)}</div>
+      <div className={[styles.group, styles.groupSystem].join(' ')}>
+        {!collapsed && <p className={styles.sectionLabel}>{t('shell.nav.section_system')}</p>}
+        {system.map(renderEntry)}
+      </div>
     </nav>
   )
 }

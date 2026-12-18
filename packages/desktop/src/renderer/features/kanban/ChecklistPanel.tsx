@@ -252,13 +252,13 @@ export function ChecklistPanel({
             disabled={busy}
             onChange={setText}
           />
-          <Button type="submit" variant="secondary" size="sm" icon={Plus} disabled={busy}>
+          <Button type="submit" variant="secondary" icon={Plus} loading={busy}>
             {t('pages.kanban.field_checklist_add')}
           </Button>
         </form>
       )}
       {items.length > 0 && (
-        <p className={styles.muted}>
+        <p className={styles.countLine}>
           <Check aria-hidden="true" size={12} />{' '}
           {t('pages.kanban.count_pair', {
             done: items.filter((item) => item.done).length,

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Banner, Button, Modal, SelectField, Skeleton } from '../../design/components'
+import { Banner, Button, EmptyState, IconButton, Modal, SelectField, Skeleton } from '../../design/components'
+import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import type { useBodyEditor } from './useBodyEditor'
@@ -38,10 +39,16 @@ export function NoteHistory({ editor, readOnly }: {
   }
   return (
     <>
-      <Button size="sm" variant="ghost" disabled={!editor.ready} onClick={() => {
-        setChoice(null)
-        setOpen(true)
-      }}>{t('pages.notes.history')}</Button>
+      <IconButton
+        icon={iconFor('clock')}
+        label={t('pages.notes.history')}
+        size="sm"
+        disabled={!editor.ready}
+        onClick={() => {
+          setChoice(null)
+          setOpen(true)
+        }}
+      />
       <Modal open={open} title={t('pages.notes.history')} onClose={() => setOpen(false)}
         footer={
           <>
@@ -56,10 +63,10 @@ export function NoteHistory({ editor, readOnly }: {
         }
       >
         {error ? <Banner tone="danger">{error.message}</Banner> : list.isPending ? <Skeleton /> : !selected ? (
-          <p>{t('pages.notes.history_empty')}</p>
+          <EmptyState compact headingLevel={3} title={t('pages.notes.history_empty')} />
         ) : (
           <>
-            <SelectField label={t('pages.notes.history')} value={String(selected.id)}
+            <SelectField label={t('pages.notes.history')} hideLabel value={String(selected.id)}
               options={versions.map((item) => ({
                 value: String(item.id),
                 label: new Date(item.savedAt).toLocaleString() + ' · ' + item.preview.replace(/\s+/g, ' ').slice(0, 48)

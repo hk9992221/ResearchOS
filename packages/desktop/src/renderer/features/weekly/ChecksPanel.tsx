@@ -86,9 +86,7 @@ export function ChecksPanel({
         </Badge>
       </div>
       {unresolved > 0 && (
-        <Banner tone="warning" title={t('pages.weekly_review.confirm_blocked', { n: unresolved })}>
-          {t('pages.weekly_review.confirm_blocked_hint')}
-        </Banner>
+        <Banner tone="warning" title={t('pages.weekly_review.confirm_blocked', { n: unresolved })} />
       )}
       <ul className={styles.checkList} aria-label={t('pages.weekly_review.tab_checks')}>
         {ordered.map((violation) => {
@@ -131,7 +129,6 @@ export function ChecksPanel({
                   </div>
                 ) : (
                   <div className={styles.ackBox}>
-                    <span className={styles.ackNote}>{t('pages.weekly_review.ack_desc')}</span>
                     <Button variant="secondary" onClick={() => onToggleAck(violation)}>
                       {t('pages.weekly_review.btn_ack')}
                     </Button>

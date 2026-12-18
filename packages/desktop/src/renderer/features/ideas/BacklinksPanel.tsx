@@ -5,7 +5,7 @@ import { Background, Controls, ReactFlow, type Edge, type Node } from '@xyflow/r
 
 import type { ContextGraph } from '@researchos/shared'
 
-import { Badge, EmptyState, ErrorState, Skeleton } from '../../design/components'
+import { Badge, Card, EmptyState, ErrorState, Segmented, Skeleton } from '../../design/components'
 import { useT } from '../../i18n'
 import { ideasApi } from './api'
 import { entityRoute, formatTime, graphNodeLabel, isContextKind, rosHref } from './model'
@@ -47,7 +47,9 @@ export function BacklinksPanel({ projectId, ideaId }: BacklinksPanelProps): JSX.
         data: { label: graphNodeLabel(node) },
         style: {
           width: 160,
-          border: node.center ? '2px solid var(--accent-default)' : '1px solid var(--border-default)',
+          border: node.center
+            ? 'var(--border-focus-width) solid var(--accent-default)'
+            : 'var(--border-width) solid var(--border-default)',
           borderRadius: 'var(--radius-md)',
           background: 'var(--bg-surface)',
           color: 'var(--text-primary)',
@@ -90,23 +92,20 @@ export function BacklinksPanel({ projectId, ideaId }: BacklinksPanelProps): JSX.
   const backlinks = context.data?.backlinks ?? []
 
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHead}>
-        <h2 className={styles.sectionTitle}>{t('pages.ideas.backlinks_title')}</h2>
-        <div className={styles.segmented} role="group" aria-label={t('pages.ideas.backlinks_title')}>
-          {[1, 2].map((value) => (
-            <button
-              key={value}
-              type="button"
-              className={styles.segment}
-              aria-pressed={depth === value}
-              onClick={() => setDepth(value as 1 | 2)}
-            >
-              {t(value === 1 ? 'pages.ideas.backlinks_depth_1' : 'pages.ideas.backlinks_depth_2')}
-            </button>
-          ))}
-        </div>
-      </div>
+    <Card
+      title={t('pages.ideas.backlinks_title')}
+      actions={
+        <Segmented
+          label={t('pages.ideas.backlinks_title')}
+          items={[
+            { id: '1', label: t('pages.ideas.backlinks_depth_1') },
+            { id: '2', label: t('pages.ideas.backlinks_depth_2') }
+          ]}
+          value={String(depth)}
+          onChange={(id) => setDepth(id === '2' ? 2 : 1)}
+        />
+      }
+    >
 
       {backlinks.length === 0 && (graph?.nodes.length ?? 0) <= 1 ? (
         <EmptyState
@@ -175,6 +174,6 @@ export function BacklinksPanel({ projectId, ideaId }: BacklinksPanelProps): JSX.
           )}
         </>
       )}
-    </section>
+    </Card>
   )
 }

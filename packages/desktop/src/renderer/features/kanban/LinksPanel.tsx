@@ -4,7 +4,7 @@ import { Plus, X } from 'lucide-react'
 
 import type { EntityType, RelationType, TaskDetail, TaskLink } from '@researchos/shared'
 
-import { Button, IconButton, SelectField, TextInput } from '../../design/components'
+import { Badge, Button, IconButton, SelectField, TextInput } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { kanbanApi } from './api'
@@ -160,7 +160,7 @@ export function LinksPanel({ projectId, detail, readOnly, notify }: LinksPanelPr
               </span>
               <span className={styles.linkTitle}>{link.dstTitle}</span>
               {link.targetState === 'deleted' && (
-                <span className={styles.linkDeleted}>{t('pages.kanban.link_target_deleted')}</span>
+                <Badge tone="warning">{t('pages.kanban.link_target_deleted')}</Badge>
               )}
               {!readOnly && (
                 <IconButton

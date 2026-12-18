@@ -176,7 +176,7 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
               return (
                 <li key={`${item.kind}:${item.projectId}:${item.entityId}`}>
                   <button type="button" className={styles.feedRow} title={label} onClick={() => open(item)}>
-                    <Icon aria-hidden="true" className={styles.feedIcon} />
+                    <Icon aria-hidden="true" className={styles.feedIcon} strokeWidth={2} />
                     <span className={styles.workText}>
                       <span className={styles.feedSummary}>{label}</span>
                       <span className={styles.workMeta}>

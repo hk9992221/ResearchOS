@@ -1,20 +1,8 @@
 /* Paper page, Paper Note form and the PDF viewer. */
 
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.citation {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-caption-size);
-}
-
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width);
   gap: var(--space-4);
   align-items: start;
 }
@@ -34,7 +22,7 @@
 .formGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 @media (max-width: 860px) {
@@ -51,27 +39,16 @@
 
 .label {
   color: var(--text-secondary);
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
   font-weight: 500;
 }
 
 .textarea {
   width: 100%;
   min-height: 96px;
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
   font-size: var(--text-body-size);
-  line-height: 1.55;
+  line-height: var(--line-height-body);
   resize: vertical;
-}
-
-.textarea:focus {
-  outline: 2px solid var(--accent-default);
-  outline-offset: 1px;
 }
 
 .bodyTextarea {
@@ -82,24 +59,18 @@
 .cardActions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-}
-
-.saveState {
-  color: var(--text-muted);
-  font-size: var(--text-caption-size);
-  font-variant-numeric: tabular-nums;
+  gap: var(--component-gap);
 }
 
 .conflictActions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 
 .relatedList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -108,9 +79,13 @@
 .relatedItem {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-1) 0;
-  border-bottom: var(--border-width) solid var(--border-default);
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.relatedItem:last-child {
+  border-bottom: none;
 }
 
 .relatedButton {
@@ -119,7 +94,7 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
   text-align: left;
   cursor: pointer;
 }
@@ -131,21 +106,21 @@
 
 .muted {
   color: var(--text-muted);
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
 }
 
 .grid {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-4);
 }
 
 /* --------------------------------------------------------------- PDF */
 
 .pdfShell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width);
+  gap: var(--space-4);
   height: calc(100vh - 180px);
   min-height: 420px;
 }
@@ -163,8 +138,9 @@
   flex-direction: column;
   min-height: 0;
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -172,8 +148,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-bottom: var(--border-width) solid var(--border-default);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border-width) solid var(--border-subtle);
   background: var(--bg-surface);
   flex-wrap: wrap;
 }
@@ -195,17 +171,25 @@
   flex: 1;
 }
 
-.pageInput {
+.pageInput:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']) {
   width: 64px;
-  padding: 4px 6px;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font: inherit;
   font-size: var(--text-caption-size);
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.rendering {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
 }
 
 .pageTotal {
@@ -224,12 +208,13 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
+  background: var(--bg-canvas);
 }
 
 .pageFrame {
   position: relative;
   background: var(--bg-surface);
-  box-shadow: var(--shadow-card, 0 1px 6px rgba(0, 0, 0, 0.18));
+  box-shadow: var(--shadow-raised);
 }
 
 .pageCanvas {
@@ -264,27 +249,28 @@
 }
 
 .highlight {
+  --pdf-highlight-default: color-mix(in srgb, var(--status-warning) 55%, transparent);
   position: absolute;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   opacity: 0.42;
   mix-blend-mode: multiply;
 }
 
 .highlightFlash {
-  outline: 2px solid var(--accent-default);
+  outline: var(--border-focus-width) solid var(--accent-default);
   opacity: 0.6;
 }
 
 .selectionBar {
   position: sticky;
   bottom: 0;
-  z-index: 3;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   background: var(--bg-surface);
-  border-top: var(--border-width) solid var(--border-default);
+  border-top: var(--border-width) solid var(--border-subtle);
   flex-wrap: wrap;
 }
 
@@ -293,7 +279,7 @@
   min-width: 160px;
   max-width: 420px;
   color: var(--text-secondary);
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -304,8 +290,9 @@
   flex-direction: column;
   min-height: 0;
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -314,29 +301,30 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2);
-  border-bottom: var(--border-width) solid var(--border-default);
+  padding: 0 var(--panel-padding);
+  border-bottom: var(--border-width) solid var(--border-subtle);
 }
 
-.sidebarTitle {
-  margin: 0;
-  font-size: var(--text-caption-size);
-  font-weight: 600;
-  color: var(--text-secondary);
+.sidebarHead > :first-child {
+  flex: 1;
 }
 
 .sidebarBody {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--panel-padding);
 }
 
 .annotation {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-2) 0;
-  border-bottom: var(--border-width) solid var(--border-default);
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.annotation:last-child {
+  border-bottom: none;
 }
 
 .annotationButton {
@@ -345,7 +333,7 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
   text-align: left;
   cursor: pointer;
   display: -webkit-box;
@@ -361,7 +349,7 @@
 .annotationMeta {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   flex-wrap: wrap;
   color: var(--text-muted);
   font-size: var(--text-caption-size);
@@ -384,23 +372,20 @@
 }
 
 .linkBadge {
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-sm);
+  height: var(--space-5);
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-pill);
   background: var(--accent-subtle);
   color: var(--accent-default);
   font: inherit;
   font-size: var(--text-caption-size);
   cursor: pointer;
+  transition: border-color var(--motion-hover) var(--motion-ease);
 }
 
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+.linkBadge:hover {
+  border-color: var(--accent-border);
 }
 
 .dialogForm {
@@ -415,15 +400,16 @@
   font-size: var(--text-caption-size);
 }
 
-.pdfSearch {
+.pdfSearch:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']) {
   flex: 1;
   min-width: 80px;
-  padding: var(--space-1) var(--space-2);
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font: inherit;
+  font-size: var(--text-secondary-size);
 }
 
 /* PDF.js supplies per-run dimensions and transforms through CSS variables. */
@@ -458,7 +444,7 @@
 
 .textLayer mark[aria-current] {
   background: color-mix(in srgb, var(--status-warning) 68%, transparent);
-  outline: 1px solid var(--status-warning);
+  outline: var(--border-width) solid var(--status-warning);
 }
 
 .pdfShell.pdfSplit {
@@ -496,9 +482,9 @@
 
 .pdfHandle::after {
   content: '';
-  width: 3px;
-  height: 36px;
-  border-radius: var(--radius-sm);
+  width: var(--space-1);
+  height: var(--space-9);
+  border-radius: var(--radius-pill);
   background: var(--border-strong);
 }
 
@@ -532,9 +518,9 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border-top: var(--border-width) solid var(--border-default);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--panel-padding);
+  border-top: var(--border-width) solid var(--border-subtle);
 }
 
 @media (max-width: 760px) {

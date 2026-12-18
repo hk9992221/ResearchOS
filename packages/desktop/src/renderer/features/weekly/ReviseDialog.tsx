@@ -77,7 +77,7 @@ export function ReviseDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('pages.weekly_review.gen_close')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy}>
             {t('pages.weekly_review.revise_submit')}
           </Button>
         </>

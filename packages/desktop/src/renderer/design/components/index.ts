@@ -3,8 +3,10 @@ export {
   IconButton,
   type IconButtonProps,
   type IconButtonSize,
-  type IconButtonVariant
+  type IconButtonVariant,
+  type TooltipSide
 } from './IconButton'
+export { Spinner, type SpinnerProps } from './Spinner'
 export { EmptyState, type EmptyStateProps } from './EmptyState'
 export { ErrorState, type ErrorStateProps } from './ErrorState'
 export { Skeleton, type SkeletonProps } from './Skeleton'
@@ -23,6 +25,7 @@ export {
   Banner,
   ProgressBar,
   Badge,
+  Chip,
   Rows,
   Row,
   Table,

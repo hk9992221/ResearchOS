@@ -1,9 +1,21 @@
-.row {
-  cursor: pointer;
+.search {
+  width: 260px;
 }
 
-.row:hover {
-  background: var(--bg-hover);
+.search input {
+  width: 100%;
+}
+
+.sort {
+  width: 180px;
+}
+
+.sort select {
+  width: 100%;
+}
+
+.row {
+  cursor: pointer;
 }
 
 .row:focus-visible {
@@ -11,19 +23,10 @@
   outline-offset: calc(-1 * var(--border-focus-width));
 }
 
-.row td {
-  height: var(--table-row-height);
-  padding: 0 var(--space-2);
-  border-bottom: var(--border-width) solid var(--border-default);
-  vertical-align: middle;
-  font-size: var(--text-body-size);
-  color: var(--text-primary);
-}
-
 .name {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   min-width: 200px;
 }
 
@@ -66,35 +69,21 @@
 }
 
 .label {
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
   color: var(--text-secondary);
 }
 
 .input {
   width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-body-size);
-}
-
-.input:focus-visible {
-  outline: none;
-  border-color: var(--accent-default);
-  box-shadow: 0 0 0 var(--border-focus-width) var(--accent-subtle);
 }
 
 .textarea {
   resize: vertical;
   min-height: calc(var(--space-10) + var(--space-4));
-  line-height: var(--line-height-body);
 }
 
 .inputError {
-  border-color: var(--status-danger);
+  box-shadow: inset 0 0 0 var(--border-width) var(--status-danger);
 }
 
 .meta {

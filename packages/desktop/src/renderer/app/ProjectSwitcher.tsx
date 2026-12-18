@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 
@@ -29,6 +29,8 @@ export function ProjectSwitcher({ enabled = true }: ProjectSwitcherProps): JSX.E
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const currentProjectId = useShellStore((state) => state.currentProjectId)
   const setCurrentProjectId = useShellStore((state) => state.setCurrentProjectId)
@@ -43,6 +45,12 @@ export function ProjectSwitcher({ enabled = true }: ProjectSwitcherProps): JSX.E
   const current = projects.find((project) => project.id === currentProjectId)
   const FolderIcon = iconFor('projects')
   const ChevronIcon = iconFor('chevronDown')
+  const CheckIcon = iconFor('check')
+
+  const close = (returnFocus: boolean): void => {
+    setOpen(false)
+    if (returnFocus) triggerRef.current?.focus()
+  }
 
   useEffect(() => {
     if (!open) return
@@ -51,10 +59,15 @@ export function ProjectSwitcher({ enabled = true }: ProjectSwitcherProps): JSX.E
       if (!rootRef.current.contains(event.target as Node)) setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        close(true)
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
+    const selected = optionRefs.current.find((option) => option?.dataset.selected === 'true')
+    ;(selected ?? optionRefs.current[0] ?? null)?.focus()
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
@@ -63,18 +76,40 @@ export function ProjectSwitcher({ enabled = true }: ProjectSwitcherProps): JSX.E
 
   const choose = (projectId: string): void => {
     setCurrentProjectId(projectId)
-    setOpen(false)
+    close(false)
     navigate(routeHref('overview', { projectId }) ?? '/projects')
+  }
+
+  const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const options = optionRefs.current.filter((option): option is HTMLButtonElement => option !== null)
+    if (options.length === 0) return
+    const currentIndex = options.findIndex((option) => option === document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      options[(currentIndex + 1) % options.length]?.focus()
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      options[(currentIndex - 1 + options.length) % options.length]?.focus()
+    } else if (event.key === 'Tab') {
+      close(true)
+    }
   }
 
   return (
     <div className={styles.root} ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={styles.trigger}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setOpen(true)
+          }
+        }}
       >
         <FolderIcon aria-hidden="true" className={styles.icon} strokeWidth={2} />
         <span className={styles.name}>{current?.name ?? t('shell.page.projects')}</span>
@@ -82,7 +117,7 @@ export function ProjectSwitcher({ enabled = true }: ProjectSwitcherProps): JSX.E
       </button>
 
       {open && (
-        <div className={styles.panel}>
+        <div className={styles.panel} onKeyDown={onPanelKeyDown}>
           {projectsQuery.isPending && <Skeleton rows={3} />}
           {projectsQuery.isError && (
             <ErrorState
@@ -103,19 +138,27 @@ export function ProjectSwitcher({ enabled = true }: ProjectSwitcherProps): JSX.E
           )}
           {projects.length > 0 && (
             <ul className={styles.list} role="listbox" aria-label={t('shell.page.projects')}>
-              {projects.map((project) => (
+              {projects.map((project, index) => (
                 <li key={project.id}>
                   <button
+                    ref={(element) => {
+                      optionRefs.current[index] = element
+                    }}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={project.id === currentProjectId}
+                    data-selected={project.id === currentProjectId ? 'true' : 'false'}
                     className={[
                       styles.option,
                       project.id === currentProjectId ? styles.selected : ''
                     ].join(' ')}
                     onClick={() => choose(project.id)}
                   >
-                    {project.name}
+                    <span className={styles.optionName}>{project.name}</span>
+                    {project.id === currentProjectId && (
+                      <CheckIcon aria-hidden="true" className={styles.optionCheck} strokeWidth={2.5} />
+                    )}
                   </button>
                 </li>
               ))}

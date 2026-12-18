@@ -19,8 +19,7 @@ import {
   Page,
   PageHeader,
   Skeleton,
-  Tabs,
-  Toolbar
+  Tabs
 } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
@@ -345,12 +344,12 @@ export function PluginManagerPage(): JSX.Element {
       <PageHeader
         title={t('pages.plugins.title')}
         actions={
-          <Toolbar label={t('pages.plugins.toolbar')}>
+          <div className={styles.headerActions}>
             <Button
               variant="secondary"
+              loading={busy === 'market-refresh'}
               onClick={() => void refreshMarket()}
               disabled={busy !== null}
-              aria-busy={busy === 'market-refresh'}
             >
               {t('pages.plugins.refresh')}
             </Button>
@@ -373,7 +372,7 @@ export function PluginManagerPage(): JSX.Element {
             <Button variant="secondary" onClick={() => setSourcesOpen(true)} disabled={busy !== null}>
               {t('pages.plugins.source_settings')}
             </Button>
-          </Toolbar>
+          </div>
         }
       />
 

@@ -159,7 +159,7 @@ export function ResultSummary({
         <Button
           size="sm"
           variant="ghost"
-          disabled={metricsQuery.isFetching || gitQuery.isFetching}
+          loading={metricsQuery.isFetching || gitQuery.isFetching}
           onClick={refresh}
         >
           {t('pages.experiments.btn_refresh')}

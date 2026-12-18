@@ -232,7 +232,8 @@ export default function WorkspaceWizard(): JSX.Element {
               <Button
                 variant="primary"
                 onClick={() => void validate()}
-                disabled={busy || root.trim() === ''}
+                disabled={root.trim() === ''}
+                loading={busy}
               >
                 {t('pages.wizard.btn_validate')}
               </Button>

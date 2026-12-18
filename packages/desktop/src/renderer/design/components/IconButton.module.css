@@ -1,4 +1,5 @@
 .button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -10,7 +11,13 @@
   flex: none;
   transition:
     background-color var(--motion-hover) var(--motion-ease),
-    color var(--motion-hover) var(--motion-ease);
+    color var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease);
+}
+
+.button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring-color);
 }
 
 .button:disabled {
@@ -19,13 +26,13 @@
 }
 
 .sm {
-  width: 26px;
-  height: 26px;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
 }
 
 .md {
-  width: 32px;
-  height: 32px;
+  width: var(--control-height-md);
+  height: var(--control-height-md);
 }
 
 .nav {
@@ -62,4 +69,22 @@
 .active {
   background: var(--accent-subtle);
   color: var(--accent-default);
+}
+
+/* Tooltip: portaled to the body and positioned in viewport coordinates, so
+   it is never clipped by a scroll container and never widens one. */
+.tooltip {
+  position: fixed;
+  z-index: var(--z-toast);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption-size);
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: fade-in var(--motion-hover) var(--motion-ease) both;
 }

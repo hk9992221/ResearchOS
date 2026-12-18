@@ -95,7 +95,7 @@ export function UnlinkDialog({
             <Button variant="secondary" onClick={onClose} disabled={busy}>
               {t('pages.literature.btn_cancel')}
             </Button>
-            <Button variant="danger" onClick={() => void run()} disabled={busy || papers.length === 0} aria-busy={busy}>
+            <Button variant="danger" onClick={() => void run()} disabled={papers.length === 0} loading={busy}>
               {t('pages.literature.btn_delete_confirm')}
             </Button>
           </>

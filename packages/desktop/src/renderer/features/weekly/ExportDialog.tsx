@@ -50,6 +50,7 @@ export function ExportDialog({
   const [overwrite, setOverwrite] = useState(false)
   const [frontMatter, setFrontMatter] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [picking, setPicking] = useState(false)
   const [result, setResult] = useState<WeeklyExportResult | null>(null)
   const [error, setError] = useState<unknown>(null)
 
@@ -61,6 +62,7 @@ export function ExportDialog({
   }
 
   const chooseFolder = async (): Promise<void> => {
+    setPicking(true)
     try {
       const picked = await weeklyApi.pickFolder(
         t('pages.weekly_review.field_dir'),
@@ -70,6 +72,8 @@ export function ExportDialog({
       if (!picked.canceled && first !== undefined) setDestDir(first)
     } catch (cause) {
       setError(cause)
+    } finally {
+      setPicking(false)
     }
   }
 
@@ -107,7 +111,7 @@ export function ExportDialog({
           <Button variant="secondary" onClick={close} disabled={busy}>
             {t('pages.weekly_review.gen_close')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy}>
             {t('pages.weekly_review.btn_export_run')}
           </Button>
         </>
@@ -133,7 +137,12 @@ export function ExportDialog({
               hint={t('pages.weekly_review.field_dir_hint')}
             />
           </div>
-          <Button variant="secondary" onClick={() => void chooseFolder()}>
+          <Button
+            variant="secondary"
+            loading={picking}
+            disabled={busy}
+            onClick={() => void chooseFolder()}
+          >
             {t('pages.weekly_review.btn_choose_dir')}
           </Button>
         </div>
@@ -141,7 +150,6 @@ export function ExportDialog({
           label={t('pages.weekly_review.field_overwrite')}
           checked={overwrite}
           onChange={setOverwrite}
-          description={t('pages.weekly_review.err_export_exists')}
         />
         <SwitchField
           label={t('pages.weekly_review.field_front_matter')}

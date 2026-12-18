@@ -33,6 +33,7 @@ import {
   Segmented,
   Skeleton,
   TextInput,
+  Toolbar,
   type Tone
 } from '../../design/components'
 import { iconFor } from '../../app/icons'
@@ -288,7 +289,7 @@ function KpiStrip({ ctx }: { readonly ctx: BoardCtx }): JSX.Element {
       value: cappedCount(snapshot.myTasks.items.length, TASKS_CAP),
       meta:
         weekCount > 0 ? (
-          <span className={styles.kpiBadge}>{t('shell.overview.kpi_week', { n: weekCount })}</span>
+          <Badge tone="neutral">{t('shell.overview.kpi_week', { n: weekCount })}</Badge>
         ) : undefined,
       onClick: () => go('kanban')
     },
@@ -373,23 +374,22 @@ function QuickActions({ ctx }: { readonly ctx: BoardCtx }): JSX.Element {
   }
 
   return (
-    <div className={styles.quickBar} role="toolbar" aria-label={t('shell.overview.quick_bar')}>
-      <Button variant="secondary" size="sm" icon={Plus} onClick={() => ctx.go('kanban')}>
+    <Toolbar label={t('shell.overview.quick_bar')}>
+      <Button variant="secondary" icon={Plus} onClick={() => ctx.go('kanban')}>
         {t('shell.overview.tasks_create')}
       </Button>
       <Button
         variant="secondary"
-        size="sm"
         icon={Plus}
         disabled={!ctx.writable}
         onClick={() => setNoteOpen((open) => !open)}
       >
         {t('shell.overview.qa_note')}
       </Button>
-      <Button variant="secondary" size="sm" icon={Plus} onClick={() => ctx.go('ideas')}>
+      <Button variant="secondary" icon={Plus} onClick={() => ctx.go('ideas')}>
         {t('shell.overview.qa_idea')}
       </Button>
-      <Button variant="secondary" size="sm" icon={Plus} onClick={() => ctx.go('literature')}>
+      <Button variant="secondary" icon={Plus} onClick={() => ctx.go('literature')}>
         {t('shell.overview.literature_add')}
       </Button>
       {noteOpen && (
@@ -411,15 +411,14 @@ function QuickActions({ ctx }: { readonly ctx: BoardCtx }): JSX.Element {
           />
           <Button
             variant="primary"
-            size="sm"
             type="submit"
-            disabled={ctx.quickNoteBusy || title.trim() === ''}
+            disabled={title.trim() === ''}
+            loading={ctx.quickNoteBusy}
           >
             {t('shell.overview.btn_add_note')}
           </Button>
           <Button
             variant="ghost"
-            size="sm"
             disabled={ctx.quickNoteBusy}
             onClick={() => {
               setNoteOpen(false)
@@ -430,7 +429,7 @@ function QuickActions({ ctx }: { readonly ctx: BoardCtx }): JSX.Element {
           </Button>
         </form>
       )}
-    </div>
+    </Toolbar>
   )
 }
 
@@ -527,7 +526,7 @@ function FocusEditor({ focus, onSave, onCancel }: FocusEditorProps): JSX.Element
         <Button
           variant="primary"
           size="sm"
-          disabled={busy}
+          loading={busy}
           onClick={() => {
             setBusy(true)
             void onSave(draft).then(() => setBusy(false))
@@ -683,7 +682,7 @@ function TaskRow({
         <span className={styles.rowMeta}>
           {task.blocked && <Badge tone="warning">{t('shell.overview.task_blocked')}</Badge>}
           {inCurrentWeek(task.deadline) && (
-            <span className={styles.weekTag}>{t('shell.overview.tag_week')}</span>
+            <Badge tone="neutral">{t('shell.overview.tag_week')}</Badge>
           )}
           {task.deadline !== null && (
             <span className={styles.metaText}>

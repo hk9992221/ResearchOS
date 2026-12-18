@@ -47,7 +47,7 @@ export function RegistrySettingsDialog({
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
-  const [working, setWorking] = useState(false)
+  const [working, setWorking] = useState<string | null>(null)
   const [registryUrl, setRegistryUrl] = useState('')
   const [mirrorPrefix, setMirrorPrefix] = useState('')
   const [interval, setInterval] = useState<PluginMarketInterval>('24h')
@@ -76,7 +76,7 @@ export function RegistrySettingsDialog({
   }
 
   const addRegistry = async (): Promise<void> => {
-    setWorking(true)
+    setWorking('add')
     setAddError(null)
     try {
       await ipc.invoke('plugins.registries.add', { name: name.trim(), url: url.trim() })
@@ -94,12 +94,12 @@ export function RegistrySettingsDialog({
             : t('pages.plugins.registry_add_failed')
       )
     } finally {
-      setWorking(false)
+      setWorking(null)
     }
   }
 
   const removeRegistry = async (id: string): Promise<void> => {
-    setWorking(true)
+    setWorking(`remove:${id}`)
     setAddError(null)
     try {
       await ipc.invoke('plugins.registries.remove', { id })
@@ -108,12 +108,12 @@ export function RegistrySettingsDialog({
     } catch {
       setAddError(t('pages.plugins.registry_remove_failed'))
     } finally {
-      setWorking(false)
+      setWorking(null)
     }
   }
 
   const saveSettings = async (): Promise<void> => {
-    setWorking(true)
+    setWorking('save')
     try {
       const next = await ipc.invoke('plugins.market.settings.update', {
         registryUrl: registryUrl.trim(),
@@ -126,7 +126,7 @@ export function RegistrySettingsDialog({
     } catch {
       pushToast({ tone: 'error', title: t('pages.plugins.action_failed') })
     } finally {
-      setWorking(false)
+      setWorking(null)
     }
   }
 
@@ -137,7 +137,7 @@ export function RegistrySettingsDialog({
       onClose={onClose}
       width={760}
       footer={
-        <Button variant="secondary" onClick={onClose} disabled={working}>
+        <Button variant="secondary" onClick={onClose} disabled={working !== null}>
           {t('pages.plugins.close')}
         </Button>
       }
@@ -175,7 +175,8 @@ export function RegistrySettingsDialog({
                   <Button
                     variant="danger"
                     size="sm"
-                    disabled={working}
+                    loading={working === `remove:${registry.id}`}
+                    disabled={working !== null}
                     onClick={() => void removeRegistry(registry.id)}
                   >
                     {t('pages.plugins.sources_remove')}
@@ -200,7 +201,8 @@ export function RegistrySettingsDialog({
         </div>
         <Button
           variant="secondary"
-          disabled={working || name.trim() === '' || url.trim() === ''}
+          loading={working === 'add'}
+          disabled={working !== null || name.trim() === '' || url.trim() === ''}
           onClick={() => void addRegistry()}
         >
           {t('pages.plugins.sources_add')}
@@ -235,7 +237,8 @@ export function RegistrySettingsDialog({
           />
           <Button
             variant="primary"
-            disabled={working || settings.isPending || settings.isError}
+            loading={working === 'save'}
+            disabled={working !== null || settings.isPending || settings.isError}
             onClick={() => void saveSettings()}
           >
             {t('pages.plugins.settings_save')}

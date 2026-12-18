@@ -158,33 +158,39 @@ export default function ProjectsPage(): JSX.Element {
         }
       />
 
+      <Tabs
+        label={t('shell.page.projects')}
+        items={[
+          { id: 'active', label: `${t('shell.projects.tab_active')} · ${activeCount}` },
+          { id: 'archived', label: `${t('shell.projects.tab_archived')} · ${archivedCount}` }
+        ]}
+        value={tab}
+        onChange={(id) => setTab(id as ProjectTab)}
+      />
+
       <Toolbar label={t('shell.page.projects')}>
-        <TextInput
-          label={t('shell.projects.search_placeholder')}
-          value={search}
-          onChange={setSearch}
-          hideLabel
-          placeholder={t('shell.projects.search_placeholder')}
-          type="search"
-        />
-        <Tabs
-          label={t('shell.page.projects')}
-          items={[
-            { id: 'active', label: `${t('shell.projects.tab_active')} · ${activeCount}` },
-            { id: 'archived', label: `${t('shell.projects.tab_archived')} · ${archivedCount}` }
-          ]}
-          value={tab}
-          onChange={(id) => setTab(id as ProjectTab)}
-        />
-        <SelectField
-          label={t('shell.projects.sort')}
-          value={sort}
-          options={[
-            { value: 'created', label: t('shell.projects.sort_created') },
-            { value: 'name', label: t('shell.projects.sort_name') }
-          ]}
-          onChange={(value) => setSort(value as SortKey)}
-        />
+        <div className={styles.search}>
+          <TextInput
+            label={t('shell.projects.search_placeholder')}
+            value={search}
+            onChange={setSearch}
+            hideLabel
+            placeholder={t('shell.projects.search_placeholder')}
+            type="search"
+          />
+        </div>
+        <div className={styles.sort}>
+          <SelectField
+            label={t('shell.projects.sort')}
+            value={sort}
+            hideLabel
+            options={[
+              { value: 'created', label: t('shell.projects.sort_created') },
+              { value: 'name', label: t('shell.projects.sort_name') }
+            ]}
+            onChange={(value) => setSort(value as SortKey)}
+          />
+        </div>
       </Toolbar>
 
       {listQuery.isError && (
@@ -230,7 +236,7 @@ export default function ProjectsPage(): JSX.Element {
       )}
 
       {listQuery.isSuccess && visible.length > 0 && (
-        <Card>
+        <Card flush>
           <Table
             label={t('shell.page.projects')}
             columns={[
@@ -256,11 +262,13 @@ export default function ProjectsPage(): JSX.Element {
                   openProject(project.id)
                 }}
               >
-                <td className={styles.name}>
-                  <span>{project.name}</span>
-                  {project.summary !== '' && (
-                    <span className={styles.summary}>{project.summary}</span>
-                  )}
+                <td>
+                  <div className={styles.name}>
+                    <span>{project.name}</span>
+                    {project.summary !== '' && (
+                      <span className={styles.summary}>{project.summary}</span>
+                    )}
+                  </div>
                 </td>
                 <td>
                   <Badge tone={project.status === 'active' ? 'success' : 'neutral'}>
@@ -271,7 +279,7 @@ export default function ProjectsPage(): JSX.Element {
                 <td>
                   <div className={styles.actions}>
                     <Button
-                      variant="primary"
+                      variant="secondary"
                       size="sm"
                       icon={ExternalLink}
                       onClick={() => openProject(project.id)}

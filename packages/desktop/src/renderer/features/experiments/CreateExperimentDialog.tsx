@@ -93,7 +93,7 @@ export function CreateExperimentDialog({
           <Button variant="secondary" onClick={close} disabled={busy}>
             {t('pages.experiments.btn_back')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy} aria-busy={busy}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy}>
             {t('pages.experiments.create_confirm')}
           </Button>
         </>
@@ -102,14 +102,12 @@ export function CreateExperimentDialog({
       <div className={styles.stack}>
         <TextInput
           label={t('pages.experiments.field_title')}
-          hint={t('pages.experiments.field_title_hint')}
           value={title}
           onChange={setTitle}
           autoFocus
         />
         <TextInput
           label={t('pages.experiments.field_purpose')}
-          hint={t('pages.experiments.field_purpose_hint')}
           value={purpose}
           onChange={setPurpose}
         />

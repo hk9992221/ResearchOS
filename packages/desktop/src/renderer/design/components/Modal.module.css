@@ -1,12 +1,17 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--space-8);
   background: var(--scrim);
+  animation: fade-in var(--motion-panel) var(--motion-ease) both;
+}
+
+.backdropClosing {
+  animation: fade-out var(--motion-panel) var(--motion-ease) both;
 }
 
 .panel {
@@ -21,22 +26,35 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-overlay);
   outline: none;
+  animation: scale-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+.panelClosing {
+  animation: scale-out var(--motion-panel) var(--motion-ease) both;
 }
 
 .header {
-  padding: var(--panel-padding) var(--panel-padding) 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-3);
 }
 
 .title {
-  font-size: var(--text-card-title-size);
-  font-weight: var(--text-card-title-weight);
+  font-size: var(--text-section-title-size);
+  font-weight: var(--text-section-title-weight);
   line-height: var(--line-height-title);
   color: var(--text-primary);
 }
 
+.close {
+  margin-right: calc(var(--space-1) * -1);
+}
+
 .body {
   overflow: auto;
-  padding: var(--space-3) var(--panel-padding);
+  padding: 0 var(--space-4) var(--space-4);
   font-size: var(--text-body-size);
   color: var(--text-secondary);
 }
@@ -45,5 +63,6 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--component-gap);
-  padding: var(--space-3) var(--panel-padding) var(--panel-padding);
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--border-width) solid var(--border-subtle);
 }

@@ -3,7 +3,7 @@ import { TriangleAlert } from 'lucide-react'
 
 import type { TaskSummary } from '@researchos/shared'
 
-import { Button } from '../../design/components'
+import { Button, Chip } from '../../design/components'
 import { useT } from '../../i18n'
 import {
   formatDate,
@@ -93,8 +93,9 @@ export function TaskTable({
   }
 
   return (
-    <div className={styles.tableWrap}>
-      <table className={styles.table} aria-label={label}>
+    <div className={styles.tableCard}>
+      <div className={styles.tableWrap}>
+        <table className={styles.table} aria-label={label}>
         <thead>
           <tr>
             {header('title', t('pages.kanban.col_title'))}
@@ -154,9 +155,7 @@ export function TaskTable({
                       ) : (
                         <span className={styles.labels}>
                           {task.labels.map((label) => (
-                            <span key={label} className={styles.label}>
-                              {label}
-                            </span>
+                            <Chip key={label}>{label}</Chip>
                           ))}
                         </span>
                       )}
@@ -171,10 +170,9 @@ export function TaskTable({
                     </td>
                     <td>
                       {task.blocked ? (
-                        <span className={styles.blockedBadge}>
-                          <TriangleAlert aria-hidden="true" size={14} />
+                        <Chip tone="danger" icon={TriangleAlert}>
                           {t('pages.kanban.blocked_yes')}
-                        </span>
+                        </Chip>
                       ) : (
                         <span className={styles.cellMuted}>—</span>
                       )}
@@ -194,8 +192,9 @@ export function TaskTable({
               </tr>
             )
           })}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

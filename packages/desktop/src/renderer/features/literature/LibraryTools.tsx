@@ -3,7 +3,7 @@ import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import type { DuplicateGroup, ProjectPaper } from '@researchos/shared'
 
 import { iconFor } from '../../app/icons'
-import { Banner, Button, Modal, SelectField, Skeleton, Tabs } from '../../design/components'
+import { Banner, Button, EmptyState, Modal, SelectField, Skeleton, Tabs } from '../../design/components'
 import { useT } from '../../i18n'
 import { literatureApi } from './api'
 import { Discover, FileImport, Subscriptions } from './LibraryToolsEntries'
@@ -49,7 +49,7 @@ function ToolLauncher({ selected, archived, ...props }: LibraryToolsProps) {
 
   return (
     <>
-      <Button size="sm" disabled={archived} aria-haspopup="dialog" onClick={() => {
+      <Button disabled={archived} aria-haspopup="dialog" onClick={() => {
         setPapers(selected)
         setTab(selected.length ? 'metadata' : 'import')
       }}>{t('libraryTools.title')}</Button>
@@ -99,7 +99,7 @@ function Duplicates({ projectId, onChanged, writeKey }: ToolProps) {
   )
   const active = groups.data[index] ? index : 0
   const group = groups.data[active]
-  if (!group) return <p className={styles.empty}>{t('libraryTools.noDuplicates')}</p>
+  if (!group) return <EmptyState compact title={t('libraryTools.noDuplicates')} />
 
   return (
     <>
@@ -158,7 +158,7 @@ function VersionGroup({ group, busy, onMerge }: {
         })}
       </div>
       <div className={styles.end}>
-        <Button variant="primary" aria-busy={busy} disabled={busy || !others.length}
+        <Button variant="primary" loading={busy} disabled={!others.length}
           onClick={() => onMerge(primary, others)}>
           {t(busy ? 'libraryTools.working' : 'libraryTools.merge', { count: others.length + 1 })}
         </Button>
@@ -188,7 +188,7 @@ function Watches({ projectId, writeKey, onChanged }: ToolProps) {
     <>
       <div className={styles.bar}>
         <p className={styles.grow}>{t('libraryTools.watchInfo')}</p>
-        <Button icon={iconFor('folderOpen')} variant="primary" disabled={busy} aria-busy={busy}
+        <Button icon={iconFor('folderOpen')} variant="primary" loading={busy}
           onClick={() => watch.mutate(undefined)}>
           {t(busy ? 'libraryTools.working' : 'libraryTools.watch')}
         </Button>
@@ -211,7 +211,7 @@ function Watches({ projectId, writeKey, onChanged }: ToolProps) {
             </div>
           ))}
         </div>
-      ) : <p className={styles.empty}>{t('libraryTools.noWatches')}</p>}
+      ) : <EmptyState compact title={t('libraryTools.noWatches')} />}
     </>
   )
 }

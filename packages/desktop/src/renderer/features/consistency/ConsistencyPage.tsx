@@ -19,12 +19,15 @@ import {
   Page,
   PageHeader,
   SelectField,
-  Skeleton
+  Skeleton,
+  Toolbar
 } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
-import { useT } from '../../i18n'
+import { useI18n } from '../../i18n'
+import { formatDateTime } from '../../lib/datetime'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
+import styles from './ConsistencyPage.module.css'
 
 type RowKind = 'orphan' | 'missing' | 'modified'
 
@@ -71,29 +74,38 @@ function FindingRow({
   onToggle,
   onAction
 }: RowProps): JSX.Element {
-  const t = useT()
+  const { t } = useI18n()
   const options = actionsForKind(kind).map((candidate) => ({
     value: candidate,
     label: t(ACTION_LABEL[candidate])
   }))
   return (
-    <li>
-      <label>
-        <input type="checkbox" checked={selected} onChange={onToggle} />{' '}
-        <Mono>{title}</Mono>
-        {id !== '' && ` — ${id}`}
-      </label>
-      {detail !== '' && <p>{detail}</p>}
-      {options.length > 1 && (
-        <SelectField
-          label={`${t(ACTION_LABEL.accept_external_edit)}: ${title}`}
-          value={action}
-          options={options}
-          onChange={(value) => {
-            const next = actionsForKind(kind).find((candidate) => candidate === value)
-            if (next !== undefined) onAction(next)
-          }}
+    <li className={styles.finding}>
+      <label className={styles.findingLabel}>
+        <input
+          type="checkbox"
+          className={styles.checkbox}
+          checked={selected}
+          onChange={onToggle}
         />
+        <Mono>{title}</Mono>
+        {id !== '' && <span className={styles.findingId}>— {id}</span>}
+      </label>
+      {detail !== '' && <p className={styles.findingDetail}>{detail}</p>}
+      {options.length > 1 && (
+        <div className={styles.action}>
+          <SelectField
+            label={`${t(ACTION_LABEL.accept_external_edit)}: ${title}`}
+            hideLabel
+            className={styles.actionSelect}
+            value={action}
+            options={options}
+            onChange={(value) => {
+              const next = actionsForKind(kind).find((candidate) => candidate === value)
+              if (next !== undefined) onAction(next)
+            }}
+          />
+        </div>
       )}
     </li>
   )
@@ -101,7 +113,7 @@ function FindingRow({
 
 /** File consistency: scan note files, choose actions, apply them at once. */
 export default function ConsistencyPage(): JSX.Element {
-  const t = useT()
+  const { t, language } = useI18n()
   const queryClient = useQueryClient()
   const { projectId, archived } = useCurrentProject()
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
@@ -217,15 +229,21 @@ export default function ConsistencyPage(): JSX.Element {
   const orphans: readonly ReconcileOrphan[] = report?.orphans ?? []
   const missing: readonly ReconcileMissing[] = report?.missing ?? []
   const modified: readonly ReconcileModified[] = report?.modified ?? []
+  const empty = orphans.length === 0 && missing.length === 0 && modified.length === 0
 
   return (
     <Page>
       <PageHeader
         title={t('pages.consistency.title')}
+        description={
+          report === undefined
+            ? t('pages.consistency.scan_never')
+            : t('pages.consistency.scan_time', { time: formatDateTime(report.generatedAt, language) })
+        }
         actions={
           <Button
             variant="secondary"
-            size="sm"
+            loading={scanQuery.isFetching}
             disabled={busy}
             onClick={() => void scanQuery.refetch()}
           >
@@ -238,22 +256,6 @@ export default function ConsistencyPage(): JSX.Element {
           {t('shell.overview.readonly_message')}
         </Banner>
       )}
-      <p>
-        {report === undefined
-          ? t('pages.consistency.scan_never')
-          : t('pages.consistency.scan_time', { time: report.generatedAt })}
-      </p>
-      <div role="toolbar" aria-label={t('pages.consistency.toolbar_label')}>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={busy || archived || actions.length === 0}
-          onClick={() => void apply()}
-        >
-          {t('pages.consistency.btn_apply')}
-        </Button>
-        <Mono>{t('pages.consistency.selected_count', { count: actions.length })}</Mono>
-      </div>
       {actionResult !== null && <Banner tone="success">{actionResult}</Banner>}
       {error !== null && (
         <Banner tone="danger" title={t('pages.consistency.banner_repair_failed')}>
@@ -261,86 +263,119 @@ export default function ConsistencyPage(): JSX.Element {
         </Banner>
       )}
 
-      <Card title={t('pages.consistency.card_orphans', { count: orphans.length })}>
-        {orphans.length === 0 ? (
-          <p>{t('pages.consistency.orphans_none')}</p>
-        ) : (
-          <ul>
-            {orphans.map((orphan) => {
-              const key = rowKey('orphan', orphan.relPath)
-              return (
-                <FindingRow
-                  key={key}
-                  kind="orphan"
-                  id=""
-                  title={orphan.relPath}
-                  detail={orphan.modTime}
-                  selected={selected.has(key)}
-                  action={choices[key] ?? defaultKind('orphan')}
-                  onToggle={() => toggle(key)}
-                  onAction={(action) =>
-                    setChoices((current) => ({ ...current, [key]: action }))
-                  }
-                />
-              )
-            })}
-          </ul>
-        )}
-      </Card>
+      {empty ? (
+        <EmptyState
+          title={t('pages.consistency.empty_title')}
+          description={t('pages.consistency.empty_reason')}
+        />
+      ) : (
+        <>
+          <Toolbar label={t('pages.consistency.toolbar_label')}>
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={archived || actions.length === 0}
+              onClick={() => void apply()}
+            >
+              {t('pages.consistency.btn_apply')}
+            </Button>
+            <Mono>{t('pages.consistency.selected_count', { count: actions.length })}</Mono>
+          </Toolbar>
 
-      <Card title={t('pages.consistency.card_missing', { count: missing.length })}>
-        {missing.length === 0 ? (
-          <p>{t('pages.consistency.missing_none')}</p>
-        ) : (
-          <ul>
-            {missing.map((entry) => {
-              const key = rowKey('missing', entry.noteId)
-              return (
-                <FindingRow
-                  key={key}
-                  kind="missing"
-                  id={entry.noteId}
-                  title={entry.title}
-                  detail={entry.filePath}
-                  selected={selected.has(key)}
-                  action={choices[key] ?? defaultKind('missing')}
-                  onToggle={() => toggle(key)}
-                  onAction={(action) =>
-                    setChoices((current) => ({ ...current, [key]: action }))
-                  }
-                />
-              )
-            })}
-          </ul>
-        )}
-      </Card>
+          <Card title={t('pages.consistency.card_orphans', { count: orphans.length })}>
+            {orphans.length === 0 ? (
+              <EmptyState
+                compact
+                headingLevel={3}
+                title={t('pages.consistency.orphans_none')}
+              />
+            ) : (
+              <ul className={styles.findings}>
+                {orphans.map((orphan) => {
+                  const key = rowKey('orphan', orphan.relPath)
+                  return (
+                    <FindingRow
+                      key={key}
+                      kind="orphan"
+                      id=""
+                      title={orphan.relPath}
+                      detail={formatDateTime(orphan.modTime, language)}
+                      selected={selected.has(key)}
+                      action={choices[key] ?? defaultKind('orphan')}
+                      onToggle={() => toggle(key)}
+                      onAction={(action) =>
+                        setChoices((current) => ({ ...current, [key]: action }))
+                      }
+                    />
+                  )
+                })}
+              </ul>
+            )}
+          </Card>
 
-      <Card title={t('pages.consistency.card_modified', { count: modified.length })}>
-        {modified.length === 0 ? (
-          <p>{t('pages.consistency.modified_none')}</p>
-        ) : (
-          <ul>
-            {modified.map((entry) => {
-              const key = rowKey('modified', entry.noteId)
-              return (
-                <FindingRow
-                  key={key}
-                  kind="modified"
-                  id={entry.noteId}
-                  title={entry.filePath}
-                  detail={`${entry.dbHash.slice(0, 12)} → ${entry.diskHash.slice(0, 12)}`}
-                  selected={selected.has(key)}
-                  action={choices[key] ?? defaultKind('modified')}
-                  onToggle={() => toggle(key)}
-                  onAction={(action) =>
-                    setChoices((current) => ({ ...current, [key]: action }))
-                  }
-                />
-              )
-            })}
-          </ul>
-        )}
-      </Card>
+          <Card title={t('pages.consistency.card_missing', { count: missing.length })}>
+            {missing.length === 0 ? (
+              <EmptyState
+                compact
+                headingLevel={3}
+                title={t('pages.consistency.missing_none')}
+              />
+            ) : (
+              <ul className={styles.findings}>
+                {missing.map((entry) => {
+                  const key = rowKey('missing', entry.noteId)
+                  return (
+                    <FindingRow
+                      key={key}
+                      kind="missing"
+                      id={entry.noteId}
+                      title={entry.title}
+                      detail={entry.filePath}
+                      selected={selected.has(key)}
+                      action={choices[key] ?? defaultKind('missing')}
+                      onToggle={() => toggle(key)}
+                      onAction={(action) =>
+                        setChoices((current) => ({ ...current, [key]: action }))
+                      }
+                    />
+                  )
+                })}
+              </ul>
+            )}
+          </Card>
+
+          <Card title={t('pages.consistency.card_modified', { count: modified.length })}>
+            {modified.length === 0 ? (
+              <EmptyState
+                compact
+                headingLevel={3}
+                title={t('pages.consistency.modified_none')}
+              />
+            ) : (
+              <ul className={styles.findings}>
+                {modified.map((entry) => {
+                  const key = rowKey('modified', entry.noteId)
+                  return (
+                    <FindingRow
+                      key={key}
+                      kind="modified"
+                      id={entry.noteId}
+                      title={entry.filePath}
+                      detail={`${entry.dbHash.slice(0, 12)} → ${entry.diskHash.slice(0, 12)}`}
+                      selected={selected.has(key)}
+                      action={choices[key] ?? defaultKind('modified')}
+                      onToggle={() => toggle(key)}
+                      onAction={(action) =>
+                        setChoices((current) => ({ ...current, [key]: action }))
+                      }
+                    />
+                  )
+                })}
+              </ul>
+            )}
+          </Card>
+        </>
+      )}
     </Page>
   )
 }

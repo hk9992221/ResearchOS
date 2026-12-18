@@ -63,7 +63,7 @@ export function MatrixExportDialog({
   const [label, setLabel] = useState('')
   const [showDelta, setShowDelta] = useState(true)
   const [highlightBest, setHighlightBest] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'copy' | 'save' | 'insert' | null>(null)
 
   useEffect(() => {
     if (open) return
@@ -110,6 +110,7 @@ export function MatrixExportDialog({
 
   const copy = async (): Promise<void> => {
     if (table === undefined) return
+    setBusy('copy')
     try {
       await navigator.clipboard.writeText(table.table)
       notify({ tone: 'success', title: t('pages.experiments.matrix_copied') })
@@ -119,13 +120,15 @@ export function MatrixExportDialog({
         title: t('pages.experiments.matrix_export_failed'),
         message: cause instanceof Error ? cause.message : undefined
       })
+    } finally {
+      setBusy(null)
     }
   }
 
   const saveFile = async (): Promise<void> => {
     if (table === undefined) return
     const extension = format === 'latex_booktabs' ? 'tex' : format === 'markdown' ? 'md' : 'csv'
-    setBusy(true)
+    setBusy('save')
     try {
       const result = await ipc.invoke('app.saveTextFile', {
         defaultPath: `matrix.${extension}`,
@@ -140,13 +143,13 @@ export function MatrixExportDialog({
         message: cause instanceof Error ? cause.message : undefined
       })
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
   const insertNote = async (): Promise<void> => {
     if (table === undefined) return
-    setBusy(true)
+    setBusy('insert')
     try {
       await ipc.invoke('notes.create', {
         projectId,
@@ -164,7 +167,7 @@ export function MatrixExportDialog({
         message: cause instanceof Error ? cause.message : undefined
       })
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -176,28 +179,30 @@ export function MatrixExportDialog({
       width={860}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
+          <Button variant="secondary" onClick={onClose} disabled={busy !== null}>
             {t('pages.experiments.btn_back')}
           </Button>
           <Button
             variant="secondary"
             onClick={() => void copy()}
-            disabled={table === undefined || busy}
+            loading={busy === 'copy'}
+            disabled={table === undefined || busy !== null}
           >
             {t('pages.experiments.matrix_copy')}
           </Button>
           <Button
             variant="secondary"
             onClick={() => void saveFile()}
-            disabled={table === undefined || busy}
+            loading={busy === 'save'}
+            disabled={table === undefined || busy !== null}
           >
             {t('pages.experiments.matrix_save_file')}
           </Button>
           <Button
             variant="primary"
             onClick={() => void insertNote()}
-            disabled={table === undefined || busy}
-            aria-busy={busy}
+            loading={busy === 'insert'}
+            disabled={table === undefined || busy !== null}
           >
             {t('pages.experiments.matrix_insert_note')}
           </Button>

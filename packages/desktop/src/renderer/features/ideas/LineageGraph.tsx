@@ -5,7 +5,7 @@ import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node
 
 import type { IdeaStatus } from '@researchos/shared'
 
-import { Badge, EmptyState, ErrorState, Skeleton } from '../../design/components'
+import { Badge, Card, EmptyState, ErrorState, Skeleton } from '../../design/components'
 import { useT } from '../../i18n'
 import { routeHref } from '../../routes'
 import { ideasApi } from './api'
@@ -80,11 +80,7 @@ export function LineageGraph({ projectId, ideaId }: LineageGraphProps): JSX.Elem
   }
 
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHead}>
-        <h2 className={styles.sectionTitle}>{t('pages.ideas.lineage_title')}</h2>
-      </div>
-      <p className={styles.muted}>{t('pages.ideas.lineage_hint')}</p>
+    <Card title={t('pages.ideas.lineage_title')}>
       <div className={styles.graph} data-testid="lineage-graph">
         <ReactFlow
           nodes={nodes}
@@ -111,7 +107,7 @@ export function LineageGraph({ projectId, ideaId }: LineageGraphProps): JSX.Elem
           </li>
         ))}
       </ol>
-    </section>
+    </Card>
   )
 }
 

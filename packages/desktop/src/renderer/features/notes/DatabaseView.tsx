@@ -307,6 +307,7 @@ export function DatabaseView({ projectId, archived, initialDatabase, initialReco
       <div className={styles.dbToolbar} role="toolbar" aria-label={t('pages.notes.tab_database')}>
         <SelectField
           label={t('pages.notes.tab_database')}
+          hideLabel
           value={databaseId ?? ''}
           options={databases.map((database) => ({ value: database.id, label: database.name }))}
           onChange={(id) => setSelectedId(id)}
@@ -326,6 +327,7 @@ export function DatabaseView({ projectId, archived, initialDatabase, initialReco
         <Button
           variant="primary"
           icon={iconFor('plus')}
+          loading={busy}
           disabled={archived || databaseId === null}
           onClick={() => void createRecord()}
         >
@@ -633,6 +635,7 @@ function CreateDatabaseDialog({
           <Button
             variant="primary"
             onClick={onCreate}
+            loading={busy}
             disabled={
               busy ||
               name.trim() === '' ||
@@ -645,50 +648,52 @@ function CreateDatabaseDialog({
         </>
       }
     >
-      <TextInput
-        label={t('pages.notes.db_name')}
-        value={name}
-        onChange={onName}
-        autoFocus
-        error={name.trim() === '' ? t('pages.notes.db_name_required') : undefined}
-      />
-      <div className={styles.initialFields}>
-        {fields.map((field, index) => (
-          <div key={index} className={styles.sortRow}>
-            <TextInput
-              label={t('pages.notes.db_field_name')}
-              value={field.name}
-              onChange={(value) =>
-                onFields(fields.map((entry, position) => (position === index ? { ...entry, name: value } : entry)))
-              }
-            />
-            <SelectField
-              label={t('pages.notes.db_field_type')}
-              value={field.type}
-              options={fieldTypes}
-              onChange={(type) =>
-                onFields(
-                  fields.map((entry, position) =>
-                    position === index ? { ...entry, type: type as DbFieldType } : entry
+      <div className={styles.dialogForm}>
+        <TextInput
+          label={t('pages.notes.db_name')}
+          value={name}
+          onChange={onName}
+          autoFocus
+          error={name.trim() === '' ? t('pages.notes.db_name_required') : undefined}
+        />
+        <div className={styles.initialFields}>
+          {fields.map((field, index) => (
+            <div key={index} className={styles.sortRow}>
+              <TextInput
+                label={t('pages.notes.db_field_name')}
+                value={field.name}
+                onChange={(value) =>
+                  onFields(fields.map((entry, position) => (position === index ? { ...entry, name: value } : entry)))
+                }
+              />
+              <SelectField
+                label={t('pages.notes.db_field_type')}
+                value={field.type}
+                options={fieldTypes}
+                onChange={(type) =>
+                  onFields(
+                    fields.map((entry, position) =>
+                      position === index ? { ...entry, type: type as DbFieldType } : entry
+                    )
                   )
-                )
-              }
-            />
-            <IconButton
-              icon={iconFor('close')}
-              label={t('pages.notes.db_remove_condition')}
-              disabled={fields.length === 1}
-              onClick={() => onFields(fields.filter((_entry, position) => position !== index))}
-            />
-          </div>
-        ))}
-        <Button
-          variant="ghost"
-          icon={iconFor('plus')}
-          onClick={() => onFields([...fields, { name: '', type: 'text' }])}
-        >
-          {t('pages.notes.db_add_field')}
-        </Button>
+                }
+              />
+              <IconButton
+                icon={iconFor('close')}
+                label={t('pages.notes.db_remove_condition')}
+                disabled={fields.length === 1}
+                onClick={() => onFields(fields.filter((_entry, position) => position !== index))}
+              />
+            </div>
+          ))}
+          <Button
+            variant="ghost"
+            icon={iconFor('plus')}
+            onClick={() => onFields([...fields, { name: '', type: 'text' }])}
+          >
+            {t('pages.notes.db_add_field')}
+          </Button>
+        </div>
       </div>
     </Modal>
   )

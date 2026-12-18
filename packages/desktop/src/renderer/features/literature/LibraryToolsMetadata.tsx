@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import type { Citation, ProjectPaper } from '@researchos/shared'
 
 import { iconFor } from '../../app/icons'
-import { Banner, Button, SelectField, TextInput } from '../../design/components'
+import { Banner, Button, EmptyState, SelectField, TextInput } from '../../design/components'
 import { useT } from '../../i18n'
 import { literatureApi } from './api'
 import type { ToolProps } from './LibraryTools'
@@ -151,7 +151,7 @@ export function Metadata({ selected, projectId, onChanged, writeKey, drafts, set
   }
 
   const paper = selected.find(({ id }) => id === current)
-  if (!paper) return <p className={styles.empty}>{t('libraryTools.noSelection')}</p>
+  if (!paper) return <EmptyState compact title={t('libraryTools.noSelection')} />
   const unsent = selected.filter(({ id }) => !drafts[id]?.matches && !drafts[id]?.error && !drafts[id]?.saved)
     .slice(0, BATCH_SIZE)
   const draft = drafts[current] ?? {}
@@ -243,8 +243,8 @@ export function Metadata({ selected, projectId, onChanged, writeKey, drafts, set
             save.reset()
           }}>{t('libraryTools.discard')}</Button>
         )}
-        <Button variant="primary" disabled={!dirty || !fields.title.trim() || badYear || save.isPending || !!progress}
-          aria-busy={save.isPending} onClick={() => save.mutate(toEntry(fields))}>
+        <Button variant="primary" disabled={!dirty || !fields.title.trim() || badYear || !!progress}
+          loading={save.isPending} onClick={() => save.mutate(toEntry(fields))}>
           {t(save.isPending ? 'libraryTools.working' : 'libraryTools.save')}
         </Button>
       </div>

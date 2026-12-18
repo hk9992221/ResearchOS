@@ -49,7 +49,7 @@
 
 .inline {
   flex-shrink: 0;
-  min-height: 32px;
+  min-height: var(--control-height-md);
   gap: var(--space-1);
 }
 
@@ -67,7 +67,7 @@
   max-height: min(44vh, 420px);
   overflow-y: auto;
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .row {
@@ -75,7 +75,7 @@
 }
 
 .row + .row {
-  border-top: var(--border-width) solid var(--border-default);
+  border-top: var(--border-width) solid var(--border-subtle);
 }
 
 .row:hover {
@@ -85,8 +85,8 @@
 .pane input[type='checkbox'],
 .pane input[type='radio'] {
   flex-shrink: 0;
-  width: 15px;
-  height: 15px;
+  width: var(--space-4);
+  height: var(--space-4);
   accent-color: var(--accent-default);
 }
 
@@ -102,17 +102,9 @@ label.row,
   color: var(--text-primary);
 }
 
-.hint,
-.empty {
-  color: var(--text-secondary);
+.hint {
+  color: var(--text-muted);
   font-size: var(--text-caption-size);
-}
-
-.empty {
-  text-align: center;
-  margin-block: auto;
-  padding-block: var(--space-4);
-  font-size: var(--text-body-size);
 }
 
 .error {
@@ -142,17 +134,8 @@ label.row,
 .field {
   display: grid;
   gap: var(--space-1);
+  color: var(--text-secondary);
   font-size: var(--text-secondary-size);
-}
-
-.field textarea {
-  resize: vertical;
-  font: inherit;
-  padding: var(--space-2);
-  color: var(--text-primary);
-  background: var(--bg-surface);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
 }
 
 @media (max-width: 755px) {
@@ -186,7 +169,7 @@ label.row,
 
   .row .inline {
     grid-column: 2;
-    min-height: 20px;
+    min-height: var(--space-5);
   }
 
   .bar button svg {

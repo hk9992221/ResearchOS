@@ -224,7 +224,8 @@ export function AnalysisTab({
       variant="primary"
       size="sm"
       onClick={() => void generate()}
-      disabled={archived || jobId !== null || !aiAvailable}
+      loading={jobId !== null}
+      disabled={archived || !aiAvailable}
       title={
         archived
           ? t('pages.experiments.readonly_tooltip')
@@ -232,7 +233,6 @@ export function AnalysisTab({
             ? t('pages.experiments.err_ai_unavailable')
             : undefined
       }
-      aria-busy={jobId !== null}
     >
       {snapshots.length === 0
         ? t('pages.experiments.btn_generate')
@@ -463,7 +463,7 @@ function AnalysisDetail({
               onChange={(event) => onEditText(event.target.value)}
             />
             <div className={styles.actions}>
-              <Button variant="primary" size="sm" onClick={onSave} disabled={editBusy} aria-busy={editBusy}>
+              <Button variant="primary" size="sm" onClick={onSave} loading={editBusy}>
                 {t('pages.experiments.dir_save')}
               </Button>
             </div>
@@ -504,7 +504,7 @@ function AnalysisDetail({
             ))}
             {analysis.unverifiedClaims.length > 0 && (
               <Banner tone="warning" title={t('pages.experiments.claim_unverified')}>
-                <ul>
+                <ul className={styles.bannerList}>
                   {analysis.unverifiedClaims.map((claim) => (
                     <li key={`${claim.section}-${claim.text}`}>
                       {claim.section}: {claim.text}
@@ -516,7 +516,8 @@ function AnalysisDetail({
           </>
         )}
 
-        <Card title={t('pages.experiments.history_meta_title')}>
+        <section className={styles.subSection}>
+          <h3 className={styles.subTitle}>{t('pages.experiments.history_meta_title')}</h3>
           <Rows>
             <Row
               label={t('pages.experiments.history_col_model')}
@@ -556,7 +557,7 @@ function AnalysisDetail({
               )}
             </div>
           )}
-        </Card>
+        </section>
       </div>
     </Card>
   )

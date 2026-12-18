@@ -8,16 +8,14 @@ import {
   type ReactNode,
   type SelectHTMLAttributes
 } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, type LucideIcon } from 'lucide-react'
 
 import { IconButton } from './IconButton'
 import styles from './Page.module.css'
 
 /**
- * Page kit for the system pages (settings, trash, consistency, diagnostics,
- * export, wizard). It is the same contract as the Go `components.UI` page
- * primitives: padding, page header, toolbar row, cards, two-column rows,
- * tables, banners and form fields — all painted from design tokens.
+ * Page kit: padding, page header, toolbar row, cards, tables, banners and
+ * form fields — all painted from design tokens.
  *
  * These are layout primitives, not a second design system: colors, radii,
  * spacing and type sizes come from tokens.css only.
@@ -66,11 +64,16 @@ export function Card({
   title,
   actions,
   collapsible = false,
+  flush = false,
+  footer,
   children
 }: {
   readonly title?: string
   readonly actions?: ReactNode
   readonly collapsible?: boolean
+  /** A table or list owns its own padding: the body becomes a plain frame. */
+  readonly flush?: boolean
+  readonly footer?: ReactNode
   readonly children: ReactNode
 }): JSX.Element {
   const [open, setOpen] = useState(true)
@@ -95,7 +98,10 @@ export function Card({
           {actions !== undefined && <div className={styles.cardActions}>{actions}</div>}
         </header>
       )}
-      {(!collapsible || open) && <div className={styles.cardBody}>{children}</div>}
+      {(!collapsible || open) && (
+        <div className={flush ? styles.cardBodyFlush : styles.cardBody}>{children}</div>
+      )}
+      {footer !== undefined && <footer className={styles.cardFooter}>{footer}</footer>}
     </section>
   )
 }
@@ -268,6 +274,24 @@ export function Badge({ tone = 'neutral', children }: { readonly tone?: Tone; re
   return <span className={[styles.badge, styles[`badge-${tone}`]].join(' ')}>{children}</span>
 }
 
+/** Chip is the small status or tag pill used in rows, cards and toolbars. */
+export function Chip({
+  tone = 'neutral',
+  icon: Icon,
+  children
+}: {
+  readonly tone?: Tone
+  readonly icon?: LucideIcon
+  readonly children: ReactNode
+}): JSX.Element {
+  return (
+    <span className={[styles.chip, styles[`chip-${tone}`]].join(' ')}>
+      {Icon !== undefined && <Icon aria-hidden="true" className={styles.chipIcon} strokeWidth={2} />}
+      {children}
+    </span>
+  )
+}
+
 export function Rows({ children }: { readonly children: ReactNode }): JSX.Element {
   return <dl className={styles.rows}>{children}</dl>
 }
@@ -293,18 +317,21 @@ export function Table({
   label,
   columns,
   children,
-  empty
+  empty,
+  dense = false
 }: {
   readonly label: string
   readonly columns: readonly string[]
   readonly children: ReactNode
   /** Rendered instead of the table when there are no rows. */
   readonly empty?: ReactNode
+  /** Compact rows for dense lists; the default keeps the 44px row height. */
+  readonly dense?: boolean
 }): JSX.Element {
   const hasRows = Children.count(children) > 0
   if (!hasRows && empty !== undefined) return <>{empty}</>
   return (
-    <table className={styles.table} aria-label={label}>
+    <table className={dense ? `${styles.table} ${styles.tableDense}` : styles.table} aria-label={label}>
       <thead>
         <tr>
           {columns.map((column) => (
@@ -340,6 +367,7 @@ export function TextInput({
   error,
   hideLabel = false,
   id,
+  className,
   ...rest
 }: TextInputProps): JSX.Element {
   const generated = useId()
@@ -352,7 +380,9 @@ export function TextInput({
       <input
         {...rest}
         id={inputId}
-        className={[styles.input, error !== undefined ? styles.inputError : ''].join(' ')}
+        className={[styles.input, error !== undefined ? styles.inputError : '', className]
+          .filter(Boolean)
+          .join(' ')}
         value={value}
         aria-invalid={error !== undefined}
         aria-describedby={hint === undefined && error === undefined ? undefined : `${inputId}-hint`}
@@ -379,6 +409,7 @@ export interface SelectFieldProps extends Omit<SelectHTMLAttributes<HTMLSelectEl
   readonly onChange: (value: string) => void
   readonly hint?: string
   readonly error?: string
+  readonly hideLabel?: boolean
 }
 
 export function SelectField({
@@ -388,22 +419,27 @@ export function SelectField({
   onChange,
   hint,
   error,
+  hideLabel = false,
   id,
+  className,
   ...rest
 }: SelectFieldProps): JSX.Element {
   const generated = useId()
   const selectId = id ?? generated
   return (
     <div className={styles.field}>
-      <label className={styles.label} htmlFor={selectId}>
+      <label className={hideLabel ? styles.visuallyHidden : styles.label} htmlFor={selectId}>
         {label}
       </label>
       <select
         {...rest}
         id={selectId}
-        className={[styles.select, error !== undefined ? styles.inputError : ''].join(' ')}
+        className={[styles.select, error !== undefined ? styles.inputError : '', className]
+          .filter(Boolean)
+          .join(' ')}
         value={value}
         aria-invalid={error !== undefined}
+        aria-describedby={hint === undefined && error === undefined ? undefined : `${selectId}-hint`}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map((option) => (
@@ -413,7 +449,9 @@ export function SelectField({
         ))}
       </select>
       {(hint !== undefined || error !== undefined) && (
-        <p className={error === undefined ? styles.hint : styles.error}>{error ?? hint}</p>
+        <p id={`${selectId}-hint`} className={error === undefined ? styles.hint : styles.error}>
+          {error ?? hint}
+        </p>
       )}
     </div>
   )

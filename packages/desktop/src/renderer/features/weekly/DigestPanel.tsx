@@ -5,7 +5,7 @@ import { ipc } from '../../lib/ipc'
 import { resolveEvidenceHref } from '../ideas/evidence-link'
 import { entityRoute } from '../ideas/model'
 
-import { Badge, Banner, EmptyState, ErrorState, Mono, Skeleton, Table } from '../../design/components'
+import { Badge, Banner, Card, EmptyState, ErrorState, Mono, Skeleton, Table } from '../../design/components'
 import { useI18n, useT } from '../../i18n'
 import { formatInstant } from './weekly-format'
 import styles from './weekly.module.css'
@@ -87,8 +87,9 @@ export function DigestPanel({ projectId, digest, loading, error, onRetry }: Dige
   }
 
   return (
-    <div className={styles.dialogGrid}>
-      {sourceError && <Banner tone="danger">{sourceError}</Banner>}
+    <Card>
+      <div className={styles.dialogGrid}>
+        {sourceError && <Banner tone="danger">{sourceError}</Banner>}
       <div className={styles.row}>
         <Badge tone="info">{t('pages.weekly_review.metric_events')}</Badge>
         <span className={styles.mono}>{digest.eventCount}</span>
@@ -147,9 +148,10 @@ export function DigestPanel({ projectId, digest, loading, error, onRetry }: Dige
           </ul>
         )}
       </div>
-      <span className={styles.mono}>
-        {formatInstant(digest.collectedAt, language, digest.timeZone)} · {digest.digestHash}
-      </span>
-    </div>
+        <span className={styles.mono}>
+          {formatInstant(digest.collectedAt, language, digest.timeZone)} · {digest.digestHash}
+        </span>
+      </div>
+    </Card>
   )
 }

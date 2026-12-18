@@ -52,7 +52,7 @@ export function QuickCapture({ projectId, disabled }: QuickCaptureProps): JSX.El
       }}
     >
       <div className={styles.quickAddRow}>
-        <div className={styles.filterField}>
+        <div className={styles.quickField}>
           <TextInput
             label={t('pages.kanban.quick_label')}
             hideLabel
@@ -68,9 +68,9 @@ export function QuickCapture({ projectId, disabled }: QuickCaptureProps): JSX.El
         <Button
           type="submit"
           variant="secondary"
-          size="sm"
           icon={Plus}
-          disabled={disabled || busy}
+          loading={busy}
+          disabled={disabled}
         >
           {t('pages.kanban.btn_add_card')}
         </Button>

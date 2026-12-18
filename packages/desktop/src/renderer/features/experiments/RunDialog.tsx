@@ -144,7 +144,7 @@ export function RunDialog({
           <Button variant="secondary" onClick={close} disabled={busy}>
             {t('pages.experiments.btn_back')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy} aria-busy={busy}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy}>
             {run === null ? t('pages.experiments.run_create') : t('pages.experiments.dir_save')}
           </Button>
         </>

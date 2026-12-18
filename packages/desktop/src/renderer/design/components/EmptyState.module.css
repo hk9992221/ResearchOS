@@ -18,17 +18,42 @@
   color: var(--text-secondary);
 }
 
-.icon {
-  width: var(--space-8);
-  height: var(--space-8);
+.iconWrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-11);
+  height: var(--space-11);
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
   color: var(--text-muted);
 }
 
+.compact .iconWrap {
+  width: var(--space-8);
+  height: var(--space-8);
+}
+
+.icon {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.compact .icon {
+  width: var(--icon-size-nav);
+  height: var(--icon-size-nav);
+}
+
 .title {
-  font-size: var(--text-card-title-size);
-  font-weight: var(--text-card-title-weight);
+  font-size: var(--text-section-title-size);
+  font-weight: var(--text-section-title-weight);
   line-height: var(--line-height-title);
   color: var(--text-primary);
+}
+
+.compact .title {
+  font-size: var(--text-card-title-size);
 }
 
 .description {

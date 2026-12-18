@@ -17,10 +17,18 @@
   font: inherit;
 }
 
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--component-gap);
+  max-width: 65vw;
+}
+
 .marketToolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-3);
 }
 
@@ -45,16 +53,19 @@
 }
 
 .chip {
-  height: 26px;
-  padding: 0 var(--space-2);
+  height: var(--control-height-sm);
+  padding: 0 var(--space-3);
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--text-caption-size);
   cursor: pointer;
-  transition: border-color var(--motion-hover) var(--motion-ease);
+  transition:
+    border-color var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
 }
 
 .chip:hover {
@@ -63,7 +74,7 @@
 }
 
 .chip[aria-pressed='true'] {
-  border-color: var(--accent-default);
+  border-color: var(--accent-border);
   background: var(--accent-subtle);
   color: var(--accent-default);
 }
@@ -88,6 +99,7 @@
   font-weight: var(--text-card-title-weight);
   text-align: left;
   cursor: pointer;
+  transition: color var(--motion-hover) var(--motion-ease);
 }
 
 .cardName:hover {
@@ -169,15 +181,21 @@
   font-size: var(--text-caption-size);
 }
 
+.tableCard {
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+
 /* ------------------------------------------------------------- drawer */
 
 .drawerScrim {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--z-overlay);
   display: flex;
   justify-content: flex-end;
   background: var(--scrim);
+  animation: fade-in var(--motion-transition) var(--motion-ease);
 }
 
 .drawer {
@@ -188,6 +206,7 @@
   border-left: var(--border-width) solid var(--border-default);
   background: var(--bg-surface);
   box-shadow: var(--shadow-overlay);
+  animation: slide-in-right var(--motion-enter) var(--motion-ease-out);
 }
 
 .drawerHeader {
@@ -195,8 +214,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--panel-padding);
-  border-bottom: var(--border-width) solid var(--border-default);
+  padding: var(--space-3) var(--panel-padding);
+  border-bottom: var(--border-width) solid var(--border-subtle);
 }
 
 .drawerTitle {
@@ -238,7 +257,7 @@
   justify-content: flex-end;
   gap: var(--component-gap);
   padding: var(--space-3) var(--panel-padding);
-  border-top: var(--border-width) solid var(--border-default);
+  border-top: var(--border-width) solid var(--border-subtle);
 }
 
 .domainList {
@@ -276,32 +295,13 @@
   font-size: var(--text-body-size);
 }
 
-.writeFlag {
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--status-warning);
-  color: var(--bg-canvas);
-  font-size: var(--text-caption-size);
-}
-
 .domains {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin-top: var(--space-3);
   color: var(--text-secondary);
   font-size: var(--text-body-size);
-}
-
-.domains textarea {
-  min-height: 72px;
-  padding: var(--space-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  resize: vertical;
 }
 
 .addRow {
@@ -327,21 +327,20 @@
   align-items: flex-end;
   gap: var(--space-3);
 }
+
 .hostPage {
   height: 100%;
-  padding: 16px;
+  padding: var(--panel-padding);
   overflow: auto;
 }
 
 .pluginBadge {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: var(--muted);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-caption-size);
+  color: var(--text-muted);
 }
 
 .promptInput {
   width: 100%;
-  margin-top: 4px;
-  padding: 8px 10px;
-  font: inherit;
+  margin-top: var(--space-2);
 }

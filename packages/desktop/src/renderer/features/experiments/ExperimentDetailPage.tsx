@@ -185,44 +185,39 @@ export default function ExperimentDetailPage({
           title={experiment.title}
           description={experiment.purpose.trim() === '' ? undefined : experiment.purpose}
           actions={
-            <div className={styles.actions}>
+            <>
+              <Button variant="ghost" onClick={goToList}>
+                {t('pages.experiments.btn_back_list')}
+              </Button>
               <Button
                 variant="ghost"
                 icon={RefreshCw}
+                loading={detailQuery.isFetching}
                 onClick={() => void detailQuery.refetch()}
-                disabled={detailQuery.isFetching}
               >
                 {t('pages.experiments.btn_refresh')}
               </Button>
-            </div>
+            </>
           }
         />
-        <div className={styles.breadcrumbs}>
-          <button type="button" className={styles.crumbLink} onClick={goToList}>
-            {t('pages.experiments.title')}
-          </button>
-          <span aria-hidden="true">/</span>
-          <span>{experiment.title}</span>
-        </div>
-      </div>
-
-      <div className={styles.statusBar}>
-        <span className={styles.badges}>
-          <DirBadge status={dirStatus} />
-          {experiment.dirRef !== null && <span className={styles.mono}>{experiment.dirRef}</span>}
-        </span>
-        {latest !== null && (
-          <span>
-            {t('pages.experiments.bar_analysis', { value: formatTime(latest.createdAt) })}
+        <div className={styles.statusBar}>
+          <span className={styles.badges}>
+            <DirBadge status={dirStatus} />
+            {experiment.dirRef !== null && <span className={styles.mono}>{experiment.dirRef}</span>}
           </span>
-        )}
-        <Badge tone="neutral">
-          {t('pages.experiments.about_counts', {
-            runs: detail.runs.length,
-            ideas: detail.linkedIdeas.length,
-            snapshots: detail.recentSnapshots.length
-          })}
-        </Badge>
+          {latest !== null && (
+            <span>
+              {t('pages.experiments.bar_analysis', { value: formatTime(latest.createdAt) })}
+            </span>
+          )}
+          <Badge tone="neutral">
+            {t('pages.experiments.about_counts', {
+              runs: detail.runs.length,
+              ideas: detail.linkedIdeas.length,
+              snapshots: detail.recentSnapshots.length
+            })}
+          </Badge>
+        </div>
       </div>
 
       {archived && (

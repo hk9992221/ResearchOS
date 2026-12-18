@@ -7,6 +7,17 @@
   flex-wrap: wrap;
 }
 
+.fieldRow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.fieldRow .grow {
+  flex: 1 1 160px;
+}
+
 .grow {
   flex: 1 1 auto;
   min-width: 0;
@@ -19,6 +30,22 @@
   gap: var(--component-gap);
   min-height: 32px;
   align-self: flex-end;
+}
+
+.toolbarEnd {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height-md);
+}
+
+.subtle {
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.tableWrap {
+  overflow-x: auto;
 }
 
 .periodCell {
@@ -43,13 +70,15 @@
 }
 
 .linkButton {
-  background: none;
-  border: 0;
   padding: 0;
-  font: inherit;
+  border: 0;
+  background: none;
   color: var(--accent-default);
-  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
   text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-hover) var(--motion-ease);
 }
 
 .linkButton:hover {
@@ -99,6 +128,7 @@
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
 }
 
 .sectionHead {
@@ -106,13 +136,14 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--component-gap);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: var(--border-width) solid var(--border-default);
+  padding: var(--space-3) var(--panel-padding);
+  border-bottom: var(--border-width) solid var(--border-subtle);
 }
 
 .sectionTitle {
-  font-size: var(--text-body-size);
-  font-weight: 600;
+  font-size: var(--text-card-title-size);
+  font-weight: var(--text-card-title-weight);
+  color: var(--text-primary);
   min-width: 0;
 }
 
@@ -128,7 +159,7 @@
 .sectionBody {
   display: block;
   width: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--panel-padding);
   border: 0;
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: var(--bg-surface);
@@ -141,23 +172,36 @@
 
 .sectionBody:focus-visible {
   outline: var(--border-focus-width) solid var(--accent-default);
-  outline-offset: -2px;
+  outline-offset: calc(var(--border-focus-width) * -1);
 }
 
 .preview {
-  padding: var(--space-4);
+  padding: var(--panel-padding);
   line-height: var(--line-height-body);
   overflow-wrap: anywhere;
 }
 
 .preview h1 {
   font-size: var(--text-page-title-size);
+  font-weight: var(--text-page-title-weight);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--tracking-tight);
   margin-bottom: var(--space-3);
 }
 
 .preview h2 {
-  font-size: var(--text-body-size);
+  font-size: var(--text-section-title-size);
+  font-weight: var(--text-section-title-weight);
+  line-height: var(--line-height-title);
   margin: var(--space-4) 0 var(--space-2);
+}
+
+.preview p {
+  margin: 0 0 var(--space-2);
+}
+
+.preview p:last-child {
+  margin-bottom: 0;
 }
 
 .preview ul {
@@ -182,10 +226,11 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-3);
+  padding: var(--panel-padding);
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
 }
 
 .checkMain {
@@ -211,6 +256,7 @@
 .ackBox {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-2);
   margin-top: var(--space-1);
 }
@@ -218,20 +264,21 @@
 .ackDone {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .metric {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-3);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
@@ -243,8 +290,10 @@
 }
 
 .metricValue {
-  font-size: var(--text-body-size);
-  font-weight: 600;
+  font-size: var(--text-section-title-size);
+  font-weight: var(--text-card-title-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
 }
 
 .creationFields {
@@ -288,7 +337,7 @@
 .dialogGrid {
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
+  gap: var(--space-4);
 }
 
 .summaryFields {
@@ -417,32 +466,19 @@
   color: var(--text-secondary);
   font-size: var(--text-secondary-size);
 }
-.ackNote {
-  color: var(--text-secondary);
-  font-size: var(--text-caption-size);
-  max-width: 70ch;
-}
-
-.historyRow {
-  cursor: pointer;
-}
-
-.historyRow:hover {
-  background: var(--bg-hover);
-}
 
 .revisionBar {
   position: fixed;
   right: var(--page-padding);
-  bottom: calc(var(--page-padding) + 64px);
-  z-index: 40;
+  bottom: calc(var(--page-padding) + var(--space-12) + var(--space-4));
+  z-index: var(--z-dropdown);
   display: flex;
   align-items: center;
   gap: var(--space-2);
   max-width: calc(100vw - var(--page-padding) * 2);
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border: var(--border-width) solid var(--accent-default);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-secondary-size);
@@ -453,7 +489,7 @@
   max-height: 180px;
   overflow: auto;
   padding: var(--space-2) var(--space-3);
-  border-left: 3px solid var(--accent-default);
+  border-left: var(--space-1) solid var(--accent-default);
   background: var(--bg-subtle);
   color: var(--text-primary);
   font-family: var(--font-mono);
@@ -473,31 +509,30 @@
   flex-direction: column;
   gap: var(--space-1);
   color: var(--text-secondary);
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
 }
 
 .reviseInput {
   width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-family: inherit;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
   font-size: var(--text-body-size);
   line-height: var(--line-height-body);
   resize: vertical;
 }
+
 .digestLink {
   padding: 0;
   border: 0;
+  background: none;
+  color: var(--accent-default);
   font: inherit;
   text-align: left;
-  color: var(--accent-default);
-  background: none;
   cursor: pointer;
+  transition: color var(--motion-hover) var(--motion-ease);
 }
 
 .digestLink:hover {
+  color: var(--accent-hover);
   text-decoration: underline;
 }

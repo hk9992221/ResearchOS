@@ -27,6 +27,7 @@ import {
   ProgressBar,
   Modal,
   Skeleton,
+  Table,
   TextInput
 } from '../../design/components'
 import { iconFor } from '../../app/icons'
@@ -482,6 +483,7 @@ export function ImportWizard({ open, projectId, folderId, onClose, onImported }:
                   variant="secondary"
                   size="sm"
                   icon={iconFor('refresh')}
+                  loading={statusLoading}
                   onClick={() => setStatusToken((token) => token + 1)}
                 >
                   {t('pages.literature.btn_refresh')}
@@ -681,16 +683,17 @@ export function ImportWizard({ open, projectId, folderId, onClose, onImported }:
           {preview.entries.length === 0 ? (
             <Banner tone="info">{t('pages.literature.preview_empty_reason')}</Banner>
           ) : (
-            <table className={styles.previewTable} aria-label={t('pages.literature.dialog_title')}>
-              <thead>
-                <tr>
-                  <th>{t('pages.literature.col_title')}</th>
-                  <th>{t('pages.literature.col_year')}</th>
-                  <th>{t('pages.literature.col_state')}</th>
-                  <th>{t('pages.literature.col_pdf')}</th>
-                </tr>
-              </thead>
-              <tbody>
+            <div className={styles.previewWrap}>
+              <Table
+                label={t('pages.literature.dialog_title')}
+                dense
+                columns={[
+                  t('pages.literature.col_title'),
+                  t('pages.literature.col_year'),
+                  t('pages.literature.col_state'),
+                  t('pages.literature.col_pdf')
+                ]}
+              >
                 {preview.entries.map((entry) => (
                   <tr key={`${entry.libraryId}:${entry.key}`}>
                     <td>{entry.title || t('pages.paper.untitled')}</td>
@@ -714,8 +717,8 @@ export function ImportWizard({ open, projectId, folderId, onClose, onImported }:
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+              </Table>
+            </div>
           )}
         </div>
       )

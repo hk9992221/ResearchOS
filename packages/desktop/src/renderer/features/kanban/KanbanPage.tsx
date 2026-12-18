@@ -9,6 +9,7 @@ import {
   Banner,
   Button,
   EmptyState,
+  ErrorState,
   Modal,
   Page,
   PageHeader,
@@ -103,33 +104,39 @@ export default function KanbanPage({ projectId }: KanbanPageProps): JSX.Element 
 
   if (resolvedProject === null) {
     return (
-      <EmptyState
-        icon={iconFor('kanban')}
-        title={t('pages.kanban.needs_project_title')}
-        description={t('pages.kanban.needs_project_reason')}
-        action={
-          <Button
-            variant="primary"
-            onClick={() => {
-              const href = routeHref('projects')
-              if (href !== undefined) navigate(href)
-            }}
-          >
-            {t('pages.kanban.btn_projects')}
-          </Button>
-        }
-      />
+      <Page>
+        <EmptyState
+          icon={iconFor('kanban')}
+          title={t('pages.kanban.needs_project_title')}
+          description={t('pages.kanban.needs_project_reason')}
+          action={
+            <Button
+              variant="primary"
+              onClick={() => {
+                const href = routeHref('projects')
+                if (href !== undefined) navigate(href)
+              }}
+            >
+              {t('pages.kanban.btn_projects')}
+            </Button>
+          }
+        />
+      </Page>
     )
   }
 
-  if (projectLoading) return <Skeleton rows={6} />
+  if (projectLoading) {
+    return (
+      <Page>
+        <Skeleton rows={7} />
+      </Page>
+    )
+  }
   if (projectError !== null) {
     return (
-      <EmptyState
-        icon={iconFor('kanban')}
-        title={t('pages.kanban.banner_problem')}
-        description={projectError.message}
-      />
+      <Page>
+        <ErrorState title={t('pages.kanban.banner_problem')} message={projectError.message} />
+      </Page>
     )
   }
 
@@ -229,7 +236,7 @@ export default function KanbanPage({ projectId }: KanbanPageProps): JSX.Element 
         />
         <span className={styles.spacer} />
         <Button
-          variant={filterOpen ? 'primary' : 'secondary'}
+          variant="secondary"
           size="sm"
           icon={Search}
           onClick={() => setFilterOpen((open) => !open)}
@@ -276,7 +283,6 @@ export default function KanbanPage({ projectId }: KanbanPageProps): JSX.Element 
             }}
           />
           <Button
-            size="sm"
             onClick={() => {
               setText('')
               setLabelsText('')
@@ -359,7 +365,11 @@ export default function KanbanPage({ projectId }: KanbanPageProps): JSX.Element 
             <Button variant="secondary" onClick={() => setCreateOpen(false)} disabled={creating}>
               {t('common.cancel')}
             </Button>
-            <Button variant="primary" disabled={creating} onClick={() => void submitCreate()}>
+            <Button
+              variant="primary"
+              loading={creating}
+              onClick={() => void submitCreate()}
+            >
               {t('pages.kanban.create_submit')}
             </Button>
           </>

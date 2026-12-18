@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { FlaskConical, RefreshCw } from 'lucide-react'
+import { FlaskConical, RefreshCw, Trash2 } from 'lucide-react'
 
 import type { ExperimentSummary } from '@researchos/shared'
 
@@ -11,6 +11,7 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  IconButton,
   Page,
   PageHeader,
   Skeleton,
@@ -123,14 +124,13 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
     <Page>
       <PageHeader
         title={t('pages.experiments.title')}
-        description={t('pages.experiments.empty_reason')}
         actions={
-          <div className={styles.actions}>
+          <>
             <Button
               variant="ghost"
               icon={RefreshCw}
+              loading={listQuery.isFetching}
               onClick={() => void listQuery.refetch()}
-              disabled={listQuery.isFetching}
             >
               {t('pages.experiments.btn_refresh')}
             </Button>
@@ -142,7 +142,7 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
             >
               {t('pages.experiments.btn_create')}
             </Button>
-          </div>
+          </>
         }
       />
 
@@ -156,7 +156,6 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
         <div className={styles.toolbarSearch}>
           <TextInput
             label={t('pages.experiments.field_search')}
-            hint={t('pages.experiments.field_search_hint')}
             value={searchInput}
             onChange={setSearchInput}
             hideLabel
@@ -164,23 +163,23 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
             type="search"
           />
         </div>
-        <div className={styles.filters}>
-          <label className={styles.checkRow}>
-            <input
-              type="checkbox"
-              checked={brokenOnly}
-              onChange={(event) => setBrokenOnly(event.target.checked)}
-            />
+        <div className={styles.chips}>
+          <button
+            type="button"
+            className={styles.chip}
+            aria-pressed={brokenOnly}
+            onClick={() => setBrokenOnly((value) => !value)}
+          >
             {t('pages.experiments.filter_broken')}
-          </label>
-          <label className={styles.checkRow}>
-            <input
-              type="checkbox"
-              checked={unanalyzedOnly}
-              onChange={(event) => setUnanalyzedOnly(event.target.checked)}
-            />
+          </button>
+          <button
+            type="button"
+            className={styles.chip}
+            aria-pressed={unanalyzedOnly}
+            onClick={() => setUnanalyzedOnly((value) => !value)}
+          >
             {t('pages.experiments.filter_unanalyzed')}
-          </label>
+          </button>
         </div>
       </Toolbar>
 
@@ -226,15 +225,13 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
           {rows.map((experiment) => (
             <tr key={experiment.id}>
               <td>
-                <div className={styles.cellStack}>
-                  <button
-                    type="button"
-                    className={styles.crumbLink}
-                    onClick={() => open(experiment.id)}
-                  >
-                    {experiment.title}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className={styles.titleButton}
+                  onClick={() => open(experiment.id)}
+                >
+                  {experiment.title}
+                </button>
               </td>
               <td>
                 <div className={styles.cellStack}>
@@ -262,20 +259,15 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
               <td>{experiment.linkedIdeas}</td>
               <td className={styles.muted}>{formatTime(experiment.updatedAt)}</td>
               <td>
-                <div className={styles.actions}>
-                  <Button variant="ghost" size="sm" onClick={() => open(experiment.id)}>
-                    {t('pages.experiments.action_open')}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPendingDelete(experiment)}
-                    disabled={archived}
-                    title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
-                  >
-                    {t('pages.experiments.action_delete')}
-                  </Button>
-                </div>
+                <IconButton
+                  icon={Trash2}
+                  label={t('pages.experiments.action_delete')}
+                  tooltip={
+                    archived ? t('pages.experiments.readonly_tooltip') : t('pages.experiments.action_delete')
+                  }
+                  disabled={archived}
+                  onClick={() => setPendingDelete(experiment)}
+                />
               </td>
             </tr>
           ))}

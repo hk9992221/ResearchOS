@@ -25,6 +25,7 @@ import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import { formatBytes } from '../../lib/bytes'
 import { ImportProjectDialog } from '../import/ImportProjectDialog'
+import styles from './ExportPage.module.css'
 
 const FORMATS: readonly { value: ExportFormat; key: string }[] = [
   { value: 'folder', key: 'pages.export.format_folder' },
@@ -50,7 +51,9 @@ export default function ExportPage(): JSX.Element {
   const [jobId, setJobId] = useState<string | null>(null)
   const [startError, setStartError] = useState<unknown>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'preflight' | 'start' | null>(null)
+  const [browsing, setBrowsing] = useState(false)
+  const busy = busyAction !== null
 
   const jobQuery = useQuery({
     queryKey: queryKeys.exportJob(jobId ?? 'none'),
@@ -84,6 +87,7 @@ export default function ExportPage(): JSX.Element {
   }
 
   const browse = async (): Promise<void> => {
+    setBrowsing(true)
     try {
       const result = await ipc.invoke('app.pickFolder', {
         title: t('pages.export.btn_choose'),
@@ -97,6 +101,8 @@ export default function ExportPage(): JSX.Element {
       }
     } catch (cause) {
       setPlanError(cause)
+    } finally {
+      setBrowsing(false)
     }
   }
 
@@ -108,7 +114,7 @@ export default function ExportPage(): JSX.Element {
       setValidation(t('pages.export.dest_missing'))
       return
     }
-    setBusy(true)
+    setBusyAction('preflight')
     try {
       const result = await ipc.invoke('export.project.plan', {
         projectId,
@@ -119,13 +125,13 @@ export default function ExportPage(): JSX.Element {
     } catch (cause) {
       setPlanError(cause)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const start = async (): Promise<void> => {
     setStartError(null)
-    setBusy(true)
+    setBusyAction('start')
     try {
       const job = await ipc.invoke('export.project.start', {
         projectId,
@@ -136,7 +142,7 @@ export default function ExportPage(): JSX.Element {
     } catch (cause) {
       setStartError(cause)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -149,7 +155,7 @@ export default function ExportPage(): JSX.Element {
       <PageHeader
         title={t('pages.export.title')}
         actions={
-          <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)}>
+          <Button variant="secondary" onClick={() => setImportOpen(true)}>
             {t('pages.export.import_title')}
           </Button>
         }
@@ -186,13 +192,18 @@ export default function ExportPage(): JSX.Element {
           error={validation ?? undefined}
           disabled={running}
         />
-        <div>
-          <Button variant="secondary" size="sm" onClick={() => void browse()} disabled={running}>
+        <div className={styles.actions}>
+          <Button
+            variant="secondary"
+            loading={browsing}
+            onClick={() => void browse()}
+            disabled={busy || running}
+          >
             {t('pages.export.btn_choose')}
-          </Button>{' '}
+          </Button>
           <Button
             variant="primary"
-            size="sm"
+            loading={busyAction === 'preflight'}
             onClick={() => void preflight()}
             disabled={busy || running || archived}
           >
@@ -217,6 +228,7 @@ export default function ExportPage(): JSX.Element {
             <Button
               variant="primary"
               size="sm"
+              loading={busyAction === 'start'}
               disabled={busy || running || insufficient || archived}
               onClick={() => void start()}
             >
@@ -243,7 +255,7 @@ export default function ExportPage(): JSX.Element {
           )}
           {plan.warnings.length > 0 && (
             <Banner tone="warning" title={t('pages.export.warning_title')}>
-              <ul>
+              <ul className={styles.warnings}>
                 {plan.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
@@ -265,7 +277,7 @@ export default function ExportPage(): JSX.Element {
             value={job.percent}
             label={job.stage === '' ? t('pages.export.job_running') : job.stage}
           />
-          <p>
+          <p className={styles.stage}>
             <Mono>{job.stage}</Mono>
           </p>
           {job.state === 'succeeded' && job.artifact !== null && (

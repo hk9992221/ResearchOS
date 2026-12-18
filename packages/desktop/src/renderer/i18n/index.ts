@@ -245,3 +245,12 @@ export function useI18n(): I18nValue {
 export function useT(): Translations {
   return useI18n().t
 }
+
+/**
+ * useOptionalT is for components that may render outside a provider (design
+ * primitives in a bare harness): without one it echoes the key.
+ */
+export function useOptionalT(): Translations {
+  const value = useContext(I18nContext)
+  return useMemo<Translations>(() => value?.t ?? ((key) => key), [value])
+}

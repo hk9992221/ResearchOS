@@ -185,6 +185,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
 
   const [saveError, setSaveError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [conflictBusy, setConflictBusy] = useState<'reload' | 'overwrite' | null>(null)
   const note: PaperNoteView | null = noteQuery.data ?? null
   const noteDeleted = note !== null && note.note.deletedAt !== null
   const readonly = archived || noteDeleted
@@ -255,21 +256,27 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
   }
 
   const reloadNote = async (): Promise<void> => {
-    const fresh = await noteQuery.refetch()
-    if (fresh.isError || !fresh.data) {
-      setSaveError(fresh.error?.message ?? t('pages.paper.banner_save_fail'))
-      return
+    setConflictBusy('reload')
+    try {
+      const fresh = await noteQuery.refetch()
+      if (fresh.isError || !fresh.data) {
+        setSaveError(fresh.error?.message ?? t('pages.paper.banner_save_fail'))
+        return
+      }
+      if (fieldsConflict) {
+        structured.acceptDisk(JSON.stringify(fresh.data.fields), fresh.data.note.updatedAt)
+      } else {
+        editor.acceptDisk(fresh.data.bodyMd, fresh.data.bodyHash ?? '')
+      }
+      setSaveError(null)
+    } finally {
+      setConflictBusy(null)
     }
-    if (fieldsConflict) {
-      structured.acceptDisk(JSON.stringify(fresh.data.fields), fresh.data.note.updatedAt)
-    } else {
-      editor.acceptDisk(fresh.data.bodyMd, fresh.data.bodyHash ?? '')
-    }
-    setSaveError(null)
   }
 
   const overwrite = async (): Promise<void> => {
     if (resolvedProjectId === null) return
+    setConflictBusy('overwrite')
     try {
       const fresh = await paperApi.note(resolvedProjectId, paperId)
       if (fieldsConflict && fresh && fresh.note.id === note?.note.id) {
@@ -280,6 +287,8 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
       await editor.overwrite(fresh.bodyHash)
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setConflictBusy(null)
     }
   }
 
@@ -366,10 +375,22 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
           title={t('pages.paper.conflict_title')}
           action={
             <div className={styles.conflictActions}>
-              <Button variant="secondary" size="sm" onClick={() => void reloadNote()}>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={conflictBusy === 'reload'}
+                disabled={conflictBusy !== null}
+                onClick={() => void reloadNote()}
+              >
                 {t('pages.paper.btn_reload')}
               </Button>
-              <Button variant="danger" size="sm" onClick={() => void overwrite()}>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={conflictBusy === 'overwrite'}
+                disabled={conflictBusy !== null}
+                onClick={() => void overwrite()}
+              >
                 {t('pages.paper.btn_overwrite')}
               </Button>
             </div>
@@ -396,16 +417,17 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
             actions={
               note === null ? undefined : (
                 <div className={styles.cardActions}>
-                  {savingFields && <span className={styles.saveState}>{t('pages.paper.state_saving')}</span>}
+                  {savingFields && <Badge tone="neutral">{t('pages.paper.state_saving')}</Badge>}
                   {!savingFields && fieldsDirty && (
-                    <span className={styles.saveState}>{t('pages.paper.state_unsaved')}</span>
+                    <Badge tone="warning">{t('pages.paper.state_unsaved')}</Badge>
                   )}
                   {!savingFields && !fieldsDirty && structured.savedAt !== null && (
-                    <span className={styles.saveState}>{t('pages.paper.state_saved')}</span>
+                    <Badge tone="success">{t('pages.paper.state_saved')}</Badge>
                   )}
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     size="sm"
+                    loading={savingFields}
                     disabled={readonly || savingFields || !fieldsDirty || fieldsConflict}
                     onClick={() => void structured.flush()}
                   >
@@ -415,13 +437,23 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
               )
             }
           >
-            {note === null ? (
+            {noteQuery.isPending ? (
+              <Skeleton rows={4} />
+            ) : noteQuery.isError ? (
+              <ErrorState
+                title={t('pages.paper.banner_problem')}
+                message={noteQuery.error instanceof Error ? noteQuery.error.message : undefined}
+                onRetry={() => void noteQuery.refetch()}
+                retryLabel={t('pages.literature.btn_retry')}
+              />
+            ) : note === null ? (
               <EmptyState
                 title={t('pages.paper.note_missing_title')}
                 description={t('pages.paper.note_missing_reason')}
                 action={
                   <Button
                     variant="primary"
+                    loading={creating}
                     disabled={readonly || creating}
                     onClick={() => void createNote()}
                   >
@@ -456,16 +488,17 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
               actions={
                 <div className={styles.cardActions}>
                   <NoteHistory editor={editor} readOnly={readonly} />
-                  {savingBody && <span className={styles.saveState}>{t('pages.paper.state_saving')}</span>}
+                  {savingBody && <Badge tone="neutral">{t('pages.paper.state_saving')}</Badge>}
                   {!savingBody && bodyDirty && (
-                    <span className={styles.saveState}>{t('pages.paper.state_unsaved')}</span>
+                    <Badge tone="warning">{t('pages.paper.state_unsaved')}</Badge>
                   )}
                   {!savingBody && !bodyDirty && editor.savedAt !== null && (
-                    <span className={styles.saveState}>{t('pages.paper.state_saved')}</span>
+                    <Badge tone="success">{t('pages.paper.state_saved')}</Badge>
                   )}
                   <Button
                     variant="secondary"
                     size="sm"
+                    loading={savingBody}
                     disabled={readonly || savingBody || !bodyDirty || editor.conflict !== null}
                     onClick={() => void editor.flush()}
                   >
@@ -475,7 +508,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
               }
             >
               <label className={styles.field}>
-                <span className={styles.srOnly}>{t('pages.paper.field_body')}</span>
+                <span className="visually-hidden">{t('pages.paper.field_body')}</span>
                 <textarea
                   className={`${styles.textarea} ${styles.bodyTextarea}`}
                   aria-label={t('pages.paper.field_body')}

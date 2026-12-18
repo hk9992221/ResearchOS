@@ -2,7 +2,7 @@
   position: fixed;
   right: var(--page-padding);
   bottom: var(--page-padding);
-  z-index: 80;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   gap: var(--component-gap);
@@ -19,7 +19,8 @@
   border-left: 3px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-raised);
+  animation: slide-in-right var(--motion-enter) var(--motion-ease-out) both;
 }
 
 .success {
@@ -72,6 +73,7 @@
 
 .title {
   font-size: var(--text-body-size);
+  font-weight: 500;
   color: var(--text-primary);
 }
 

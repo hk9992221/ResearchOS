@@ -19,7 +19,8 @@ import {
 } from '@codemirror/view'
 
 import { useT, type Translations } from '../../i18n'
-import { Button } from '../../design/components'
+import { IconButton } from '../../design/components'
+import { iconFor } from '../../app/icons'
 import { noteMatches, type NoteJump, type TextHit } from './note-matches'
 import {
   fetchReferenceCandidates,
@@ -376,9 +377,26 @@ export function MarkdownEditor({
         <div className={styles.matchBar}>
           <span title={jump.query}>{jump.query}</span>
           <output>{matches.hits.length ? matches.index + 1 : 0} / {matches.hits.length}</output>
-          <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_prev')} disabled={matches.hits.length < 2} onClick={() => step(-1)}>↑</Button>
-          <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_next')} disabled={matches.hits.length < 2} onClick={() => step(1)}>↓</Button>
-          <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_close')} onClick={onDismissJump}>×</Button>
+          <IconButton
+            icon={iconFor('chevronUp')}
+            label={t('pages.notes.match_prev')}
+            size="sm"
+            disabled={matches.hits.length < 2}
+            onClick={() => step(-1)}
+          />
+          <IconButton
+            icon={iconFor('chevronDown')}
+            label={t('pages.notes.match_next')}
+            size="sm"
+            disabled={matches.hits.length < 2}
+            onClick={() => step(1)}
+          />
+          <IconButton
+            icon={iconFor('close')}
+            label={t('pages.notes.match_close')}
+            size="sm"
+            onClick={onDismissJump}
+          />
         </div>
       )}
       {linkedHit && (

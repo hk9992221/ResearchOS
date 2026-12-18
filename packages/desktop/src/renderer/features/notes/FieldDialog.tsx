@@ -9,6 +9,10 @@ import styles from './notes.module.css'
 
 const RELATION_TARGETS = ['paper', 'note', 'idea', 'experiment', 'db_record'] as const
 
+// A native color input only accepts a concrete value, so this one swatch cannot
+// come from a token.
+const DEFAULT_OPTION_COLOR = '#888888'
+
 export interface FieldDialogProps {
   readonly open: boolean
   readonly mode: 'create' | 'edit'
@@ -115,95 +119,97 @@ export function FieldDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('pages.notes.btn_cancel')}
           </Button>
-          <Button variant="primary" onClick={submit} disabled={busy || name.trim() === ''}>
+          <Button variant="primary" loading={busy} onClick={submit} disabled={busy || name.trim() === ''}>
             {t('pages.notes.db_save')}
           </Button>
         </>
       }
     >
-      <TextInput
-        label={t('pages.notes.db_field_name')}
-        value={name}
-        onChange={setName}
-        error={name.trim() === '' ? t('pages.notes.db_field_name_required') : undefined}
-        autoFocus
-      />
-      <SelectField
-        label={t('pages.notes.db_field_type')}
-        value={type}
-        options={fieldTypes}
-        onChange={(value) => {
-          if (mode === 'edit') return
-          setType(value as DbField['type'])
-        }}
-        disabled={mode === 'edit'}
-        hint={mode === 'edit' ? t('pages.notes.db_type_fixed') : undefined}
-      />
-      <SelectField
-        label={t('pages.notes.db_field_role')}
-        value={role}
-        options={[
-          { value: 'plain', label: t('pages.notes.db_role_plain') },
-          { value: 'title', label: t('pages.notes.db_role_title') }
-        ]}
-        onChange={(value) => setRole(value === 'title' ? 'title' : 'plain')}
-      />
-      {needsOptions && (
-        <div className={styles.optionList}>
-          {options.map((option, index) => (
-            <div key={index} className={styles.optionRow}>
-              <TextInput
-                label={t('pages.notes.db_option_name')}
-                value={option.name}
-                onChange={(value) =>
-                  setOptions(options.map((entry, position) => (position === index ? { ...entry, name: value } : entry)))
-                }
-              />
-              <input
-                type="color"
-                className={styles.colorInput}
-                aria-label={t('pages.notes.db_option_color')}
-                value={option.color === '' ? '#888888' : option.color}
-                onChange={(event) =>
-                  setOptions(
-                    options.map((entry, position) =>
-                      position === index ? { ...entry, color: event.target.value } : entry
+      <div className={styles.dialogForm}>
+        <TextInput
+          label={t('pages.notes.db_field_name')}
+          value={name}
+          onChange={setName}
+          error={name.trim() === '' ? t('pages.notes.db_field_name_required') : undefined}
+          autoFocus
+        />
+        <SelectField
+          label={t('pages.notes.db_field_type')}
+          value={type}
+          options={fieldTypes}
+          onChange={(value) => {
+            if (mode === 'edit') return
+            setType(value as DbField['type'])
+          }}
+          disabled={mode === 'edit'}
+          hint={mode === 'edit' ? t('pages.notes.db_type_fixed') : undefined}
+        />
+        <SelectField
+          label={t('pages.notes.db_field_role')}
+          value={role}
+          options={[
+            { value: 'plain', label: t('pages.notes.db_role_plain') },
+            { value: 'title', label: t('pages.notes.db_role_title') }
+          ]}
+          onChange={(value) => setRole(value === 'title' ? 'title' : 'plain')}
+        />
+        {needsOptions && (
+          <div className={styles.optionList}>
+            {options.map((option, index) => (
+              <div key={index} className={styles.optionRow}>
+                <TextInput
+                  label={t('pages.notes.db_option_name')}
+                  value={option.name}
+                  onChange={(value) =>
+                    setOptions(options.map((entry, position) => (position === index ? { ...entry, name: value } : entry)))
+                  }
+                />
+                <input
+                  type="color"
+                  className={styles.colorInput}
+                  aria-label={t('pages.notes.db_option_color')}
+                  value={option.color === '' ? DEFAULT_OPTION_COLOR : option.color}
+                  onChange={(event) =>
+                    setOptions(
+                      options.map((entry, position) =>
+                        position === index ? { ...entry, color: event.target.value } : entry
+                      )
                     )
-                  )
-                }
-              />
-              <IconButton
-                icon={iconFor('close')}
-                label={t('pages.notes.db_remove_condition')}
-                onClick={() => setOptions(options.filter((_entry, position) => position !== index))}
-              />
-            </div>
-          ))}
-          <Button variant="ghost" icon={iconFor('plus')} onClick={() => setOptions([...options, { name: '', color: '' }])}>
-            {t('pages.notes.db_add_option')}
-          </Button>
-        </div>
-      )}
-      {needsTargets && (
-        <div className={styles.multiPick} role="group" aria-label={t('pages.notes.db_relation_targets')}>
-          {RELATION_TARGETS.map((target) => {
-            const active = targets.includes(target)
-            return (
-              <button
-                key={target}
-                type="button"
-                className={[styles.tag, active ? styles.tagActive : ''].join(' ')}
-                aria-pressed={active}
-                onClick={() =>
-                  setTargets(active ? targets.filter((entry) => entry !== target) : [...targets, target])
-                }
-              >
-                {t(`pages.notes.rel_target_${target}`)}
-              </button>
-            )
-          })}
-        </div>
-      )}
+                  }
+                />
+                <IconButton
+                  icon={iconFor('close')}
+                  label={t('pages.notes.db_remove_condition')}
+                  onClick={() => setOptions(options.filter((_entry, position) => position !== index))}
+                />
+              </div>
+            ))}
+            <Button variant="ghost" icon={iconFor('plus')} onClick={() => setOptions([...options, { name: '', color: '' }])}>
+              {t('pages.notes.db_add_option')}
+            </Button>
+          </div>
+        )}
+        {needsTargets && (
+          <div className={styles.multiPick} role="group" aria-label={t('pages.notes.db_relation_targets')}>
+            {RELATION_TARGETS.map((target) => {
+              const active = targets.includes(target)
+              return (
+                <button
+                  key={target}
+                  type="button"
+                  className={[styles.tag, active ? styles.tagActive : ''].join(' ')}
+                  aria-pressed={active}
+                  onClick={() =>
+                    setTargets(active ? targets.filter((entry) => entry !== target) : [...targets, target])
+                  }
+                >
+                  {t(`pages.notes.rel_target_${target}`)}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
     </Modal>
   )
 }

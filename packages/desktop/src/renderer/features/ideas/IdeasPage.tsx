@@ -141,15 +141,15 @@ export default function IdeasPage({ projectId }: { readonly projectId?: string }
             onChange={setSearchInput}
           />
         </div>
-        <Button
-          variant={statuses.length === 0 ? 'primary' : 'secondary'}
-          size="sm"
-          aria-pressed={statuses.length === 0}
-          onClick={() => setStatuses([])}
-        >
-          {t('pages.ideas.chip_all')}
-        </Button>
         <div className={styles.chips} role="group" aria-label={t('pages.ideas.status_label')}>
+          <button
+            type="button"
+            className={styles.chip}
+            aria-pressed={statuses.length === 0}
+            onClick={() => setStatuses([])}
+          >
+            {t('pages.ideas.chip_all')}
+          </button>
           {STATUS_ORDER.map((status) => (
             <button
               key={status}
@@ -207,7 +207,7 @@ export default function IdeasPage({ projectId }: { readonly projectId?: string }
             {ideas.map((idea) => {
               const check = readiness.get(idea.id)
               return (
-                <tr key={idea.id} className={styles.row}>
+                <tr key={idea.id}>
                   <td className={styles.titleCell}>
                     <button
                       type="button"
@@ -262,7 +262,7 @@ export default function IdeasPage({ projectId }: { readonly projectId?: string }
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={listQuery.isFetchingNextPage}
+                loading={listQuery.isFetchingNextPage}
                 onClick={() => void listQuery.fetchNextPage()}
               >
                 {t('pages.ideas.history_more')}

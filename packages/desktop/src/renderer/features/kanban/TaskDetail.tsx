@@ -17,6 +17,7 @@ import {
   ConfirmDialog,
   ErrorState,
   IconButton,
+  Menu,
   SelectField,
   Skeleton,
   SwitchField,
@@ -476,7 +477,7 @@ export function TaskDetailBody({
                   value={labelDraft}
                   onChange={setLabelDraft}
                 />
-                <Button type="submit" size="sm" icon={Plus}>
+                <Button type="submit" icon={Plus}>
                   {t('pages.kanban.field_label_add')}
                 </Button>
               </form>
@@ -484,7 +485,6 @@ export function TaskDetailBody({
           </div>
           <SwitchField
             label={t('pages.kanban.field_blocked')}
-            description={t('pages.kanban.field_blocked_desc')}
             checked={form.blocked}
             disabled={readOnly}
             onChange={(blocked) => update(blocked ? {blocked} : {blocked, blockedReason:'', nextStep:'', reviewDate:''})}
@@ -547,27 +547,40 @@ export function TaskDetailBody({
                   value={subtaskDraft}
                   onChange={setSubtaskDraft}
                 />
-                <Button type="submit" size="sm" icon={Plus}>
+                <Button type="submit" icon={Plus}>
                   {t('pages.kanban.field_subtask_add')}
                 </Button>
               </form>
             )}
           </div>
           {!readOnly && (
-            <div className={styles.rowActions}>
+            <div className={styles.detailActions}>
               <Button
                 variant="primary"
+                loading={saving}
                 disabled={!dirty || saving || !titleValid || !weekValid}
                 onClick={() => void save(false)}
               >
                 {t('pages.kanban.btn_save')}
               </Button>
-              <Button icon={Archive} onClick={() => void archive(false)}>
-                {t('pages.kanban.btn_archive_task')}
-              </Button>
-              <Button variant="danger" icon={Trash2} onClick={() => setDeleteOpen(true)}>
-                {t('pages.kanban.btn_delete_task')}
-              </Button>
+              <Menu
+                label={t('pages.kanban.card_menu')}
+                items={[
+                  {
+                    id: 'archive',
+                    label: t('pages.kanban.btn_archive_task'),
+                    icon: Archive,
+                    onSelect: () => void archive(false)
+                  },
+                  {
+                    id: 'delete',
+                    label: t('pages.kanban.btn_delete_task'),
+                    icon: Trash2,
+                    danger: true,
+                    onSelect: () => setDeleteOpen(true)
+                  }
+                ]}
+              />
             </div>
           )}
         </div>

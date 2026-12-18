@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { PluginPermission } from '@researchos/shared'
 import { isPluginWritePermission } from '@researchos/shared'
 
-import { Button, Modal } from '../../design/components'
+import { Badge, Button, Modal } from '../../design/components'
 import { useT } from '../../i18n'
 import styles from './PluginManagerPage.module.css'
 
@@ -57,7 +57,7 @@ export function PermissionDialog({
           </Button>
           <Button
             variant="primary"
-            disabled={busy}
+            loading={busy}
             onClick={() => {
               if (target === null) return
               onConfirm(
@@ -85,7 +85,7 @@ export function PermissionDialog({
             />
             <span className={styles.mono}>{permission}</span>
             {isPluginWritePermission(permission) && (
-              <span className={styles.writeFlag}>{t('pages.plugins.write_scope')}</span>
+              <Badge tone="warning">{t('pages.plugins.write_scope')}</Badge>
             )}
           </label>
         ))}

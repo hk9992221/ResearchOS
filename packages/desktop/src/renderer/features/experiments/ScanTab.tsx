@@ -210,8 +210,8 @@ export function ScanTab({
             variant="secondary"
             size="sm"
             onClick={() => void saveRules()}
-            disabled={archived || savingRules}
-            aria-busy={savingRules}
+            loading={savingRules}
+            disabled={archived}
             title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
           >
             {t('pages.experiments.dir_save')}
@@ -220,7 +220,8 @@ export function ScanTab({
             variant="primary"
             size="sm"
             onClick={() => void runScan()}
-            disabled={archived || jobId !== null || experiment.dirRef === null}
+            loading={jobId !== null}
+            disabled={archived || experiment.dirRef === null}
             title={
               archived
                 ? t('pages.experiments.readonly_tooltip')
@@ -292,7 +293,6 @@ export function ScanTab({
           onChange={(checked) => setDraft({ ...draft, includeImagesInAi: checked })}
           disabled={archived}
         />
-        <p className={styles.reason}>{t('pages.experiments.rules_git_forced')}</p>
         {rulesError !== null && (
           <p className={styles.errorText} role="alert">
             {rulesError}
@@ -347,7 +347,7 @@ export function ScanTab({
           )}
           {plan.warnings.length > 0 && (
             <Banner tone="warning">
-              <ul>
+              <ul className={styles.bannerList}>
                 {plan.warnings.map((warning) => (
                   <li key={`${warning.code}-${warning.path ?? ''}`}>
                     {warning.path === undefined ? warning.message : `${warning.path}: ${warning.message}`}
@@ -390,6 +390,7 @@ export function ScanTab({
               </div>
               <SelectField
                 label={t('pages.experiments.filter_kind')}
+                hideLabel
                 value={kindFilter}
                 onChange={(value) => setKindFilter(value as 'all' | FileKind)}
                 options={[

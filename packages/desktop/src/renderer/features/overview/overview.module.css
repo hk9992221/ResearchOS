@@ -74,8 +74,9 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--motion-transition) var(--motion-ease),
-    box-shadow var(--motion-transition) var(--motion-ease);
+  transition:
+    border-color var(--motion-hover) var(--motion-ease),
+    box-shadow var(--motion-hover) var(--motion-ease);
 }
 
 .kpiTile:hover {
@@ -92,8 +93,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--space-7);
+  height: var(--space-7);
   flex: none;
   border-radius: var(--radius-md);
   background: var(--accent-subtle);
@@ -108,13 +109,13 @@
 .kpiText {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   min-width: 0;
   flex: 1;
 }
 
 .kpiValue {
-  font-size: 20px;
+  font-size: var(--text-page-title-size);
   font-weight: var(--text-page-title-weight);
   font-variant-numeric: tabular-nums;
   line-height: var(--line-height-title);
@@ -129,16 +130,6 @@
   white-space: nowrap;
 }
 
-.kpiBadge {
-  flex: none;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-caption-size);
-  font-variant-numeric: tabular-nums;
-}
-
 .statusDots {
   display: inline-flex;
   align-items: center;
@@ -147,8 +138,8 @@
 }
 
 .statusDot {
-  width: 8px;
-  height: 8px;
+  width: var(--space-2);
+  height: var(--space-2);
   border-radius: 50%;
   background: var(--border-strong);
 }
@@ -167,16 +158,9 @@
 
 /* ------------------------------------------------------------- quick bar */
 
-.quickBar {
-  display: flex;
-  align-items: center;
-  gap: var(--component-gap);
-  flex-wrap: wrap;
-}
-
 .quickNoteForm {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--component-gap);
   flex: 1;
   min-width: 240px;
@@ -191,7 +175,7 @@
 .list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .row {
@@ -199,7 +183,7 @@
   align-items: center;
   gap: var(--component-gap);
   width: 100%;
-  min-height: var(--space-8);
+  min-height: var(--space-9);
   padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
@@ -251,8 +235,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: var(--space-5);
+  height: var(--space-5);
   flex: none;
   padding: 0;
   border: var(--border-width) solid var(--border-strong);
@@ -265,8 +249,8 @@
 }
 
 .taskCheck > svg {
-  width: 11px;
-  height: 11px;
+  width: var(--space-3);
+  height: var(--space-3);
 }
 
 .taskCheck:hover {
@@ -285,8 +269,8 @@
 }
 
 .priorityDot {
-  width: 8px;
-  height: 8px;
+  width: var(--space-2);
+  height: var(--space-2);
   flex: none;
   border-radius: 50%;
   background: var(--border-strong);
@@ -302,15 +286,6 @@
 
 .priorityDot[data-priority='1'] {
   background: var(--status-success);
-}
-
-.weekTag {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-caption-size);
-  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------- chrome bits */
@@ -360,7 +335,7 @@
   flex-direction: column;
   gap: var(--space-2);
   padding-top: var(--space-3);
-  border-top: var(--border-width) solid var(--border-default);
+  border-top: var(--border-width) solid var(--border-subtle);
 }
 
 .blockedHead {
@@ -413,21 +388,7 @@
 
 .textarea {
   width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-body-size);
-  line-height: var(--line-height-body);
   resize: vertical;
-}
-
-.textarea:focus-visible {
-  outline: none;
-  border-color: var(--accent-default);
-  box-shadow: 0 0 0 var(--border-focus-width) var(--accent-subtle);
 }
 
 .markdown {
@@ -548,14 +509,6 @@
 
 /* ------------------------------------------------- shared provenance kit */
 
-.excerpt {
-  margin: 0;
-  font-size: var(--text-body-size);
-  color: var(--text-secondary);
-  line-height: var(--line-height-body);
-  white-space: pre-wrap;
-}
-
 .section {
   display: flex;
   flex-direction: column;
@@ -565,9 +518,9 @@
 
 .sectionTitle {
   margin: 0;
-  font-size: var(--text-section-title-size);
-  font-weight: var(--text-section-title-weight);
-  color: var(--text-secondary);
+  font-size: var(--text-card-title-size);
+  font-weight: var(--text-card-title-weight);
+  color: var(--text-primary);
 }
 
 .timelineRow {
@@ -576,7 +529,7 @@
   gap: var(--space-2);
   flex-wrap: wrap;
   padding: var(--space-1) 0;
-  border-bottom: var(--border-width) solid var(--border-default);
+  border-bottom: var(--border-width) solid var(--border-subtle);
 }
 
 .time {
@@ -589,7 +542,7 @@
 .timelineBody {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   flex: 1;
   min-width: 0;
 }
@@ -640,7 +593,7 @@
 .flowNode {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   width: 200px;
   padding: var(--space-2);
   border: var(--border-width) solid var(--border-default);
@@ -681,9 +634,9 @@
 .backlinkRow {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   padding: var(--space-1) 0;
-  border-bottom: var(--border-width) solid var(--border-default);
+  border-bottom: var(--border-width) solid var(--border-subtle);
 }
 
 .srOnly,

@@ -103,7 +103,7 @@ export function RelinkDialog({
           <Button variant="secondary" onClick={close} disabled={busy}>
             {t('pages.experiments.btn_back')}
           </Button>
-          <Button variant="primary" onClick={() => void save()} disabled={busy} aria-busy={busy}>
+          <Button variant="primary" onClick={() => void save()} loading={busy}>
             {t('pages.experiments.dir_save')}
           </Button>
         </>

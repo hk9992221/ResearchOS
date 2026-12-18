@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 
 import type { PaperNoteView } from '@researchos/shared'
-import { Banner, Button, EmptyState, ErrorState, Skeleton } from '../../../design/components'
+import { Badge, Banner, Button, EmptyState, ErrorState, Skeleton } from '../../../design/components'
 import { useT } from '../../../i18n'
 import { routeHref } from '../../../routes'
 import { hasPaperLocation, paperLocationHref, type PaperLocation } from '../../../lib/paper-location'
@@ -25,7 +25,8 @@ export function usePdfNote(projectId: string | null, paperId: string, archived: 
   const t = useT()
   const client = useQueryClient()
   const [requested, setRequested] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'create' | 'reload' | 'overwrite' | null>(null)
+  const busy = busyAction !== null
   const [error, setError] = useState<string | null>(null)
   const options = {
     queryKey: ['literature', projectId ?? 'none', 'paperNote', paperId] as const,
@@ -65,7 +66,7 @@ export function usePdfNote(projectId: string | null, paperId: string, archived: 
       if (unavailable(current)) throw new Error(t('pages.paper.banner_save_fail'))
       return current
     }
-    setBusy(true)
+    setBusyAction('create')
     try {
       const created = await paperApi.createNote(projectId, paperId).catch(async (cause) => {
         const disk = await paperApi.note(projectId, paperId).catch(() => null)
@@ -75,13 +76,13 @@ export function usePdfNote(projectId: string | null, paperId: string, archived: 
       client.setQueryData(options.queryKey, created)
       return created
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const handle = async (action: 'create' | 'reload' | 'overwrite'): Promise<void> => {
     if (!projectId || busy) return
-    setBusy(true)
+    if (action !== 'create') setBusyAction(action)
     setError(null)
     try {
       if (action === 'create') {
@@ -101,11 +102,11 @@ export function usePdfNote(projectId: string | null, paperId: string, archived: 
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
-  return { query, note, editor, ensureNote, handle, readOnly, busy, error, open: () => setRequested(true) }
+  return { query, note, editor, ensureNote, handle, readOnly, busy, busyAction, error, open: () => setRequested(true) }
 }
 
 export function PdfNote({ projectId, paperId, model, onJump }: {
@@ -116,7 +117,7 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
 }): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
-  const { note, query, editor, handle, readOnly, busy, error } = model
+  const { note, query, editor, handle, readOnly, busy, busyAction, error } = model
 
   const openReference = (href: string): void => {
     const target = parseRosTarget(href)
@@ -153,7 +154,13 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
         title={t('pages.paper.note_missing_title')}
         description={error ?? undefined}
         action={
-          <Button size="sm" disabled={readOnly || busy} onClick={() => void handle('create')}>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={busy}
+            disabled={readOnly || busy}
+            onClick={() => void handle('create')}
+          >
             {t('pages.paper.note_create')}
           </Button>
         }
@@ -172,10 +179,22 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
       {editor.conflict && (
         <Banner tone="warning" title={t('pages.paper.conflict_title')}>
           <div className={styles.conflictActions}>
-            <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void handle('reload')}>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={busyAction === 'reload'}
+              disabled={disabled}
+              onClick={() => void handle('reload')}
+            >
               {t('pages.paper.btn_reload')}
             </Button>
-            <Button size="sm" variant="danger" disabled={disabled} onClick={() => void handle('overwrite')}>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={busyAction === 'overwrite'}
+              disabled={disabled}
+              onClick={() => void handle('overwrite')}
+            >
               {t('pages.paper.btn_overwrite')}
             </Button>
           </div>
@@ -195,11 +214,26 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
         />
       </div>
       <div className={styles.pdfSave}>
-        <span className={styles.saveState} role="status">{t('pages.notes.state_' + editor.state)}</span>
+        <span role="status">
+          <Badge
+            tone={
+              editor.state === 'saved'
+                ? 'success'
+                : editor.state === 'unsaved'
+                  ? 'warning'
+                  : editor.state === 'saving'
+                    ? 'neutral'
+                    : 'danger'
+            }
+          >
+            {t('pages.notes.state_' + editor.state)}
+          </Badge>
+        </span>
         <NoteHistory editor={editor} readOnly={disabled} />
         <Button
           size="sm"
           variant="secondary"
+          loading={editor.state === 'saving'}
           disabled={disabled || editor.state === 'saved' || editor.state === 'saving' || !!editor.conflict}
           onClick={() => void editor.flush()}
         >

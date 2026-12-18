@@ -10,7 +10,8 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Skeleton
+  Skeleton,
+  Table
 } from '../../design/components'
 import { useT } from '../../i18n'
 import { iconFor } from '../../app/icons'
@@ -276,19 +277,17 @@ export function WeekView({ projectId, archived, onOpenTask, notify }: WeekViewPr
               description={t('pages.kanban.week_empty_reason')}
             />
           ) : (
-            <div className={styles.tableWrap}>
-              <table className={styles.table} aria-label={t('pages.kanban.tab_my_week')}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('pages.kanban.col_title')}</th>
-                    <th scope="col">{t('pages.kanban.col_column')}</th>
-                    <th scope="col">{t('pages.kanban.col_deadline')}</th>
-                    <th scope="col">{t('pages.kanban.col_actions')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {planned.map((task) => (
-                    <tr key={task.id}>
+            <Table
+              label={t('pages.kanban.tab_my_week')}
+              columns={[
+                t('pages.kanban.col_title'),
+                t('pages.kanban.col_column'),
+                t('pages.kanban.col_deadline'),
+                t('pages.kanban.col_actions')
+              ]}
+            >
+              {planned.map((task) => (
+                <tr key={task.id}>
                       <td>
                         <button
                           type="button"
@@ -321,11 +320,9 @@ export function WeekView({ projectId, archived, onOpenTask, notify }: WeekViewPr
                           </Button>
                         </div>
                       </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                </tr>
+              ))}
+            </Table>
           )}
         </Card>
         <Card title={t('pages.kanban.week_backlog_title')}>

@@ -83,6 +83,7 @@ export function GithubInstallDialog({
           </Button>
           <Button
             variant="primary"
+            loading={busy}
             disabled={busy || preview === null || asset === undefined}
             onClick={() => {
               if (preview === null) return
@@ -119,6 +120,7 @@ export function GithubInstallDialog({
         </div>
         <Button
           variant="secondary"
+          loading={previewing}
           disabled={previewing || repo.trim() === '' || busy}
           onClick={() => void lookUp()}
         >

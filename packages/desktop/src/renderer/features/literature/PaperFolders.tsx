@@ -88,7 +88,7 @@ export function FolderNavigation(props: Props & {
   }
 
   return (
-    <nav aria-label={t('pages.literature.folders')}>
+    <nav aria-label={t('pages.literature.folders')} className={styles.folderNav}>
       <div className={styles.folderBar}>
         <strong>{t('pages.literature.folders')}</strong>
         {active && (
@@ -116,7 +116,7 @@ export function FolderNavigation(props: Props & {
           const Icon = id === scope || (branch && !folded) ? OpenFolder : Folder
           return (
             <div key={id} className={styles.folderRow} data-active={id === scope} data-drop={over === id}
-              style={{ paddingInlineStart: Math.min(ancestors.length, 8) * 12 }}
+              style={{ paddingInlineStart: `calc(var(--space-3) * ${Math.min(ancestors.length, 8)})` }}
               onDragOver={(event) => {
                 if (archived || !event.dataTransfer.types.includes(dragType)) return
                 event.preventDefault()
@@ -196,8 +196,8 @@ function FolderDialog({ mode, tree, projectId, folder, onChanged, onClose, archi
     <Modal open width={440} title={title} onClose={() => { if (!pending) onClose() }}
       footer={<>
         <Button variant="secondary" disabled={pending} onClick={onClose}>{t('pages.literature.btn_cancel')}</Button>
-        <Button variant={deleting ? 'danger' : 'primary'} onClick={() => void save()}
-          disabled={archived || pending || (!deleting && !name.trim())}>
+        <Button variant={deleting ? 'danger' : 'primary'} loading={pending} onClick={() => void save()}
+          disabled={archived || (!deleting && !name.trim())}>
           {deleting ? title : t(creating ? 'pages.literature.create_folder' : 'pages.literature.save_folder')}
         </Button>
       </>}>
@@ -231,10 +231,10 @@ export function FilePapersDialog({ projectId, tree, scope, paperIds, onChanged, 
   const [name, setName] = useState('')
   const createFirst = !tree.rows.length && !destination
   const [error, setError] = useState('')
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<FilePapersRequest['action'] | null>(null)
   const file = async (action: FilePapersRequest['action']) => {
-    if (pending || archived) return
-    setPending(true)
+    if (pending !== null || archived) return
+    setPending(action)
     try {
       let target = action === 'remove' ? scope : destination
       if (createFirst && name.trim()) {
@@ -244,7 +244,7 @@ export function FilePapersDialog({ projectId, tree, scope, paperIds, onChanged, 
         onChanged(scope)
       }
       if (!target) {
-        setPending(false)
+        setPending(null)
         return
       }
       await literatureApi.filePapers({ projectId, paperIds, folderId: target, action })
@@ -252,19 +252,22 @@ export function FilePapersDialog({ projectId, tree, scope, paperIds, onChanged, 
       onClose()
     } catch (cause) {
       setError(message(cause))
-      setPending(false)
+      setPending(null)
     }
   }
-  const disabled = archived || pending || (createFirst ? !name.trim() : !destination)
+  const disabled = archived || pending !== null || (createFirst ? !name.trim() : !destination)
   return (
     <Modal open title={t('pages.literature.file_count', { count: paperIds.length })}
-      width={540} onClose={() => { if (!pending) onClose() }}
+      width={540} onClose={() => { if (pending === null) onClose() }}
       footer={<div className={styles.folderActions}>
-        {scope && <Button variant="ghost" disabled={pending || archived} onClick={() => void file('remove')}>
+        {scope && <Button variant="ghost" disabled={pending !== null || archived} loading={pending === 'remove'}
+          onClick={() => void file('remove')}>
           {t('pages.literature.remove_folder')}</Button>}
-        <Button variant="secondary" disabled={pending} onClick={onClose}>{t('pages.literature.btn_cancel')}</Button>
-        {!createFirst && <Button variant="secondary" disabled={disabled} onClick={() => void file('move')}>{t('pages.literature.move_here')}</Button>}
-        <Button variant="primary" disabled={disabled} onClick={() => void file('add')}>{t('pages.literature.add_here')}</Button>
+        <Button variant="secondary" disabled={pending !== null} onClick={onClose}>{t('pages.literature.btn_cancel')}</Button>
+        {!createFirst && <Button variant="secondary" disabled={disabled} loading={pending === 'move'}
+          onClick={() => void file('move')}>{t('pages.literature.move_here')}</Button>}
+        <Button variant="primary" disabled={disabled} loading={pending === 'add'}
+          onClick={() => void file('add')}>{t('pages.literature.add_here')}</Button>
       </div>}>
       <div className={styles.stack}>
         {error && <Banner tone="danger">{error}</Banner>}

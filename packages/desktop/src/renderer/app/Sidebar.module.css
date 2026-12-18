@@ -3,8 +3,8 @@
   flex-direction: column;
   flex: none;
   width: var(--sidebar-expanded-width);
-  padding: var(--space-2);
-  gap: var(--section-gap);
+  padding: var(--space-3) var(--space-2);
+  gap: var(--space-5);
   border-right: var(--border-width) solid var(--border-default);
   background: var(--bg-subtle);
   overflow: hidden;
@@ -15,39 +15,46 @@
   width: var(--sidebar-collapsed-width);
 }
 
-.workspace {
+.brand {
   display: flex;
   align-items: center;
   gap: var(--component-gap);
-  height: 36px;
+  height: var(--control-height-lg);
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-primary);
   font-size: var(--text-body-size);
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
   cursor: pointer;
   text-align: left;
   overflow: hidden;
 }
 
-.workspace:hover {
+.brand:hover {
   background: var(--bg-hover);
 }
 
-.workspaceIcon {
+.brandMark {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  color: var(--text-secondary);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  background: var(--accent-default);
+  color: var(--accent-on);
 }
 
-.workspaceIcon svg {
-  width: var(--icon-size-nav);
-  height: var(--icon-size-nav);
+.brandMark svg {
+  width: 15px;
+  height: 15px;
 }
 
-.workspaceName {
+.brandName {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -56,27 +63,47 @@
 .group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
   min-height: 0;
 }
 
+.groupSystem {
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--border-default);
+}
+
 .sectionLabel {
+  margin-bottom: var(--space-1);
   padding: 0 var(--space-2);
   font-size: var(--text-caption-size);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wide);
   color: var(--text-muted);
 }
 
 .subGroup {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding-left: var(--space-4);
-  margin-left: calc(var(--space-2) + var(--border-width));
+  gap: 2px;
+  margin: var(--space-1) 0 var(--space-1) var(--space-2);
+  padding-left: var(--space-2);
   border-left: var(--border-width) solid var(--border-default);
 }
 
+.subGroupLabel {
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption-size);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 .collapsed .subGroup {
+  margin-left: 0;
   padding-left: 0;
+  border-left: none;
 }
 
 .spacer {
@@ -84,15 +111,16 @@
 }
 
 .item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--component-gap);
-  height: 32px;
+  height: 34px;
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--text-body-size);
   text-align: left;
   cursor: pointer;
@@ -109,8 +137,19 @@
 
 .active {
   background: var(--accent-subtle);
-  color: var(--accent-hover);
+  color: var(--accent-default);
   font-weight: 500;
+}
+
+.active::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent-default);
 }
 
 .icon {
@@ -131,7 +170,7 @@
   flex: none;
   min-width: 18px;
   padding: 0 var(--space-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   border: var(--border-width) solid var(--border-default);
   color: var(--text-secondary);
@@ -150,7 +189,7 @@
   padding: 0;
 }
 
-.collapsed .workspace {
+.collapsed .brand {
   justify-content: center;
   padding: 0;
 }

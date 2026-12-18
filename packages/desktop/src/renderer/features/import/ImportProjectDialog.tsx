@@ -17,6 +17,7 @@ import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import { formatBytes } from '../../lib/bytes'
+import styles from './ImportProjectDialog.module.css'
 
 export interface ImportProjectDialogProps {
   readonly open: boolean
@@ -133,7 +134,7 @@ export function ImportProjectDialog({ open, onClose }: ImportProjectDialogProps)
             {t('pages.export.btn_back')}
           </Button>
           {plan === null && (
-            <Button variant="primary" onClick={() => void inspect()} disabled={busy}>
+            <Button variant="primary" onClick={() => void inspect()} loading={busy}>
               {t('pages.export.import_inspect')}
             </Button>
           )}
@@ -141,7 +142,8 @@ export function ImportProjectDialog({ open, onClose }: ImportProjectDialogProps)
             <Button
               variant="primary"
               onClick={() => void start()}
-              disabled={busy || running || !canImport}
+              disabled={running || !canImport}
+              loading={busy}
             >
               {t('pages.export.import_start')}
             </Button>
@@ -149,25 +151,26 @@ export function ImportProjectDialog({ open, onClose }: ImportProjectDialogProps)
         </>
       }
     >
-      <TextInput
-        label={t('pages.export.field_dest')}
-        value={source}
-        onChange={(value) => {
-          setSource(value)
-          setPlan(null)
-          setValidation(null)
-        }}
-        error={validation ?? undefined}
-        disabled={running}
-      />
-      <div>
-        <Button variant="ghost" size="sm" onClick={() => void choose('archive')}>
-          {t('pages.export.import_choose_archive')}
-        </Button>{' '}
-        <Button variant="ghost" size="sm" onClick={() => void choose('folder')}>
-          {t('pages.export.import_choose_folder')}
-        </Button>
-      </div>
+      <div className={styles.stack}>
+        <TextInput
+          label={t('pages.export.field_dest')}
+          value={source}
+          onChange={(value) => {
+            setSource(value)
+            setPlan(null)
+            setValidation(null)
+          }}
+          error={validation ?? undefined}
+          disabled={running}
+        />
+        <div className={styles.actions}>
+          <Button variant="ghost" size="sm" onClick={() => void choose('archive')}>
+            {t('pages.export.import_choose_archive')}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void choose('folder')}>
+            {t('pages.export.import_choose_folder')}
+          </Button>
+        </div>
 
       {error !== null && (
         <Banner tone="danger" title={t('pages.export.import_failed')}>
@@ -229,6 +232,7 @@ export function ImportProjectDialog({ open, onClose }: ImportProjectDialogProps)
           )}
         </>
       )}
+      </div>
     </Modal>
   )
 }

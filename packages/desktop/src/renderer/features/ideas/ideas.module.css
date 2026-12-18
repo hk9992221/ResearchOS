@@ -13,25 +13,30 @@
 }
 
 .chip {
-  height: 26px;
-  padding: 0 var(--space-2);
+  height: var(--control-height-sm);
+  padding: 0 var(--space-3);
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color var(--motion-hover) var(--motion-ease);
+  transition:
+    border-color var(--motion-hover) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
 }
 
 .chip:hover {
   border-color: var(--border-strong);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 .chip[aria-pressed='true'] {
-  border-color: var(--accent-default);
+  border-color: var(--accent-border);
   background: var(--accent-subtle);
   color: var(--accent-default);
 }
@@ -41,10 +46,6 @@
   color: var(--text-muted);
   font-size: var(--text-caption-size);
   font-variant-numeric: tabular-nums;
-}
-
-.row:hover {
-  background: var(--bg-hover);
 }
 
 .titleCell {
@@ -112,15 +113,13 @@
 .detailHeader {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding-bottom: var(--space-3);
-  border-bottom: var(--border-width) solid var(--border-default);
+  gap: var(--component-gap);
 }
 
 .detailTopRow {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--component-gap);
   flex-wrap: wrap;
 }
 
@@ -130,25 +129,38 @@
 }
 
 .titleField input {
-  height: 40px;
-  font-size: var(--text-section-title-size);
-  font-weight: var(--text-section-title-weight);
+  height: var(--control-height-lg);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--text-page-title-size);
+  font-weight: var(--text-page-title-weight);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--tracking-tight);
+}
+
+.titleField input:hover:not(:disabled) {
+  border-color: var(--border-default);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--component-gap);
+  flex-wrap: wrap;
 }
 
 .statusSelect {
-  height: 32px;
-  padding: 0 var(--space-2);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-secondary-size);
+  width: auto;
+  max-width: 220px;
 }
 
 .readinessButton {
+  display: inline-flex;
   padding: 0;
   border: 0;
+  border-radius: var(--radius-pill);
   background: none;
   cursor: pointer;
 }
@@ -179,94 +191,19 @@
 
 .overview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width);
   gap: var(--section-gap);
   align-items: start;
 }
 
-.overviewMain {
+.refList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.overviewSide {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--panel-padding);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-}
-
-.sideRows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-}
-
-.sideRow {
-  display: grid;
-  grid-template-columns: minmax(96px, 120px) 1fr;
-  gap: var(--space-2);
-  align-items: baseline;
-  font-size: var(--text-secondary-size);
-}
-
-.sideRow dt {
-  color: var(--text-muted);
-}
-
-.sideRow dd {
-  margin: 0;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.markdown {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.markdownBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.segmented {
-  display: inline-flex;
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-
-.segment {
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--text-caption-size);
-  cursor: pointer;
-}
-
-.segment[aria-pressed='true'] {
-  background: var(--accent-subtle);
-  color: var(--accent-default);
+  align-items: flex-start;
+  gap: var(--space-1);
 }
 
 .markdownBody {
-  padding: var(--panel-padding);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
   color: var(--text-primary);
   font-size: var(--text-body-size);
   line-height: var(--line-height-body);
@@ -298,24 +235,16 @@
 
 .textarea {
   width: 100%;
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-body-size);
-  line-height: var(--line-height-body);
-  resize: vertical;
 }
 
-.textarea:focus-visible {
-  outline: var(--border-focus-width) solid var(--accent-default);
-  outline-offset: 1px;
+.dialogStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .dialogText {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-secondary-size);
 }
@@ -324,7 +253,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin-top: var(--space-3);
 }
 
 .fieldError {
@@ -342,28 +270,6 @@
 }
 
 /* ----------------------------------------------------------------- evidence */
-
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--section-gap);
-  min-width: 0;
-}
-
-.panelHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.sectionTitle {
-  margin: 0;
-  font-size: var(--text-section-title-size);
-  font-weight: var(--text-section-title-weight);
-  color: var(--text-primary);
-}
 
 .subTitle {
   margin: 0;
@@ -397,12 +303,12 @@
 }
 
 .evidenceColumn.support {
-  border-top: 2px solid var(--status-success);
+  border-top: var(--border-focus-width) solid var(--status-success);
   padding-top: var(--space-2);
 }
 
 .evidenceColumn.oppose {
-  border-top: 2px solid var(--status-danger);
+  border-top: var(--border-focus-width) solid var(--status-danger);
   padding-top: var(--space-2);
 }
 
@@ -414,6 +320,7 @@
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
 }
 
 .evidenceHead {
@@ -464,7 +371,7 @@
 /* ------------------------------------------------------------------- source */
 
 .sourceGroup {
-  margin: var(--space-3) 0 0;
+  margin: 0;
   padding: var(--space-2);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-md);
@@ -515,8 +422,8 @@
 .timelineItem::before {
   content: '';
   position: absolute;
-  left: 5px;
-  top: 10px;
+  left: var(--space-2);
+  top: var(--space-2);
   bottom: 0;
   width: var(--border-width);
   background: var(--border-default);
@@ -528,10 +435,10 @@
 
 .timelineDot {
   flex: none;
-  width: 10px;
-  height: 10px;
-  margin-top: 5px;
-  border-radius: 50%;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-top: var(--space-1);
+  border-radius: var(--radius-pill);
   background: var(--accent-default);
 }
 
@@ -599,7 +506,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin: var(--space-2) 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
   max-height: 220px;
@@ -644,7 +551,7 @@
 }
 
 .lineageCurrent {
-  border: 2px solid var(--accent-default);
+  border: var(--border-focus-width) solid var(--accent-default);
 }
 
 .lineageTitle {
@@ -747,6 +654,6 @@
   }
 }
 .evidenceCard[data-focused='true'] {
-  outline: 2px solid var(--accent-default);
-  outline-offset: 2px;
+  outline: var(--border-focus-width) solid var(--accent-default);
+  outline-offset: var(--border-focus-width);
 }

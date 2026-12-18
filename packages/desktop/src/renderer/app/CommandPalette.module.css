@@ -1,12 +1,13 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--z-overlay);
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 12vh;
   background: var(--scrim);
+  animation: fade-in var(--motion-panel) var(--motion-ease) both;
 }
 
 .panel {
@@ -20,6 +21,7 @@
   border-radius: var(--radius-xl);
   background: var(--bg-surface);
   box-shadow: var(--shadow-overlay);
+  animation: scale-in var(--motion-enter) var(--motion-ease-out) both;
 }
 
 .input {
@@ -31,8 +33,13 @@
   border-radius: 0;
   background: transparent;
   color: var(--text-primary);
-  font-size: var(--text-body-size);
+  font-size: var(--text-section-title-size);
   outline: none;
+}
+
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .input::placeholder {
@@ -50,7 +57,7 @@
   display: flex;
   align-items: center;
   gap: var(--component-gap);
-  min-height: 36px;
+  min-height: var(--control-height-lg);
   padding: 0 var(--space-2);
   border-radius: var(--radius-md);
   color: var(--text-primary);
@@ -64,6 +71,7 @@
 .optionSelected,
 .optionSelected:hover {
   background: var(--accent-subtle);
+  color: var(--accent-default);
 }
 
 .optionIcon {
@@ -71,6 +79,10 @@
   height: var(--icon-size);
   flex: none;
   color: var(--text-secondary);
+}
+
+.optionSelected .optionIcon {
+  color: var(--accent-default);
 }
 
 .optionTitle {
@@ -95,7 +107,7 @@
 }
 
 .scope {
-  height: 26px;
+  height: var(--control-height-sm);
   padding: 0 var(--space-2);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-md);
@@ -115,8 +127,8 @@
 
 .degradedChip {
   padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--status-warning-subtle);
   color: var(--status-warning);
   font-size: var(--text-caption-size);
 }
@@ -129,20 +141,4 @@
 
 .resultsLoading {
   padding: var(--panel-padding);
-}
-
-.searchText {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-
-.snippet {
-  font-size: var(--text-caption-size);
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

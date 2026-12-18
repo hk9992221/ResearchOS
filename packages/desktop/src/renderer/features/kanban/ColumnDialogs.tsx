@@ -65,7 +65,7 @@ export function ColumnRenameDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button variant="primary" onClick={submit} disabled={busy}>
+          <Button variant="primary" onClick={submit} loading={busy}>
             {t('pages.kanban.column_rename_submit')}
           </Button>
         </>
@@ -142,7 +142,8 @@ export function ColumnDeleteDialog({
           </Button>
           <Button
             variant="danger"
-            disabled={busy || target === ''}
+            loading={busy}
+            disabled={target === ''}
             onClick={() => onSubmit(target)}
           >
             {t('pages.kanban.column_delete_submit')}

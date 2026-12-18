@@ -2,7 +2,7 @@ import type { SearchHitView } from '@researchos/shared'
 
 import { useT } from '../../i18n'
 import { iconFor, type IconName } from '../../app/icons'
-import styles from '../../app/CommandPalette.module.css'
+import styles from './SearchResultRow.module.css'
 
 export interface SearchResultRowProps {
   readonly as?: 'li' | 'div'
@@ -44,16 +44,16 @@ export function SearchResultRow({
       id={id}
       role="option"
       aria-selected={selected}
-      className={[styles.option, selected ? styles.optionSelected : ''].join(' ')}
+      className={[styles.row, selected ? styles.selected : ''].join(' ')}
       onMouseMove={onSelect}
       onClick={onRun}
     >
-      <Icon aria-hidden="true" className={styles.optionIcon} strokeWidth={2} />
-      <span className={styles.searchText}>
-        <span className={styles.optionTitle}>{hit.title}</span>
+      <Icon aria-hidden="true" className={styles.icon} strokeWidth={2} />
+      <span className={styles.text}>
+        <span className={styles.title}>{hit.title}</span>
         {hit.snippet !== '' && <span className={styles.snippet}>{hit.snippet}</span>}
       </span>
-      <span className={styles.optionHint}>
+      <span className={styles.hint}>
         {hit.projectName}
         {locator === '' ? '' : ` · ${locator}`}
         {hit.archived ? ` · ${t('shell.search.archived')}` : ''}

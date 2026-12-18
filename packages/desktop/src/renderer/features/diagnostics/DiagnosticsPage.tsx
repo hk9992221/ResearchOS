@@ -19,6 +19,7 @@ import {
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
+import styles from './DiagnosticsPage.module.css'
 
 /**
  * Diagnostics: the self-check report. The main process exposes the
@@ -71,6 +72,15 @@ export default function DiagnosticsPage(): JSX.Element {
     configQuery.isPending ||
     projectsQuery.isPending ||
     mcpQuery.isPending
+
+  const fetching =
+    requested &&
+    (diagnosticsQuery.isFetching ||
+      nativeQuery.isFetching ||
+      infoQuery.isFetching ||
+      configQuery.isFetching ||
+      projectsQuery.isFetching ||
+      mcpQuery.isFetching)
 
   const failure = [
     diagnosticsQuery.error,
@@ -127,6 +137,7 @@ export default function DiagnosticsPage(): JSX.Element {
         actions={
           <Button
             variant={requested ? 'secondary' : 'primary'}
+            loading={fetching}
             onClick={() => {
               setRequested(true)
               if (requested) {
@@ -220,9 +231,9 @@ export default function DiagnosticsPage(): JSX.Element {
                 })}
               </p>
               {(projectsQuery.data?.length ?? 0) === 0 ? (
-                <p>{t('pages.diagnostics.projects_none')}</p>
+                <p className={styles.muted}>{t('pages.diagnostics.projects_none')}</p>
               ) : (
-                <ul>
+                <ul className={styles.projectList}>
                   {projectsQuery.data?.map((project) => <li key={project.id}>{project.name}</li>)}
                 </ul>
               )}
@@ -277,7 +288,11 @@ export default function DiagnosticsPage(): JSX.Element {
             }
           >
             {(diagnosticsQuery.data?.entries.length ?? 0) === 0 ? (
-              <p>{t('pages.diagnostics.entries_empty')}</p>
+              <EmptyState
+                compact
+                headingLevel={3}
+                title={t('pages.diagnostics.entries_empty')}
+              />
             ) : (
               <Table
                 label={t('pages.diagnostics.entries_title')}

@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 
+import { Card, Segmented } from '../../design/components'
 import { useT } from '../../i18n'
 import styles from './ideas.module.css'
 
@@ -16,6 +17,7 @@ export interface MarkdownEditorProps {
   readonly placeholder?: string
   readonly rows?: number
   readonly readOnly?: boolean
+  readonly footer?: ReactNode
 }
 
 /**
@@ -28,34 +30,28 @@ export function MarkdownEditor({
   onChange,
   placeholder,
   rows = 14,
-  readOnly = false
+  readOnly = false,
+  footer
 }: MarkdownEditorProps): JSX.Element {
   const t = useT()
   const [mode, setMode] = useState<'source' | 'preview'>('source')
 
   return (
-    <section className={styles.markdown}>
-      <div className={styles.markdownBar}>
-        <span className={styles.fieldLabel}>{label}</span>
-        <div className={styles.segmented} role="group" aria-label={t('pages.ideas.desc_label')}>
-          <button
-            type="button"
-            className={styles.segment}
-            aria-pressed={mode === 'source'}
-            onClick={() => setMode('source')}
-          >
-            {t('pages.ideas.desc_source')}
-          </button>
-          <button
-            type="button"
-            className={styles.segment}
-            aria-pressed={mode === 'preview'}
-            onClick={() => setMode('preview')}
-          >
-            {t('pages.ideas.desc_preview')}
-          </button>
-        </div>
-      </div>
+    <Card
+      title={label}
+      actions={
+        <Segmented
+          label={t('pages.ideas.desc_label')}
+          items={[
+            { id: 'source', label: t('pages.ideas.desc_source') },
+            { id: 'preview', label: t('pages.ideas.desc_preview') }
+          ]}
+          value={mode}
+          onChange={(id) => setMode(id as 'source' | 'preview')}
+        />
+      }
+      footer={footer}
+    >
       {mode === 'source' ? (
         <textarea
           className={styles.textarea}
@@ -78,6 +74,6 @@ export function MarkdownEditor({
           </ReactMarkdown>
         </div>
       )}
-    </section>
+    </Card>
   )
 }

@@ -97,65 +97,68 @@ export function SnapshotsTab({
 
   return (
     <div className={styles.panel}>
-      <div className={styles.rowBetween}>
-        <p className={styles.reason}>{t('pages.experiments.history_append_note')}</p>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => setCompareOpen(true)}
-          disabled={selection.length !== 2}
-        >
-          {t('pages.experiments.snapshot_compare_title')}
-        </Button>
-      </div>
-
-      <div className={styles.snapshotList}>
-        {snapshots.map((snapshot) => (
-          <div
-            key={snapshot.id}
-            className={[
-              styles.snapshotRow,
-              snapshot.id === selectedId ? styles.snapshotRowActive : ''
-            ].join(' ')}
+      <Card
+        title={t('pages.experiments.tab_history')}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setCompareOpen(true)}
+            disabled={selection.length !== 2}
           >
-            <input
-              type="checkbox"
-              aria-label={`${t('pages.experiments.history_col_target')} ${snapshot.id}`}
-              checked={selection.includes(snapshot.id)}
-              onChange={() => toggleSelection(snapshot.id)}
-            />
-            <button
-              type="button"
-              className={styles.crumbLink}
-              aria-pressed={snapshot.id === selectedId}
-              onClick={() => {
-                const next = new URLSearchParams(searchParams)
-                next.set('view', 'snapshots')
-                next.set('snapshot', snapshot.id)
-                next.delete('source')
-                setSearchParams(next)
-              }}
+            {t('pages.experiments.snapshot_compare_title')}
+          </Button>
+        }
+      >
+        <p className={styles.reason}>{t('pages.experiments.history_append_note')}</p>
+        <div className={styles.snapshotList}>
+          {snapshots.map((snapshot) => (
+            <div
+              key={snapshot.id}
+              className={[
+                styles.snapshotRow,
+                snapshot.id === selectedId ? styles.snapshotRowActive : ''
+              ].join(' ')}
             >
-              <span className={styles.cellStack}>
-                <span>
-                  {t(kindKey(snapshot.kind))} · {formatTime(snapshot.createdAt)}
+              <input
+                type="checkbox"
+                aria-label={`${t('pages.experiments.history_col_target')} ${snapshot.id}`}
+                checked={selection.includes(snapshot.id)}
+                onChange={() => toggleSelection(snapshot.id)}
+              />
+              <button
+                type="button"
+                className={styles.snapshotSelect}
+                aria-pressed={snapshot.id === selectedId}
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams)
+                  next.set('view', 'snapshots')
+                  next.set('snapshot', snapshot.id)
+                  next.delete('source')
+                  setSearchParams(next)
+                }}
+              >
+                <span className={styles.cellStack}>
+                  <span>
+                    {t(kindKey(snapshot.kind))} · {formatTime(snapshot.createdAt)}
+                  </span>
+                  <span className={styles.mono}>
+                    {snapshot.providerName} · {snapshot.modelId} · {shortSha(snapshot.gitCommit)}
+                  </span>
                 </span>
-                <span className={styles.mono}>
-                  {snapshot.providerName} · {snapshot.modelId} · {shortSha(snapshot.gitCommit)}
-                </span>
+              </button>
+              <span className={styles.badges}>
+                <Badge tone={snapshot.aiStatus === 'confirmed' ? 'success' : 'neutral'}>
+                  {snapshot.aiStatus}
+                </Badge>
+                {snapshot.humanEdited && <Badge tone="warning">{t('pages.experiments.ai_human_edited')}</Badge>}
+                {snapshot.warnings > 0 && <Badge tone="warning">{snapshot.warnings}</Badge>}
+                <span className={styles.muted}>{snapshot.metricCount}</span>
               </span>
-            </button>
-            <span className={styles.badges}>
-              <Badge tone={snapshot.aiStatus === 'confirmed' ? 'success' : 'neutral'}>
-                {snapshot.aiStatus}
-              </Badge>
-              {snapshot.humanEdited && <Badge tone="warning">{t('pages.experiments.ai_human_edited')}</Badge>}
-              {snapshot.warnings > 0 && <Badge tone="warning">{snapshot.warnings}</Badge>}
-              <span className={styles.muted}>{snapshot.metricCount}</span>
-            </span>
-          </div>
-        ))}
-      </div>
+            </div>
+          ))}
+        </div>
+      </Card>
 
       {detailQuery.isPending && <Skeleton rows={6} />}
       {(detailQuery.isError || (detailQuery.isSuccess && !matches)) && (
@@ -167,13 +170,11 @@ export function SnapshotsTab({
         />
       )}
       {matches && (
-        <Card>
-          <SnapshotDetailPanel
-            detail={detail}
-            sourcePath={searchParams.get('source')}
-            onOpenReference={onOpenReference}
-          />
-        </Card>
+        <SnapshotDetailPanel
+          detail={detail}
+          sourcePath={searchParams.get('source')}
+          onOpenReference={onOpenReference}
+        />
       )}
 
       <CompareSnapshotsDialog

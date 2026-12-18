@@ -37,6 +37,6 @@
 }
 
 .stateMessage {
-  font-size: var(--text-body-size);
+  font-size: var(--text-secondary-size);
   color: var(--text-secondary);
 }

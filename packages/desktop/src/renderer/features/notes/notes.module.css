@@ -1,12 +1,11 @@
 /* Notes feature layout. Every value is a design token or a token-derived
- * multiple; no component picks a color (§3.4 design system rule). */
+ * multiple; no component picks a color. */
 
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--component-gap);
-  margin: var(--space-4) 0 var(--space-3);
 }
 
 .tagRow {
@@ -19,27 +18,39 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 2px var(--space-2);
+  height: var(--control-height-sm);
+  padding: 0 var(--space-3);
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: var(--text-caption-size);
+  font-size: var(--text-secondary-size);
   cursor: pointer;
+  transition:
+    background-color var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
+}
+
+.tag:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .tagActive {
-  border-color: var(--accent-default);
+  border-color: var(--accent-border);
   background: var(--accent-subtle);
   color: var(--accent-default);
 }
 
 .colorDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
   flex: none;
 }
+
+/* ------------------------------------------------------------- note list */
 
 .noteList {
   list-style: none;
@@ -47,20 +58,22 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
 }
 
 .noteRow {
   display: flex;
   align-items: stretch;
   gap: var(--space-2);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+  transition: background-color var(--motion-hover) var(--motion-ease);
+}
+
+.noteRow:last-child {
+  border-bottom: none;
 }
 
 .noteRow:hover {
-  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .noteOpen {
@@ -69,7 +82,8 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
-  padding: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--panel-padding);
   border: none;
   background: transparent;
   color: inherit;
@@ -95,26 +109,40 @@
 .noteMeta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   color: var(--text-muted);
   font-size: var(--text-caption-size);
 }
 
+.rowAction {
+  align-self: center;
+  margin-right: var(--space-3);
+}
+
 .warnText {
   color: var(--status-warning);
+  font-size: var(--text-caption-size);
 }
+
+/* -------------------------------------------------------------- database */
 
 .databaseView {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--related-gap);
 }
 
 .dbToolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--component-gap);
+}
+
+.dbToolbar > :first-child {
+  flex: 0 1 240px;
+  min-width: 180px;
 }
 
 .tableWrap {
@@ -122,6 +150,7 @@
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
 }
 
 .recordTable {
@@ -131,11 +160,14 @@
 }
 
 .th {
-  height: var(--table-row-height);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  height: var(--space-9);
   padding: 0 var(--space-3);
   border-bottom: var(--border-width) solid var(--border-default);
-  background: var(--bg-canvas);
-  color: var(--text-secondary);
+  background: var(--bg-surface);
+  color: var(--text-muted);
   font-size: var(--text-caption-size);
   font-weight: var(--text-caption-weight);
   text-align: left;
@@ -147,21 +179,40 @@
 }
 
 .dragHandle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-6);
+  height: var(--control-height-sm);
+  padding: 0 var(--space-1);
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  cursor: grab;
-  padding: 0 var(--space-1);
   font-size: var(--text-caption-size);
+  cursor: grab;
+}
+
+.dragHandle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .td {
   height: var(--table-row-height);
   max-width: 280px;
-  padding: 0 var(--space-3);
-  border-bottom: var(--border-width) solid var(--border-default);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border-width) solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
+}
+
+.recordRow:last-child .td {
+  border-bottom: none;
+}
+
+.recordRow {
+  transition: background-color var(--motion-hover) var(--motion-ease);
 }
 
 .recordRow:hover .td {
@@ -201,27 +252,30 @@
   cursor: text;
 }
 
-.cellInput,
-.cellSelect {
+/* The base layer styles text inputs from the element and its type chain; a
+ * module class needs the same chain to size an inline cell control. */
+.cellInput:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']) {
   width: 100%;
-  min-width: 90px;
-  padding: 2px var(--space-1);
+  min-width: 96px;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font: inherit;
+  font-size: var(--text-secondary-size);
 }
 
 .cellCheckbox {
-  width: 16px;
-  height: 16px;
+  width: var(--space-4);
+  height: var(--space-4);
   accent-color: var(--accent-default);
 }
 
 .chipRow {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-1);
 }
 
@@ -229,16 +283,19 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  height: var(--space-5);
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   font-size: var(--text-caption-size);
 }
 
 .multiEditor,
 .relationEditor {
   position: relative;
-  z-index: 2;
+  z-index: var(--z-dropdown);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -248,7 +305,7 @@
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-raised);
 }
 
 .multiActions {
@@ -258,13 +315,24 @@
 }
 
 .miniButton {
-  width: 24px;
-  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  background: var(--bg-surface);
   color: var(--text-secondary);
   cursor: pointer;
+  transition:
+    background-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
+}
+
+.miniButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .pickList {
@@ -278,17 +346,22 @@
 
 .pickRow {
   width: 100%;
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--motion-hover) var(--motion-ease);
+}
+
+.pickRow:hover {
+  background: var(--bg-hover);
 }
 
 .pickActive {
-  border-color: var(--accent-default);
+  border-color: var(--accent-border);
   background: var(--accent-subtle);
 }
 
@@ -302,10 +375,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--border-default);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--bg-canvas);
+  background: var(--bg-subtle);
 }
 
 .filterGroupHead,
@@ -361,11 +434,11 @@
 }
 
 .colorInput {
-  width: 32px;
-  height: 32px;
+  width: var(--control-height-md);
+  height: var(--control-height-md);
   padding: 0;
   border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
 }
 
@@ -382,8 +455,12 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) 0;
-  border-bottom: var(--border-width) solid var(--border-default);
+  padding: var(--space-2) 0;
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.fieldRow:last-child {
+  border-bottom: none;
 }
 
 .muted {
@@ -392,12 +469,23 @@
   margin-left: auto;
 }
 
-/* ------------------------------------------------------------- editor */
+.emptyText {
+  color: var(--text-muted);
+  font-size: var(--text-secondary-size);
+}
+
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* ---------------------------------------------------------------- editor */
 
 .editorPage {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   height: 100%;
   padding: var(--page-padding);
   overflow: auto;
@@ -405,54 +493,43 @@
 
 .editorHeader {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
 }
 
 .editorHeading {
   display: flex;
+  flex: 1 1 420px;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
 }
 
-.titleInput {
+/* Matches the base input rule so the title keeps its page-title metrics. */
+.titleInput:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']) {
   flex: 1;
   min-width: 240px;
+  height: auto;
+  padding: var(--space-1) 0;
   border: none;
   border-bottom: var(--border-width) solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--text-primary);
   font-size: var(--text-page-title-size);
   font-weight: var(--text-page-title-weight);
-  padding: var(--space-1) 0;
-}
-
-.titleInput:hover,
-.titleInput:focus {
-  border-bottom-color: var(--border-default);
-  outline: none;
-}
-
-.saveState {
-  color: var(--text-muted);
-  font-size: var(--text-caption-size);
-}
-
-.saveState[data-state='conflict'],
-.saveState[data-state='error'] {
-  color: var(--status-danger);
-}
-
-.saveState[data-state='saving'] {
-  color: var(--status-warning);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--tracking-tight);
 }
 
 .editorActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--component-gap);
 }
 
 .metaRow {
@@ -466,6 +543,7 @@
   border: var(--border-width) solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -479,7 +557,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 420px;
-  border-right: var(--border-width) solid var(--border-default);
+  border-right: var(--border-width) solid var(--border-subtle);
   overflow: hidden;
 }
 
@@ -494,14 +572,14 @@
 }
 
 .editor {
-  height: clamp(390px, 57vh, 850px);
+  height: clamp(392px, 57vh, 848px);
   flex-grow: 1;
   min-height: 0;
 }
 
 .match {
   background: var(--accent-subtle);
-  outline: 1px solid var(--accent-default);
+  outline: var(--border-width) solid var(--accent-default);
 }
 
 .matchBar {
@@ -509,7 +587,8 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
-  border-bottom: var(--border-width) solid var(--border-default);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+  background: var(--bg-subtle);
   font-size: var(--text-caption-size);
 }
 
@@ -559,23 +638,7 @@
 .sidePanels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--space-3);
-}
-
-.sidePanel {
-  padding: var(--panel-padding);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-}
-
-.sideTitle {
-  margin-bottom: var(--space-2);
-  color: var(--text-secondary);
-  font-size: var(--text-caption-size);
-  font-weight: var(--text-caption-weight);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  gap: var(--space-4);
 }
 
 .linkList {
@@ -588,6 +651,13 @@
   font-size: var(--text-secondary-size);
 }
 
+.linkList li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .linkButton {
   border: none;
   background: transparent;
@@ -597,19 +667,19 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.sideHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+
+.linkButton:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }
+
 .versionPreview {
   max-height: 48vh;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: var(--space-3);
-  background: var(--bg-canvas);
+  background: var(--bg-subtle);
   border-radius: var(--radius-md);
 }
 

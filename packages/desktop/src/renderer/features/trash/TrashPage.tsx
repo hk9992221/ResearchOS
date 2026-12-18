@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  Badge,
   Banner,
   Button,
   Card,
@@ -13,10 +14,12 @@ import {
   PageHeader,
   SelectField,
   Skeleton,
-  Table
+  Table,
+  Toolbar
 } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
-import { useT } from '../../i18n'
+import { useI18n } from '../../i18n'
+import { formatDateTime } from '../../lib/datetime'
 import { queryKeys } from '../../lib/query'
 import { trashApi, type TrashEntry, type TrashEntityType, type TrashPlan } from './trash-api'
 
@@ -51,14 +54,15 @@ function entryKey(entry: TrashEntry): string {
 
 /** Recycle bin: filter, multi-select restore, token-confirmed purge/empty. */
 export default function TrashPage(): JSX.Element {
-  const t = useT()
+  const { t, language } = useI18n()
   const queryClient = useQueryClient()
   const { projectId, archived } = useCurrentProject()
 
   const [filter, setFilter] = useState('all')
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [pending, setPending] = useState<PendingPlan | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'restore' | 'purge' | 'empty' | 'confirm' | null>(null)
+  const busy = busyAction !== null
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -136,7 +140,7 @@ export default function TrashPage(): JSX.Element {
   }
 
   const restore = async (): Promise<void> => {
-    setBusy(true)
+    setBusyAction('restore')
     setError(null)
     setNotice(null)
     try {
@@ -150,12 +154,12 @@ export default function TrashPage(): JSX.Element {
     } catch (cause) {
       setError(cause)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const planPurge = async (): Promise<void> => {
-    setBusy(true)
+    setBusyAction('purge')
     setError(null)
     try {
       const plan = await trashApi.planPurge(
@@ -166,12 +170,12 @@ export default function TrashPage(): JSX.Element {
     } catch (cause) {
       setError(cause)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const planEmpty = async (): Promise<void> => {
-    setBusy(true)
+    setBusyAction('empty')
     setError(null)
     try {
       const plan = await trashApi.planEmpty(projectId)
@@ -179,13 +183,13 @@ export default function TrashPage(): JSX.Element {
     } catch (cause) {
       setError(cause)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const confirmPlan = async (): Promise<void> => {
     if (pending === null) return
-    setBusy(true)
+    setBusyAction('confirm')
     setError(null)
     try {
       if (pending.kind === 'purge') {
@@ -202,7 +206,7 @@ export default function TrashPage(): JSX.Element {
       setError(cause)
       setPending(null)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -225,16 +229,16 @@ export default function TrashPage(): JSX.Element {
         </Banner>
       )}
       <Card>
-        <div role="toolbar" aria-label={t('pages.trash.toolbar_label')}>
+        <Toolbar label={t('pages.trash.toolbar_label')}>
           <SelectField
             label={t('pages.trash.filter_label')}
+            hideLabel
             value={filter}
             options={FILTERS.map((item) => ({ value: item.value, label: t(item.key) }))}
             onChange={setFilter}
           />
           <Button
             variant="secondary"
-            size="sm"
             disabled={busy || archived || visibleKeys.length === 0}
             onClick={toggleAll}
           >
@@ -247,7 +251,7 @@ export default function TrashPage(): JSX.Element {
           )}
           <Button
             variant="secondary"
-            size="sm"
+            loading={busyAction === 'restore'}
             disabled={busy || archived || selectedCount === 0}
             onClick={() => void restore()}
           >
@@ -255,7 +259,7 @@ export default function TrashPage(): JSX.Element {
           </Button>
           <Button
             variant="danger"
-            size="sm"
+            loading={busyAction === 'purge'}
             disabled={busy || archived || selectedCount === 0}
             onClick={() => void planPurge()}
           >
@@ -263,13 +267,13 @@ export default function TrashPage(): JSX.Element {
           </Button>
           <Button
             variant="danger"
-            size="sm"
+            loading={busyAction === 'empty'}
             disabled={busy || archived || entries.length === 0}
             onClick={() => void planEmpty()}
           >
             {t('pages.trash.btn_empty')}
           </Button>
-        </div>
+        </Toolbar>
 
         {entries.length === 0 ? (
           <EmptyState
@@ -306,11 +310,13 @@ export default function TrashPage(): JSX.Element {
                   </td>
                   <td>{t(TYPE_LABEL[entry.type])}</td>
                   <td>{entry.title}</td>
-                  <td>{entry.deletedAt}</td>
+                  <td>{formatDateTime(entry.deletedAt, language)}</td>
                   <td>
-                    {entry.fileState === 'missing'
-                      ? t('pages.trash.status_file_missing')
-                      : t('pages.trash.status_recoverable')}
+                    {entry.fileState === 'missing' ? (
+                      <Badge tone="danger">{t('pages.trash.status_file_missing')}</Badge>
+                    ) : (
+                      <Badge tone="success">{t('pages.trash.status_recoverable')}</Badge>
+                    )}
                   </td>
                 </tr>
               )

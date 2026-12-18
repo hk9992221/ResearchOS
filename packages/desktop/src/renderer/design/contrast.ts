@@ -1,10 +1,10 @@
 /**
  * WCAG 2.x contrast helpers.
  *
- * The palette values are the ones in tokens.css (ported from
- * internal/ui/tokens/tokens.go). They exist here in TypeScript so the design
- * system can be checked by tests and so a component that paints text on an
- * accent or status fill picks black or white the same way the Go UI does
+ * The palette values are the ones in tokens.css, which follow ui_plan.md
+ * §2.1 and §2.2. They exist here in TypeScript so the design system can be
+ * checked by tests and so a component that paints text on an accent or
+ * status fill picks the darker of black and white, the way the Go UI did
  * (`Color.ReadableText`).
  *
  * This module never invents a color: it only measures the tokens.
@@ -18,42 +18,56 @@ export interface Rgb {
 
 /** The light palette of ui_plan.md §2.1. Keys are the CSS custom properties. */
 export const LIGHT_PALETTE = {
-  'bg-canvas': '#F7F8FA',
+  'bg-canvas': '#F4F6F9',
   'bg-surface': '#FFFFFF',
-  'bg-subtle': '#F1F3F6',
-  'bg-hover': '#F2F4F7',
-  'border-default': '#E4E7EC',
-  'border-strong': '#D0D5DD',
-  'text-primary': '#252A34',
-  'text-secondary': '#667085',
-  'text-muted': '#98A2B3',
-  'accent-default': '#4263EB',
-  'accent-hover': '#3451D1',
-  'accent-subtle': '#EEF2FF',
-  'status-success': '#15803D',
-  'status-warning': '#B54708',
-  'status-danger': '#B42318',
-  'status-info': '#175CD3'
+  'bg-subtle': '#EEF1F6',
+  'bg-hover': '#E9EDF3',
+  'bg-active': '#E1E7F0',
+  'border-subtle': '#EEF1F5',
+  'border-default': '#E1E6EE',
+  'border-strong': '#C9D1DD',
+  'text-primary': '#1B2130',
+  'text-secondary': '#4D586B',
+  'text-muted': '#6B7588',
+  'accent-default': '#3B5BDB',
+  'accent-hover': '#3049C0',
+  'accent-subtle': '#E9EDFD',
+  'accent-border': '#C3CDF8',
+  'status-success': '#157F4B',
+  'status-warning': '#B25E09',
+  'status-danger': '#C0322B',
+  'status-info': '#1D64C8',
+  'status-success-subtle': '#E6F5EC',
+  'status-warning-subtle': '#FDF0DF',
+  'status-danger-subtle': '#FDECEB',
+  'status-info-subtle': '#E7F0FD'
 } as const
 
 /** The dark palette of ui_plan.md §2.2. */
 export const DARK_PALETTE = {
-  'bg-canvas': '#111318',
-  'bg-surface': '#181B22',
-  'bg-subtle': '#20242D',
-  'bg-hover': '#262B36',
-  'border-default': '#303642',
-  'border-strong': '#414958',
+  'bg-canvas': '#0E1014',
+  'bg-surface': '#161A21',
+  'bg-subtle': '#1C2029',
+  'bg-hover': '#232833',
+  'bg-active': '#2A303C',
+  'border-subtle': '#212631',
+  'border-default': '#2B313C',
+  'border-strong': '#3B4350',
   'text-primary': '#E8ECF3',
-  'text-secondary': '#A4ADBC',
-  'text-muted': '#7C8798',
-  'accent-default': '#8EA2FF',
-  'accent-hover': '#A7B5FF',
-  'accent-subtle': '#242E56',
-  'status-success': '#56D68B',
-  'status-warning': '#FDBA74',
-  'status-danger': '#FDA29B',
-  'status-info': '#84CAFF'
+  'text-secondary': '#A6B0C0',
+  'text-muted': '#7F8A9C',
+  'accent-default': '#7F9BFF',
+  'accent-hover': '#9DB1FF',
+  'accent-subtle': '#1E2748',
+  'accent-border': '#33406E',
+  'status-success': '#4ECB86',
+  'status-warning': '#F5B55C',
+  'status-danger': '#FF8F85',
+  'status-info': '#7FB8FF',
+  'status-success-subtle': '#12261C',
+  'status-warning-subtle': '#2A2012',
+  'status-danger-subtle': '#2C1817',
+  'status-info-subtle': '#132238'
 } as const
 
 export type PaletteName = keyof typeof LIGHT_PALETTE

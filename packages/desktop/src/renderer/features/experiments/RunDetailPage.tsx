@@ -159,44 +159,34 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
 
   return (
     <Page>
-      <div className={styles.detailHeader}>
-        <PageHeader
-          title={run.displayName || run.title || t('pages.experiments.run_unnamed')}
-          description={t('pages.experiments.run_banner_message')}
-          actions={
-            <div className={styles.actions}>
-              <Button variant="secondary" onClick={openExperiment}>
-                {t('pages.experiments.btn_back')}
-              </Button>
-              {run.paramCount > 0 && (
-                <Button
-                  variant="secondary"
-                  onClick={() => setDialog('reuse')}
-                  disabled={archived}
-                  title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
-                >
-                  {t('pages.experiments.btn_reuse_params')}
-                </Button>
-              )}
+      <PageHeader
+        title={run.displayName || run.title || t('pages.experiments.run_unnamed')}
+        actions={
+          <>
+            <Button variant="ghost" onClick={openExperiment}>
+              {t('pages.experiments.btn_back')}
+            </Button>
+            {run.paramCount > 0 && (
               <Button
-                variant="primary"
-                onClick={() => setDialog('edit')}
+                variant="secondary"
+                onClick={() => setDialog('reuse')}
                 disabled={archived}
                 title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
               >
-                {t('pages.experiments.btn_edit')}
+                {t('pages.experiments.btn_reuse_params')}
               </Button>
-            </div>
-          }
-        />
-        <div className={styles.breadcrumbs}>
-          <button type="button" className={styles.crumbLink} onClick={openExperiment}>
-            {experiment.title}
-          </button>
-          <span aria-hidden="true">/</span>
-          <span>{run.displayName || run.title}</span>
-        </div>
-      </div>
+            )}
+            <Button
+              variant="primary"
+              onClick={() => setDialog('edit')}
+              disabled={archived}
+              title={archived ? t('pages.experiments.readonly_tooltip') : undefined}
+            >
+              {t('pages.experiments.btn_edit')}
+            </Button>
+          </>
+        }
+      />
 
       {archived && (
         <Banner tone="warning" title={t('pages.experiments.readonly_title')}>

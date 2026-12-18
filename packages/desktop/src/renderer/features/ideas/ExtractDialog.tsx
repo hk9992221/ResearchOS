@@ -8,7 +8,7 @@ import type {
   RunSummary
 } from '@researchos/shared'
 
-import { Banner, Button, Modal, SelectField } from '../../design/components'
+import { Banner, Button, ErrorState, Modal, SelectField } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { ideasApi } from './api'
@@ -133,7 +133,9 @@ export function ExtractDialog({
   ): JSX.Element => (
     <fieldset className={styles.sourceGroup}>
       <legend className={styles.groupTitle}>{t(titleKey)}</legend>
-      {items.length === 0 ? (
+      {resources.isPending ? (
+        <p className={styles.muted}>{t('pages.ideas.task_candidates')}</p>
+      ) : items.length === 0 ? (
         <p className={styles.muted}>{t('pages.ideas.ai_group_empty')}</p>
       ) : (
         <ul className={styles.sourceList}>
@@ -168,102 +170,122 @@ export function ExtractDialog({
           <Button
             variant="primary"
             onClick={() => void submit()}
-            disabled={busy || !available || selected.length === 0}
-            aria-busy={busy}
+            loading={busy}
+            disabled={!available || selected.length === 0}
           >
             {t('pages.ideas.ai_generate')}
           </Button>
         </>
       }
     >
-      <p className={styles.dialogText}>{t('pages.ideas.ai_desc')}</p>
-      {!available && (
-        <Banner tone="warning" title={t('pages.ideas.error.ai_disabled')} />
-      )}
-      {group(
-        'experiment',
-        'pages.ideas.ai_group_experiments',
-        (data?.experiments ?? []).map((experiment) => ({
-          id: experiment.id,
-          title: experiment.title
-        }))
-      )}
-      {group(
-        'note',
-        'pages.ideas.ai_group_notes',
-        (data?.notes ?? []).map((note) => ({ id: note.id, title: note.title }))
-      )}
-      <fieldset className={styles.sourceGroup}>
-        <legend className={styles.groupTitle}>{t('pages.ideas.ai_group_runs')}</legend>
-        <SelectField
-          label={t('pages.ideas.source_experiment')}
-          value={runExperiment}
-          options={[
-            { value: '', label: t('pages.ideas.link_empty') },
-            ...(data?.experiments ?? []).map((experiment) => ({
-              value: experiment.id,
-              label: experiment.title
-            }))
-          ]}
-          onChange={(next) => {
-            setRunExperiment(next)
-            setSelected((current) => current.filter((item) => item.type !== 'run'))
-          }}
-        />
-        {runExperiment === '' ? (
-          <p className={styles.muted}>{t('pages.ideas.ai_group_empty')}</p>
-        ) : runs.isPending ? (
-          <p className={styles.muted}>{t('pages.ideas.task_candidates')}</p>
-        ) : (
-          <ul className={styles.sourceList}>
-            {(runs.data ?? []).map((run: RunSummary) => (
-              <li key={run.id}>
-                <label className={styles.checkRow}>
-                  <input
-                    type="checkbox"
-                    checked={selected.some((choice) => keyOf(choice) === keyOf({ type: 'run', id: run.id }))}
-                    onChange={() =>
-                      toggle({
-                        type: 'run',
-                        id: run.id,
-                        title: run.displayName.trim() === '' ? run.title : run.displayName
-                      })
-                    }
-                  />
-                  <span>{run.displayName.trim() === '' ? run.title : run.displayName}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
+      <div className={styles.dialogStack}>
+        <p className={styles.dialogText}>{t('pages.ideas.ai_desc')}</p>
+        {!available && (
+          <Banner tone="warning" title={t('pages.ideas.error.ai_disabled')} />
         )}
-      </fieldset>
-      <div className={styles.formBlock}>
-        <label className={styles.fieldLabel} htmlFor="idea-extract-instruction">
-          {t('pages.ideas.ai_instruction')}
-          <span className={styles.muted}>{t('pages.ideas.ai_instruction_hint')}</span>
-        </label>
-        <textarea
-          id="idea-extract-instruction"
-          className={styles.textarea}
-          rows={3}
-          value={instruction}
-          onChange={(event) => {
-            setInstruction(event.target.value)
-            setError(null)
-          }}
-        />
-        <span className={styles.muted}>
-          {Array.from(instruction).length} / {EXTRACT_INSTRUCTION_MAX}
-        </span>
+        {resources.isError ? (
+          <ErrorState
+            title={t('pages.ideas.banner_problem')}
+            message={resources.error instanceof Error ? resources.error.message : undefined}
+            onRetry={() => void resources.refetch()}
+            retryLabel={t('pages.ideas.retry')}
+          />
+        ) : (
+          <>
+            {group(
+              'experiment',
+              'pages.ideas.ai_group_experiments',
+              (data?.experiments ?? []).map((experiment) => ({
+                id: experiment.id,
+                title: experiment.title
+              }))
+            )}
+            {group(
+              'note',
+              'pages.ideas.ai_group_notes',
+              (data?.notes ?? []).map((note) => ({ id: note.id, title: note.title }))
+            )}
+            <fieldset className={styles.sourceGroup}>
+              <legend className={styles.groupTitle}>{t('pages.ideas.ai_group_runs')}</legend>
+              <SelectField
+                label={t('pages.ideas.source_experiment')}
+                value={runExperiment}
+                options={[
+                  { value: '', label: t('pages.ideas.link_empty') },
+                  ...(data?.experiments ?? []).map((experiment) => ({
+                    value: experiment.id,
+                    label: experiment.title
+                  }))
+                ]}
+                onChange={(next) => {
+                  setRunExperiment(next)
+                  setSelected((current) => current.filter((item) => item.type !== 'run'))
+                }}
+              />
+              {runExperiment === '' ? (
+                <p className={styles.muted}>{t('pages.ideas.ai_group_empty')}</p>
+              ) : runs.isPending ? (
+                <p className={styles.muted}>{t('pages.ideas.task_candidates')}</p>
+              ) : runs.isError ? (
+                <ErrorState
+                  title={t('pages.ideas.banner_problem')}
+                  message={runs.error instanceof Error ? runs.error.message : undefined}
+                  onRetry={() => void runs.refetch()}
+                  retryLabel={t('pages.ideas.retry')}
+                />
+              ) : (
+                <ul className={styles.sourceList}>
+                  {(runs.data ?? []).map((run: RunSummary) => (
+                    <li key={run.id}>
+                      <label className={styles.checkRow}>
+                        <input
+                          type="checkbox"
+                          checked={selected.some((choice) => keyOf(choice) === keyOf({ type: 'run', id: run.id }))}
+                          onChange={() =>
+                            toggle({
+                              type: 'run',
+                              id: run.id,
+                              title: run.displayName.trim() === '' ? run.title : run.displayName
+                            })
+                          }
+                        />
+                        <span>{run.displayName.trim() === '' ? run.title : run.displayName}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </fieldset>
+          </>
+        )}
+        <div className={styles.formBlock}>
+          <label className={styles.fieldLabel} htmlFor="idea-extract-instruction">
+            {t('pages.ideas.ai_instruction')}
+          </label>
+          <textarea
+            id="idea-extract-instruction"
+            className={styles.textarea}
+            rows={3}
+            value={instruction}
+            placeholder={t('pages.ideas.ai_instruction_hint')}
+            onChange={(event) => {
+              setInstruction(event.target.value)
+              setError(null)
+            }}
+          />
+          <span className={styles.muted}>
+            {Array.from(instruction).length} / {EXTRACT_INSTRUCTION_MAX}
+          </span>
+        </div>
+        {selected.length > 0 && (
+          <p className={styles.muted}>{t('pages.ideas.ai_selected_n', { n: selected.length })}</p>
+        )}
+        {error !== null && (
+          <p className={styles.fieldError} role="alert">
+            {error}
+          </p>
+        )}
       </div>
-      {selected.length > 0 && (
-        <p className={styles.muted}>{t('pages.ideas.ai_selected_n', { n: selected.length })}</p>
-      )}
-      {error !== null && (
-        <p className={styles.fieldError} role="alert">
-          {error}
-        </p>
-      )}
     </Modal>
   )
 }

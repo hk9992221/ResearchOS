@@ -5,7 +5,7 @@ import type {
 } from '@researchos/shared'
 
 import { iconFor } from '../../app/icons'
-import { Banner, Button, SelectField, Skeleton, TextInput } from '../../design/components'
+import { Banner, Button, EmptyState, SelectField, Skeleton, TextInput } from '../../design/components'
 import { useI18n, useT } from '../../i18n'
 import { literatureApi } from './api'
 import { SubscriptionResults, subscriptionResultKey } from './SubscriptionResults'
@@ -35,7 +35,7 @@ function Results({ projectId, folderId, writeKey, onChanged, entries, local = fa
       onChanged()
     }
   })
-  if (!entries.length) return <p className={styles.empty}>{t(local ? 'libraryTools.emptyFile' : 'libraryTools.noResults')}</p>
+  if (!entries.length) return <EmptyState compact title={t(local ? 'libraryTools.emptyFile' : 'libraryTools.noResults')} />
 
   return (
     <>
@@ -56,7 +56,7 @@ function Results({ projectId, folderId, writeKey, onChanged, entries, local = fa
           </div>
         )}
         <Button className={styles.trailing} variant="primary" disabled={busy || !selected.size || selected.size > IMPORT_LIMIT}
-          aria-busy={save.isPending} onClick={() => save.mutate()}>
+          loading={save.isPending} onClick={() => save.mutate()}>
           {t(save.isPending ? 'libraryTools.working' : 'pages.literature.btn_import_selected', { count: selected.size })}
         </Button>
       </div>
@@ -145,7 +145,7 @@ export function FileImport(props: ToolProps) {
             setFile(chosen)
             parse.mutate({ file: chosen, format })
           }} />
-        <Button variant="primary" icon={iconFor('fileText')} disabled={busy} aria-busy={parse.isPending}
+        <Button variant="primary" icon={iconFor('fileText')} disabled={busy} loading={parse.isPending}
           onClick={() => input.current?.click()}>
           {t(parse.isPending ? 'libraryTools.working' : 'libraryTools.pick')}
         </Button>
@@ -209,7 +209,7 @@ export function Discover({ drafts, ...props }: ToolProps & { drafts: Drafts }) {
             }} />
         </div>
         <Button type="submit" variant="primary" icon={iconFor('search')} disabled={busy || !query}
-          aria-busy={search.isPending}>{t(search.isPending ? 'libraryTools.working' : 'libraryTools.search')}</Button>
+          loading={search.isPending}>{t(search.isPending ? 'libraryTools.working' : 'libraryTools.search')}</Button>
       </form>
       <p className={styles.hint}>{t(byCitation ? 'libraryTools.scholar' : 'libraryTools.crossref')}</p>
       {search.error && <Banner tone="danger">{search.error.message}</Banner>}
@@ -262,7 +262,8 @@ export function Subscriptions(props: ToolProps) {
         <div className={styles.grow}>
           <TextInput label={t('libraryTools.query')} maxLength={300} value={terms} disabled={busy} onChange={setTerms} />
         </div>
-        <Button type="submit" icon={iconFor('plus')} variant="primary" disabled={busy || !terms.trim()}>
+        <Button type="submit" icon={iconFor('plus')} variant="primary" disabled={busy || !terms.trim()}
+          loading={action.isPending && action.variables === 'subscribe'}>
           {t('libraryTools.subscribe')}
         </Button>
       </form>
@@ -272,7 +273,7 @@ export function Subscriptions(props: ToolProps) {
       {list.isPending ? <Skeleton rows={3} /> : list.isError ? (
         <Banner tone="danger" action={<Button size="sm" onClick={() => void list.refetch()}>
           {t('pages.literature.btn_retry')}</Button>}>{list.error.message}</Banner>
-      ) : !feed ? <p className={styles.empty}>{t('libraryTools.noFeeds')}</p> : (
+      ) : !feed ? <EmptyState compact title={t('libraryTools.noFeeds')} /> : (
         <>
           <div className={styles.bar}>
             <div className={styles.grow}>
@@ -282,10 +283,12 @@ export function Subscriptions(props: ToolProps) {
                 }))}
                 onChange={(value) => { setCurrent(value); action.reset() }} />
             </div>
-            <Button icon={iconFor('refresh')} disabled={busy} onClick={() => action.mutate('refresh')}>
+            <Button icon={iconFor('refresh')} disabled={busy} loading={action.isPending && action.variables === 'refresh'}
+              onClick={() => action.mutate('refresh')}>
               {t('libraryTools.refresh')}
             </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => action.mutate('unsubscribe')}>
+            <Button variant="ghost" disabled={busy} loading={action.isPending && action.variables === 'unsubscribe'}
+              onClick={() => action.mutate('unsubscribe')}>
               {t('libraryTools.unsubscribe')}
             </Button>
           </div>

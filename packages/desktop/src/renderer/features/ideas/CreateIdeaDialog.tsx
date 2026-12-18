@@ -78,41 +78,42 @@ export function CreateIdeaDialog({
           <Button variant="secondary" onClick={close} disabled={busy}>
             {t('pages.ideas.ai_cancel')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy} aria-busy={busy}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy}>
             {t('pages.ideas.dialog_create')}
           </Button>
         </>
       }
     >
-      <p className={styles.dialogText}>{t('pages.ideas.dialog_desc')}</p>
-      <TextInput
-        label={t('pages.ideas.field_idea_title')}
-        hint={t('pages.ideas.field_title_hint')}
-        value={title}
-        error={error ?? undefined}
-        autoFocus
-        onChange={(value) => {
-          setTitle(value)
-          setError(null)
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            void submit()
-          }
-        }}
-      />
-      <label className={styles.fieldLabel} htmlFor="idea-create-description">
-        {t('pages.ideas.field_description')}
-        <span className={styles.muted}>{t('pages.ideas.field_description_hint')}</span>
-      </label>
-      <textarea
-        id="idea-create-description"
-        className={styles.textarea}
-        rows={4}
-        value={description}
-        onChange={(event) => setDescription(event.target.value)}
-      />
+      <div className={styles.dialogStack}>
+        <TextInput
+          label={t('pages.ideas.field_idea_title')}
+          value={title}
+          error={error ?? undefined}
+          autoFocus
+          onChange={(value) => {
+            setTitle(value)
+            setError(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              void submit()
+            }
+          }}
+        />
+        <div className={styles.formBlock}>
+          <label className={styles.fieldLabel} htmlFor="idea-create-description">
+            {t('pages.ideas.field_description')}
+          </label>
+          <textarea
+            id="idea-create-description"
+            className={styles.textarea}
+            rows={4}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </div>
+      </div>
     </Modal>
   )
 }

@@ -8,6 +8,7 @@ import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { ideasApi } from './api'
 import { SOURCE_KEY } from './model'
+import styles from './ideas.module.css'
 
 export const SOURCE_TYPES: readonly EvidenceSourceType[] = ['paper', 'note', 'experiment', 'run']
 
@@ -123,7 +124,7 @@ function ProjectSourcePicker({projectId, value, onChange, types = SOURCE_TYPES, 
       : candidates.some((item) => item.id === value.id))
   useEffect(() => onValidityChange?.(valid), [valid, onValidityChange])
   return (
-    <div>
+    <div className={styles.dialogStack}>
       <SelectField
         label={label ?? t('pages.ideas.field_source')}
         value={type}

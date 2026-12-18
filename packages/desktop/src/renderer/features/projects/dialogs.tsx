@@ -219,7 +219,12 @@ export function CreateProjectDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy || invalid}>
+          <Button
+            variant="primary"
+            onClick={() => void submit()}
+            disabled={invalid}
+            loading={busy}
+          >
             {t('shell.projects.btn_confirm')}
           </Button>
         </>
@@ -306,7 +311,12 @@ export function EditProjectDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button variant="primary" onClick={() => void save()} disabled={busy || invalid}>
+          <Button
+            variant="primary"
+            onClick={() => void save()}
+            disabled={invalid}
+            loading={busy}
+          >
             {t('shell.projects.btn_save')}
           </Button>
         </>
@@ -413,7 +423,12 @@ export function DeleteProjectDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button variant="danger" onClick={() => void confirm()} disabled={!canConfirm}>
+          <Button
+            variant="danger"
+            onClick={() => void confirm()}
+            disabled={!canConfirm}
+            loading={busy}
+          >
             {t('shell.projects.btn_delete_confirm')}
           </Button>
         </>

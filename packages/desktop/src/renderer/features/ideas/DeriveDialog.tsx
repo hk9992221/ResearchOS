@@ -75,35 +75,37 @@ export function DeriveDialog({
           <Button variant="secondary" onClick={close} disabled={busy}>
             {t('pages.ideas.ai_cancel')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={busy} aria-busy={busy}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy}>
             {t('pages.ideas.derive_confirm')}
           </Button>
         </>
       }
     >
-      <p className={styles.dialogText}>{t('pages.ideas.derive_desc')}</p>
-      <p className={styles.dialogText}>{t('pages.ideas.derive_no_evidence')}</p>
-      <TextInput
-        label={t('pages.ideas.field_idea_title')}
-        value={title}
-        error={error ?? undefined}
-        autoFocus
-        onChange={(value) => {
-          setTitle(value)
-          setError(null)
-        }}
-      />
-      <label className={styles.fieldLabel} htmlFor="idea-derive-description">
-        {t('pages.ideas.field_description')}
-        <span className={styles.muted}>{t('pages.ideas.field_description_hint')}</span>
-      </label>
-      <textarea
-        id="idea-derive-description"
-        className={styles.textarea}
-        rows={4}
-        value={description}
-        onChange={(event) => setDescription(event.target.value)}
-      />
+      <div className={styles.dialogStack}>
+        <p className={styles.dialogText}>{t('pages.ideas.derive_desc')}</p>
+        <TextInput
+          label={t('pages.ideas.field_idea_title')}
+          value={title}
+          error={error ?? undefined}
+          autoFocus
+          onChange={(value) => {
+            setTitle(value)
+            setError(null)
+          }}
+        />
+        <div className={styles.formBlock}>
+          <label className={styles.fieldLabel} htmlFor="idea-derive-description">
+            {t('pages.ideas.field_description')}
+          </label>
+          <textarea
+            id="idea-derive-description"
+            className={styles.textarea}
+            rows={4}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </div>
+      </div>
     </Modal>
   )
 }

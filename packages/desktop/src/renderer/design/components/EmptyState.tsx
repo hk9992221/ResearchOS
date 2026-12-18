@@ -5,7 +5,7 @@ import styles from './EmptyState.module.css'
 
 export interface EmptyStateProps {
   readonly title: string
-  /** Only when it changes a decision; the layout explains the rest (§5). */
+  /** Only when it changes a decision; the layout explains the rest. */
   readonly description?: string
   readonly icon?: LucideIcon
   readonly action?: ReactNode
@@ -16,7 +16,7 @@ export interface EmptyStateProps {
 /**
  * EmptyState is the honest stand-in for a page or panel with nothing to show:
  * a title, an optional reason that changes what the user does next, and at
- * most one action. No silent blank screens (plan §3.4).
+ * most one action. No silent blank screens.
  */
 export function EmptyState({
   title,
@@ -30,7 +30,9 @@ export function EmptyState({
   return (
     <section className={compact ? styles.compact : styles.empty}>
       {Icon !== undefined && (
-        <Icon aria-hidden="true" className={styles.icon} strokeWidth={1.5} />
+        <span className={styles.iconWrap}>
+          <Icon aria-hidden="true" className={styles.icon} strokeWidth={1.75} />
+        </span>
       )}
       <Heading className={styles.title}>{title}</Heading>
       {description !== undefined && <p className={styles.description}>{description}</p>}

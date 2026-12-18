@@ -5,6 +5,7 @@ import { routeHref } from '../../routes'
 import type { OrganizePatch, PaperTag, ProjectPaper, ReadingStatus } from '@researchos/shared'
 
 import { iconFor } from '../../app/icons'
+import { LIGHT_PALETTE } from '../../design/contrast'
 import { Banner, Button, IconButton, Modal, SelectField, TextInput } from '../../design/components'
 import { useT, type Translations } from '../../i18n'
 import { literatureApi } from './api'
@@ -12,6 +13,8 @@ import { paperDisplay } from './model'
 import styles from './organization.module.css'
 
 const states: ReadingStatus[] = ['unread', 'reading', 'read', 'studied']
+/** New tags start in the accent color of the design tokens. */
+const DEFAULT_TAG_COLOR: string = LIGHT_PALETTE['accent-default']
 
 export const readingOptions = (t: Translations) =>
   states.map((value) => ({ value, label: t('pages.literature.reading_' + value) }))
@@ -49,7 +52,7 @@ export function OrganizationDialog({ title, confirm, archived, disabled, danger,
       footer={<>
         <Button disabled={isPending} onClick={onClose}>{t('pages.literature.btn_cancel')}</Button>
         <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'}
-          disabled={locked || disabled} aria-busy={isPending}>
+          disabled={archived || disabled} loading={isPending}>
           {confirm ?? t('pages.literature.save_folder')}
         </Button>
       </>}>
@@ -126,7 +129,7 @@ export function OrganizePapersDialog({ papers, tags, ...props }: DialogProps & {
 }) {
   const t = useT()
   const [name, setName] = useState('')
-  const [color, setColor] = useState('#4263eb')
+  const [color, setColor] = useState(DEFAULT_TAG_COLOR)
   const [changes, setChanges] = useState(new Map<string, TagChange>())
   const original = useMemo(() => tagOptions(tags, papers), [tags, papers])
   const choices = new Map(original.choices)
