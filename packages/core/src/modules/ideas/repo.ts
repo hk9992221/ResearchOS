@@ -25,6 +25,7 @@ export interface IdeaRow {
   description: string
   status: Idea['status']
   rejectionReason: string
+  verificationPlan?: Idea['verificationPlan']
   createdAt: Date
   updatedAt: Date
   /** Exact stored text, for optimistic concurrency. */
@@ -57,6 +58,7 @@ export interface RawIdeaRow {
   description: string
   status: string
   rejection_reason: string
+  verification_plan?: string
   created_at: string
   updated_at: string
   deleted_at: string | null
@@ -79,7 +81,7 @@ export interface RawEvidenceRow {
   deleted_at: string | null
 }
 
-export const IDEA_COLUMNS = 'id, title, description, status, rejection_reason, created_at, updated_at, deleted_at'
+export const IDEA_COLUMNS = 'id, title, description, status, rejection_reason, verification_plan, created_at, updated_at, deleted_at'
 
 export const EVIDENCE_COLUMNS =
   'id, idea_id, direction, content, source_type, source_id, ai_generated, confirmed, ai_output_id, provenance, content_hash, created_at, updated_at, deleted_at'
@@ -100,6 +102,7 @@ export function mapIdeaRow(row: RawIdeaRow): IdeaRow {
     description: row.description,
     status: row.status as Idea['status'],
     rejectionReason: row.rejection_reason,
+    verificationPlan: row.verification_plan && row.verification_plan !== '{}' ? JSON.parse(row.verification_plan) : undefined,
     createdAt: parseTimestamp(row.created_at),
     updatedAt: parseTimestamp(row.updated_at),
     updatedAtText: row.updated_at,
@@ -135,6 +138,7 @@ export function toIdea(row: IdeaRow): Idea {
     description: row.description,
     status: row.status,
     rejectionReason: row.rejectionReason === '' ? null : row.rejectionReason,
+    verificationPlan: row.verificationPlan,
     createdAt: formatTimestamp(row.createdAt),
     updatedAt: formatTimestamp(row.updatedAt),
     deletedAt: row.deletedAt === null ? null : formatTimestamp(row.deletedAt)
@@ -206,7 +210,7 @@ export function evidenceCounts(db: Db, ideaId: string): EvidenceCounts {
       `SELECT
          COALESCE(sum(CASE WHEN direction = 'support' AND confirmed = 1 AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS support,
          COALESCE(sum(CASE WHEN direction = 'oppose'  AND confirmed = 1 AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS oppose,
-         COALESCE(sum(CASE WHEN ai_generated = 1 AND confirmed = 0 AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS drafts
+         COALESCE(sum(CASE WHEN confirmed = 0 AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS drafts
        FROM evidence WHERE idea_id = ?`
     )
     .get(ideaId) as { support: number; oppose: number; drafts: number } | undefined

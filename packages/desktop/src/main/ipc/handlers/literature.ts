@@ -35,6 +35,12 @@ export function registerLiteratureHandlers(router: CommandRouter, deps: Literatu
     )
   }
 
+  register('literature.matrix.get', request => deps.module().matrix.get(request))
+  register('literature.overview.comparison', request => deps.module().matrix.comparison(request))
+  register('literature.matrix.configure', request => deps.module().matrix.configure(request))
+  register('literature.matrix.save', request => deps.module().matrix.save(request))
+  register('literature.matrix.extract', request => deps.module().matrix.extract(request))
+
   register('literature.library.organization', ({ projectId }) =>
     deps.module().library.organization(projectId))
   register('literature.library.organize', ({ projectId, paperIds, patch }) =>
@@ -59,6 +65,10 @@ export function registerLiteratureHandlers(router: CommandRouter, deps: Literatu
     deps.module().library.updateEntry(projectId, paperId, entry))
   register('literature.library.discover', ({ kind, value }) =>
     deps.module().library.discover(kind, value))
+  register('literature.library.subscriptionResults', ({ projectId }) => deps.module().library.subscriptionResults(projectId))
+  register('literature.library.subscriptionState', ({ projectId, resultId, read, disposition }) =>
+    deps.module().library.subscriptionState(projectId, resultId, { read, disposition }))
+  register('literature.library.subscriptionSeen', ({ projectId, batch }) => deps.module().library.subscriptionSeen(projectId, batch))
   register('literature.library.subscriptions', ({ projectId }) =>
     deps.module().library.subscriptions(projectId))
   register('literature.library.subscribe', ({ projectId, kind, value }) =>

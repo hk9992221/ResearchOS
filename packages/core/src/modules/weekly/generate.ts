@@ -426,7 +426,7 @@ function promptDigest(digest: ActivityDigest): unknown {
       id: task.ref.id,
       title: task.title,
       column_name: task.columnName,
-      reason: task.reason
+      reason: task.reason, state:task.state, next_step:task.nextStep ?? '', review_date:task.reviewDate ?? ''
     })),
     planned: digest.planned.map((task: PlannedTask) => ({
       type: task.ref.type,
@@ -467,8 +467,14 @@ function storeDraft(
     })
   }
   const now = context.clock.now().toISOString()
+  requireWritable(context.globalDb, context.projectId)
   context.handle.inTx(() => {
     const current = requireReport(context.handle.db, report.id, timeZone)
+    if (current.status !== 'draft' || current.updatedAt !== report.updatedAt || current.contentMd !== report.contentMd) {
+      throw new AppError(AppErrorCode.Conflict, 'Report changed while it was being generated', {
+        reason: 'report.stale'
+      })
+    }
     current.contentMd = content
     current.updatedAt = now
     const merged = violations ?? mergeAcks(validateReport(content, digest), current.meta.checks)

@@ -38,6 +38,45 @@ export interface ProjectSession {
   openedAt: IsoDateTime
 }
 
+/** A point in a project document. Cursor offsets use CodeMirror's UTF-16 units. */
+export interface ResearchPosition {
+  kind: 'note' | 'pdf' | 'experiment' | 'run' | 'idea' | 'task'
+  entityId: EntityId
+  at: IsoDateTime
+  page?: number
+  cursor?: number
+  view?: string
+}
+
+export interface ResearchMaterial extends ResearchPosition {
+  title: string
+  experimentId?: EntityId
+  snapshotId?: EntityId
+  source?: string
+}
+
+export interface ResearchChange {
+  actor: ActivityActor
+  summary: string
+  at: IsoDateTime
+}
+
+export interface ResearchSession {
+  endedAt: IsoDateTime
+  reminder: string
+  progress: ResearchChange[]
+  positions: ResearchPosition[]
+}
+
+export interface ResearchResume {
+  lastAt: IsoDateTime | null
+  sessions: ResearchSession[]
+  progress: ResearchChange[]
+  materials: ResearchMaterial[]
+  tasks: Array<{ id: EntityId; title: string; blocked: boolean; updatedAt: IsoDateTime }>
+  rejected: Array<{ id: EntityId; title: string; reason: string; updatedAt: IsoDateTime }>
+}
+
 export interface ResourcePaperRef {
   id: EntityId
   title: string
@@ -155,6 +194,7 @@ export interface DashboardProjectCard {
   project: Project
   stats: ProjectStats
   lastActivityAt: IsoDateTime | null
+  lastResearchActivityAt?: IsoDateTime | null
   archived: boolean
   /** Statistics could not be read inside the per-project budget. */
   degraded: boolean
@@ -187,6 +227,42 @@ export interface DashboardSnapshot {
   totals: DashboardTotals
   degradedProjects: EntityId[]
   generatedAt: IsoDateTime
+}
+
+export type DashboardTaskGroup = 'all' | 'overdue' | 'today' | 'upcoming' | 'future' | 'undated'
+export interface DashboardTasksQuery {
+  projectIds?: string[]
+  includeArchived?: boolean
+  group?: DashboardTaskGroup
+  blocked?: boolean
+  cursor?: string
+  limit?: number
+}
+export interface DashboardTask {
+  id: string
+  projectId: string
+  projectName: string
+  title: string
+  deadline: string | null
+  blocked: boolean
+  archivedProject: boolean
+}
+export interface DashboardTaskCounts {
+  all: number
+  overdue: number
+  today: number
+  upcoming: number
+  future: number
+  undated: number
+  blocked: number
+}
+export interface DashboardTasksPage {
+  items: DashboardTask[]
+  counts: DashboardTaskCounts
+  total: number
+  nextCursor: string | null
+  asOf: string
+  unavailableProjects: Array<{id:string; name:string}>
 }
 
 /* ---------------------------------------------------------------- overview */
@@ -644,6 +720,11 @@ export interface ProjectCommands {
   }
 
   'project.session': { req: { id: EntityId }; res: ProjectSession }
+  'project.resume': { req: { projectId: EntityId; positions: ResearchPosition[] }; res: ResearchResume }
+  'project.endSession': {
+    req: { projectId: EntityId; reminder: string; positions: ResearchPosition[] }
+    res: ResearchSession
+  }
   'project.stats': { req: { id: EntityId }; res: ProjectStats }
   'project.resources': { req: { id: EntityId }; res: ProjectResources }
   'project.activity': { req: { projectId: EntityId; filter?: ActivityFilter }; res: ActivityPage }
@@ -653,6 +734,7 @@ export interface ProjectCommands {
     res: OverviewSnapshot
   }
   'project.dashboard': { req: { refresh?: boolean }; res: DashboardSnapshot }
+  'project.dashboardTasks': { req: DashboardTasksQuery; res: DashboardTasksPage }
   'project.provenance': { req: ProvenanceFilter & { format?: ProvenanceFormat }; res: ProvenanceReport }
   'project.context': {
     req: {

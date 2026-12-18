@@ -15,6 +15,7 @@ import type { SearchCommands } from './search'
 import type { SettingsCommands } from './settings'
 import type { TrashCommands } from './trash'
 import type { WeeklyCommands } from './weekly'
+import type { BackupCommands } from './backup'
 import type { WorkspaceCommands } from './workspace'
 
 export * from './ai'
@@ -34,9 +35,11 @@ export * from './search'
 export * from './settings'
 export * from './trash'
 export * from './weekly'
+export * from './backup'
 export * from './workspace'
 
 export type CommandMap = AppCommands &
+  BackupCommands &
   WorkspaceCommands &
   ProjectCommands &
   NotesCommands &
@@ -108,6 +111,9 @@ export const COMMAND_CHANNELS = [
   'experiments.ai.outline',
   'experiments.ai.results',
   'experiments.compare',
+  'experiments.statistics',
+  'experiments.series.cancel',
+  'experiments.series',
   'experiments.create',
   'experiments.delete',
   'experiments.get',
@@ -214,6 +220,9 @@ export const COMMAND_CHANNELS = [
   'literature.library.refreshFeed',
   'literature.library.saveSmart',
   'literature.library.subscribe',
+  'literature.library.subscriptionResults',
+  'literature.library.subscriptionSeen',
+  'literature.library.subscriptionState',
   'literature.library.subscriptions',
   'literature.library.unmerge',
   'literature.library.unsubscribe',
@@ -221,6 +230,11 @@ export const COMMAND_CHANNELS = [
   'literature.library.updateEntry',
   'literature.library.watch',
   'literature.library.watches',
+  'literature.matrix.configure',
+  'literature.matrix.extract',
+  'literature.matrix.get',
+  'literature.matrix.save',
+  'literature.overview.comparison',
   'literature.overview.get',
   'literature.overview.save',
   'literature.paperNote.create',
@@ -287,6 +301,7 @@ export const COMMAND_CHANNELS = [
   'notes.history.get',
   'notes.history.list',
   'notes.links.outbound',
+  'notes.linkedRecord',
   'notes.list',
   'notes.promote',
   'notes.reconcile.apply',
@@ -327,8 +342,10 @@ export const COMMAND_CHANNELS = [
   'project.context',
   'project.create',
   'project.dashboard',
+  'project.dashboardTasks',
   'project.delete.confirm',
   'project.delete.plan',
+  'project.endSession',
   'project.get',
   'project.ideas.quickAdd',
   'project.list',
@@ -337,6 +354,7 @@ export const COMMAND_CHANNELS = [
   'project.provenance',
   'project.readiness',
   'project.resources',
+  'project.resume',
   'project.session',
   'project.stats',
   'project.taskSuggestions',
@@ -346,6 +364,10 @@ export const COMMAND_CHANNELS = [
   'search.index.cancel',
   'search.index.reindex',
   'search.index.status',
+  'search.policy.get',
+  'search.policy.set',
+  'search.preferences.get',
+  'search.preferences.update',
   'search.query',
   'settings.priority.resolve',
   'settings.project.delete',
@@ -391,6 +413,12 @@ export const COMMAND_CHANNELS = [
   'workspace.projects.close',
   'workspace.projects.list',
   'workspace.projects.open',
+  'backup.disable',
+  'backup.save',
+  'backup.list',
+  'backup.restore',
+  'backup.cancel',
+  'backup.status',
   'workspace.scan',
   'workspace.status'
 ] as const

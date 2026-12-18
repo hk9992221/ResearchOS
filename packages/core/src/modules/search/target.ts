@@ -27,9 +27,23 @@ export async function jumpTargetFor(
     source: input.source
   }
   if (input.entityType === 'paper') {
+    if (!resolved.projectId) {
+      for (const id of engine.projectIds()) {
+        try {
+          if (engine.workspace.project(id).db.prepare('SELECT 1 FROM project_papers WHERE paper_id = ?').get(input.entityId)) {
+            resolved.projectId = id
+            break
+          }
+        } catch { /* unreadable project */ }
+      }
+    }
     resolved.paperId = input.entityId
     resolved.pdfPath = paperPdfPath(engine, input.entityId)
     return resolved
+  }
+  if (input.entityType === 'db_record') {
+    const row = target.db.prepare('SELECT database_id FROM db_records WHERE id = ? AND deleted_at IS NULL').get(input.entityId) as { database_id: string } | undefined
+    if (row) resolved.locator = { ...resolved.locator, databaseId: row.database_id }
   }
   if (input.entityType === 'note' && input.source === 'paper_note') {
     const note = target.db.prepare(`SELECT paper_id FROM notes WHERE id = ?`).get(input.entityId) as

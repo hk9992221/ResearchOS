@@ -175,6 +175,7 @@ export interface Idea {
   description: string
   status: IdeaStatus
   rejectionReason: string | null
+  verificationPlan?: { support: string; oppose: string; boundary: string }
   createdAt: IsoDateTime
   updatedAt: IsoDateTime
   deletedAt: IsoDateTime | null
@@ -250,6 +251,12 @@ export interface Snapshot {
 export const TASK_PRIORITIES = ['high', 'medium', 'low', 'none'] as const
 export type TaskPriority = (typeof TASK_PRIORITIES)[number]
 
+export interface TaskBlockInfo {
+  reason?: string
+  nextStep?: string
+  reviewDate?: string | null
+}
+
 export interface Task {
   id: EntityId
   title: string
@@ -262,6 +269,7 @@ export interface Task {
   /** Local calendar date `YYYY-MM-DD`, no time zone (TASK-05). */
   deadline: string | null
   blocked: boolean
+  blockedInfo?: TaskBlockInfo
   labels: string[]
   /** ISO week `YYYY-Www` (Monday start); null = not planned. */
   weekPlan: string | null

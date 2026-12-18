@@ -105,7 +105,17 @@ export class Confirmations {
   private readonly clock: Clock
   private readonly ttl: number
 
-  constructor(db: Db, options: RuntimeOptions & { ttlSeconds?: number } = {}) {
+  private readonly onEnqueue?: () => void
+
+  private readonly onDismiss?: (id: string) => void
+
+  constructor(db: Db, options: RuntimeOptions & {
+    ttlSeconds?: number
+    onEnqueue?: () => void
+    onDismiss?: (id: string) => void
+  } = {}) {
+    this.onDismiss = options.onDismiss
+    this.onEnqueue = options.onEnqueue
     this.db = db
     this.clock = clockOf(options)
     this.ttl = confirmationTtlSeconds(options.ttlSeconds)
@@ -140,7 +150,9 @@ export class Confirmations {
         formatTimestamp(expiresAt),
         nullText(request.traceId)
       )
-    return this.requireRow(id)
+    const row = this.requireRow(id)
+    try { this.onEnqueue?.() } catch { /* the request is committed even if the window closed */ }
+    return row
   }
 
   /** MCP get: own requests only; expiry is applied first. */
@@ -199,7 +211,10 @@ export class Confirmations {
          WHERE id = ? AND client_id = ? AND state = 'requested'`
       )
       .run(nowText(this.clock), id, principal.clientId).changes
-    if (changed === 1) return this.requireRow(id)
+    if (changed === 1) {
+      this.onDismiss?.(id)
+      return this.requireRow(id)
+    }
     const row = this.row(id)
     if (row.client_id !== principal.clientId) throw notFound(id)
     throw appError(AppErrorCode.Conflict, `确认 ${id} 当前状态为 ${row.state}，不能取消`, {
@@ -219,7 +234,10 @@ export class Confirmations {
          WHERE id = ? AND state = 'requested'`
       )
       .run(nowText(this.clock), by, id).changes
-    if (changed === 1) return this.requireRow(id)
+    if (changed === 1) {
+      this.onDismiss?.(id)
+      return this.requireRow(id)
+    }
     const row = this.row(id)
     throw appError(AppErrorCode.Conflict, `确认 ${id} 当前状态为 ${row.state}，不能取消`, {
       details: { confirmation_id: id, state: row.state }
@@ -240,7 +258,10 @@ export class Confirmations {
          WHERE id = ? AND state = 'requested' AND expires_at > ?`
       )
       .run(target, nowText(this.clock), by, note, id, nowText(this.clock)).changes
-    if (changed === 1) return this.requireRow(id)
+    if (changed === 1) {
+      if (!resolution.approve) this.onDismiss?.(id)
+      return this.requireRow(id)
+    }
     const row = this.row(id)
     if (row.state === 'requested') {
       this.expire(id)

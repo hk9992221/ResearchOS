@@ -21,6 +21,7 @@ import type { MetricExtractor } from '@researchos/core/modules/experiments/metri
 import { createKanbanModule, type KanbanModule } from '@researchos/core/modules/kanban/index'
 import { ExportService } from '@researchos/core/modules/export/index'
 import { createImportConfirmEffect } from '@researchos/core/modules/export/mcp'
+import { createEvidenceConfirmEffect } from '@researchos/core/modules/ideas/mcp'
 import { IdeasService } from '@researchos/core/modules/ideas/index'
 import { NotesModule } from '@researchos/core/modules/notes/index'
 import { LiteratureModule, type LiteratureMcpRuntime } from '@researchos/core/modules/literature/index'
@@ -38,7 +39,12 @@ import { Jobs } from '@researchos/core/modules/mcp/jobs'
 import { parseAccessMode } from '@researchos/core/modules/mcp/policy'
 import { MCP_HOST, MCP_PORT, McpHttpServer } from '@researchos/core/modules/mcp/sdk-server'
 import { aiEmbeddingPort, SearchEngine, type PdfParser } from '@researchos/core/modules/search/index'
+import { aiDecisionPort } from '@researchos/core/modules/search/ranking-policy'
 import { createWeeklyAiPort, SkillRegistry, WeeklyService } from '@researchos/core/modules/weekly/index'
+import { BackupAccess, type BackupOperations } from '@researchos/core/modules/backup/mcp'
+import { createSearchPolicyEffect } from '@researchos/core/modules/search/mcp'
+import { createReportConfirmEffect, createReportGenerateEffect } from '@researchos/core/modules/weekly/mcp'
+import type { DashboardDesktop } from '@researchos/core/modules/dashboard/mcp'
 import { DashboardService } from '@researchos/core/modules/dashboard/index'
 import { OverviewService } from '@researchos/core/modules/overview/index'
 import { ProvenanceService } from '@researchos/core/modules/provenance/index'
@@ -59,6 +65,7 @@ import type {
   WorkspaceStatus
 } from '@researchos/shared'
 
+import { registerBackupHandlers } from '../ipc/handlers/backup'
 import { registerAiHandlers } from '../ipc/handlers/ai'
 import { registerExperimentsHandlers } from '../ipc/handlers/experiments'
 import { registerDiagnosticsHandlers } from '../ipc/handlers/diagnostics'
@@ -92,6 +99,9 @@ import type { SilentUpdateInfo } from '@researchos/shared'
 import type { PluginSkillSink } from '@researchos/core/modules/plugins/declarative'
 
 export interface AppIntegrationDeps {
+  dashboardDesktop?: DashboardDesktop
+  chartPdf?: (svg: string) => Promise<string>
+  flushBackup?: (requestId: string) => Promise<boolean>
   appVersion: string
   installCli?: McpHandlerDeps['installCli']
   pickLiteratureFolder?: (title?: string) => Promise<string | null>
@@ -144,6 +154,8 @@ export class AppIntegration {
   private ai: AiModule | null = null
   private search: SearchEngine | null = null
   private projects: ProjectService | null = null
+  private backupOperations?: BackupOperations
+  private backupAccess?: BackupAccess
   private dashboard: DashboardService | null = null
   private overview: OverviewService | null = null
   private provenance: ProvenanceService | null = null
@@ -268,6 +280,7 @@ export class AppIntegration {
    */
   openWorkspace(root: string, mode: 'open' | 'init' = 'open'): WorkspaceStatus {
     this.closeWorkspaceServices()
+    this.manager?.close()
     this.manager =
       mode === 'init'
         ? WorkspaceManager.init(root, { clock: this.clock, logger: this.logger, config: this.config })
@@ -312,6 +325,18 @@ export class AppIntegration {
     this.routerRef = router
     let pluginsToResume: string[] = []
 
+    registerBackupHandlers(router, {
+      bind: operations => { this.backupOperations = operations },
+      manager: () => this.manager,
+      config: this.config.filePath,
+      version: this.deps.appVersion,
+      secrets: this.deps.secretStore,
+      flush: async requestId => {
+        if (!await this.deps.flushBackup?.(requestId)) return false
+        for (const handler of this.flushHandlers.values()) await handler()
+        return true
+      }
+    })
     registerWorkspaceHandlers(router, {
       getManager: () => this.manager,
       setManager: (manager) => {
@@ -418,7 +443,10 @@ export class AppIntegration {
         }))
       }
     })
-    registerKanbanHandlers(router, { resolve: (projectId) => this.kanban(projectId) })
+    registerKanbanHandlers(router, {resolve:(projectId)=>this.kanban(projectId),onTaskUpdated:(projectId,entityId)=>{
+      this.dashboard?.invalidate(projectId)
+      this.emit({type:'entity.changed',projectId,entityId,entityType:'task',op:'updated'})
+    }})
     registerWeeklyHandlers(router, {
       project: (projectId) => this.weekly(projectId),
       workspace: () => {
@@ -475,6 +503,14 @@ export class AppIntegration {
       workspace: manager,
       clock: this.clock,
       events: this.activityEmitter(),
+      notes: { createScratchpad: ({ projectId, ...input }) =>
+        this.notes(projectId).createNote({ kind: 'scratchpad', ...input }) },
+      tasks: {
+        createTask: ({ actor = 'user', ...input }) => this.kanban(input.projectId).tasks.create(actor, input),
+        completeTask: ({ projectId, taskId, actor }) => { this.kanban(projectId).tasks.complete(actor, taskId, true) }
+      },
+      ideas: { createIdea: ({ projectId, title, actor }) => this.ideas().createIdea(projectId, { title, actor }) },
+      onChanged: id => this.dashboard?.invalidate(id),
       confirmations: {
         issue: (kind, scope) => this.confirm.issue({ kind, projectId: scope[0] ?? '' }),
         consume: (token, kind, scope) =>
@@ -490,7 +526,14 @@ export class AppIntegration {
       clock: this.clock,
       logger: this.logger,
       embedding: aiEmbeddingPort(this.ai.gateway, this.ai.roles),
+      defaultStrategy: 'keyword',
+      decision: aiDecisionPort(this.ai.gateway),
+      rerank: { rerank: (query, docs, count, signal) => this.requireAi().gateway.rerank?.(query, docs, count, signal) ?? Promise.reject(new Error('rerank unavailable')) },
+      rankingModelKey: () => JSON.stringify(this.requireAi().roles.list().map((role) => role.assignment)),
       ...(this.deps.pdfParser === undefined ? {} : { parser: this.deps.pdfParser })
+    })
+    void this.search.start().catch((error: unknown) => {
+      this.logger.warn('search: startup incomplete', { error: String(error) })
     })
     this.exportService = new ExportService({
       workspace: manager,
@@ -608,6 +651,7 @@ export class AppIntegration {
     if (this.literatureService !== null) return this.literatureService
     const connection = new ZoteroConnection({ config: this.config, clock: this.clock })
     this.literatureService = new LiteratureModule({
+      matrixAi: this.ai?.gateway,
       library: {
         parser: this.deps.pdfParser,
         configPath: this.config.filePath,
@@ -809,6 +853,7 @@ export class AppIntegration {
       projectId,
       handle,
       skillRegistry: this.weeklySkills ?? undefined,
+      kanban: {setWeekPlan: (id, week, expected) => this.kanban(projectId).tasks.setWeekPlan('user', id, week, expected), create: (input) => this.kanban(projectId).tasks.create('user', input)},
       globalDb: this.ws.global.db,
       root: this.ws.root,
       clock: this.clock,
@@ -901,7 +946,7 @@ export class AppIntegration {
             transport: 'http'
           },
           {
-            tool: 'experiments.ai',
+            tool: request.tool,
             projectId: request.projectId,
             readOnly: request.readOnly,
             params: request.params,
@@ -952,7 +997,11 @@ export class AppIntegration {
     const globalDb = this.manager.global.db
     this.workspaceSettings = settings
     this.clients = new Clients(globalDb, { clock: this.clock })
-    this.confirmations = new Confirmations(globalDb, { clock: this.clock })
+    this.confirmations = new Confirmations(globalDb, {
+      clock: this.clock,
+      onEnqueue: () => this.emit({ type: 'mcp.confirmations.changed' }),
+      onDismiss: id => this.backupAccess?.discard(id)
+    })
     this.jobs = new Jobs(globalDb, {
       clock: this.clock,
       onProgress: (job) => {
@@ -982,7 +1031,35 @@ export class AppIntegration {
       confirm: this.confirm,
       clock: this.clock
     })
+    const currentManager = this.manager
+    const checkWrite = () => {
+      if (this.manager !== currentManager || !currentManager.isOpen) {
+        throw new AppError(AppErrorCode.NotWorkspace, '工作区已切换')
+      }
+      if (parseAccessMode(settings.get('mcp.access_mode')) === 'read-only') {
+        throw new AppError(AppErrorCode.AccessModeReadOnly, 'MCP 处于只读模式')
+      }
+    }
+    // The configured workspace can open before Electron registers the IPC handlers.
+    this.backupAccess = new BackupAccess(() => {
+      if (!this.backupOperations) throw new AppError(AppErrorCode.NotWorkspace, '备份服务尚未启动')
+      return this.backupOperations
+    }, checkWrite)
+    const writableWeekly = (id: string) => {
+      checkWrite()
+      this.requireProjects().assertWritable(id)
+      return this.weekly(id)
+    }
     this.confirmationEffects = createConfirmationEffects(trashExecutor, {
+      backup: this.backupAccess?.execute,
+      evidenceConfirm: context => {
+        checkWrite()
+        if (context.confirmation.projectId) this.requireProjects().assertWritable(context.confirmation.projectId)
+        return createEvidenceConfirmEffect(this.ideas())(context)
+      },
+      searchPolicySet: createSearchPolicyEffect(() => { checkWrite(); return this.requireSearch() }),
+      reportConfirm: createReportConfirmEffect(writableWeekly),
+      reportGenerate: createReportGenerateEffect(writableWeekly),
       columnDelete: createColumnDeleteEffect((projectId: string) => this.kanban(projectId)),
       paperFolderDelete: createFolderDeleteEffect(() => {
         if (parseAccessMode(settings.get('mcp.access_mode')) === 'read-only') {
@@ -1164,8 +1241,7 @@ export class AppIntegration {
       saveBibTeX: this.deps.saveLiteratureBibTeX,
       changed: (projectId, folderId) => this.emit({
         type: 'entity.changed', entityType: 'paper_folder', projectId, entityId: folderId ?? '', op: 'updated'
-      }),
-      confirmationQueued: () => this.emit({ type: 'mcp.confirmations.changed' })
+      })
     }
   }
 
@@ -1177,12 +1253,22 @@ export class AppIntegration {
       provenance: this.requireProvenance(),
       context: this.requireContextGraph(),
       readiness: this.requireReadiness(),
-      'search.runtime': { engine: this.requireSearch(), jobs: this.mcpJobPort() },
+      'backup.runtime': this.backupAccess,
+      'dashboard.desktop': this.deps.dashboardDesktop,
+      'chart.pdf': this.deps.chartPdf,
+      'search.runtime': {
+        engine: this.requireSearch(), jobs: this.mcpJobPort()
+      },
       // Workspace-scoped domains: their tools take no `project_id`
       // (`paper_list`, `zotero_status`, `literature_overview_get`, …), so they
       // must resolve from the workspace-level bag as well as the project one.
       'ideas.runtime': { service: this.ideas(), aiAvailable: this.aiAvailableCache },
       'literature.runtime': this.literatureRuntime(),
+      'weekly.runtime': {
+        service: (id: string) => this.weekly(id),
+        jobs: this.mcpJobPort(),
+        confirmations: this.requireMcpConfirmations()
+      },
       'export.runtime': {
         service: this.requireExport(),
         jobs: this.mcpJobPort(),
@@ -1193,11 +1279,6 @@ export class AppIntegration {
     return {
       ...workspaceServices,
       kanban: this.kanban(projectId),
-      'weekly.runtime': {
-        service: (id: string) => this.weekly(id),
-        jobs: this.mcpJobPort(),
-        confirmations: this.requireMcpConfirmations()
-      },
       notes: this.notes(projectId),
       'experiments.runtime': {
         service: (id: string) => this.experiments(id),
@@ -1367,6 +1448,8 @@ export class AppIntegration {
     this.search = null
     this.ai = null
     this.projects = null
+    this.backupAccess?.dispose()
+    this.backupAccess = undefined
     this.dashboard = null
     this.overview = null
     this.provenance = null
@@ -1381,6 +1464,7 @@ export class AppIntegration {
     this.weeklySkills = null
     this.experimentsServices.clear()
     this.ideasService = null
+    this.literatureService?.matrix.close()
     this.literatureService?.library.close()
     this.literatureService = null
     this.pluginService = null

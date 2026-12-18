@@ -5,12 +5,13 @@
  * the `app.flush` event and the renderer acknowledges through the `app.flush`
  * command.
  */
-export type FlushReason = 'close' | 'switch-workspace'
+export type FlushReason = 'close' | 'switch-workspace' | 'backup'
 export type FlushResult = 'ack' | 'timeout' | 'superseded'
 
 export const DEFAULT_FLUSH_TIMEOUT_MS = 1000
 
 interface PendingFlush {
+  requestId?: string
   reason: FlushReason
   resolve: (result: FlushResult) => void
   timer: NodeJS.Timeout
@@ -23,7 +24,7 @@ export class FlushCoordinator {
     return this.pending !== null
   }
 
-  request(reason: FlushReason, timeoutMs = DEFAULT_FLUSH_TIMEOUT_MS): Promise<FlushResult> {
+  request(reason: FlushReason, timeoutMs = DEFAULT_FLUSH_TIMEOUT_MS, requestId?: string): Promise<FlushResult> {
     this.settle('superseded')
 
     const { promise, resolve } = Promise.withResolvers<FlushResult>()
@@ -33,17 +34,17 @@ export class FlushCoordinator {
       resolve('timeout')
     }, timeoutMs)
 
-    this.pending = { reason, resolve, timer }
+    this.pending = { reason, resolve, timer, requestId }
     return promise
   }
 
   /** Returns false when no flush was pending (renderer ack after a timeout). */
-  acknowledge(): boolean {
-    if (this.pending === null) return false
+  acknowledge(requestId?: string, failed = false): boolean {
+    if (this.pending === null || this.pending.requestId !== requestId) return false
     const pending = this.pending
     this.pending = null
     clearTimeout(pending.timer)
-    pending.resolve('ack')
+    pending.resolve(failed ? 'superseded' : 'ack')
     return true
   }
 

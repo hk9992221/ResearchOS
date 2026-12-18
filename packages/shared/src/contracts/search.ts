@@ -21,6 +21,8 @@ export type SearchSourceKind =
   | 'experiment_outline'
   | 'experiment_results'
 
+export type SearchStrategy = 'keyword' | 'hybrid' | 'decision' | 'rerank' | 'rerank_decision'
+
 export type SearchRerankPolicy = 'auto' | 'off' | 'force'
 
 export type SearchDegradeCode =
@@ -51,6 +53,7 @@ export interface SearchQueryRequest {
   filters?: SearchFilterRequest
   limit?: number
   offset?: number
+  strategy?: SearchStrategy
   rerank?: SearchRerankPolicy | boolean
   includeDeleted?: boolean
   embeddingProfileId?: string
@@ -156,8 +159,53 @@ export interface SearchReindexRequest {
 }
 
 export interface SearchCommands {
+  'search.policy.get': { req: void; res: { strategy: SearchStrategy } }
+  'search.policy.set': { req: { strategy: SearchStrategy }; res: { strategy: SearchStrategy } }
+  'search.preferences.get': { req: { root: string }; res: SearchPreferences }
+  'search.preferences.update': { req: { root: string; change: SearchPreferencesAction }; res: SearchPreferences }
   'search.query': { req: SearchQueryRequest; res: SearchQueryResult }
   'search.index.status': { req: SearchIndexStatusRequest; res: SearchIndexStatusView }
   'search.index.reindex': { req: SearchReindexRequest; res: JobRef }
   'search.index.cancel': { req: { jobId: string }; res: IsoDateTime }
 }
+
+export const searchConditionKinds: SearchEntityKind[] = ['paper', 'note', 'db_record', 'idea', 'experiment']
+
+/** Preserve unrecognized operators and quoted fragments as literal text. */
+export function searchConditions(input: string, now = Date.now()): { query: string; filters: SearchFilterRequest; tokens: string[] } {
+  const filters: SearchFilterRequest = {}
+  const tokens: string[] = []
+  const words: string[] = []
+  const parts = input.match(/"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|[^\s"“”‘’「」']+/gu) ?? []
+  for (const part of parts) {
+    const match = /^([^:]+):([^:]+)$/.exec(part)
+    const prefix = match?.[1]
+    const value = match?.[2]
+    if (prefix === 'type' && searchConditionKinds.includes(value as SearchEntityKind)) {
+      filters.entityTypes = [...(filters.entityTypes ?? []), value as SearchEntityKind]
+    } else if (prefix === 'year' && /^\d{4}$/.test(value ?? '') && Number(value) >= 1000 && Number(value) <= 2999) {
+      filters.yearMin = filters.yearMax = Number(value)
+    } else if (prefix === 'updated' && /^\d{1,4}d$/.test(value ?? '')) {
+      filters.updatedAfter = new Date(now - Number(value?.slice(0, -1)) * 86400000).toISOString()
+    } else {
+      words.push(part)
+      continue
+    }
+    tokens.push(part)
+  }
+  return { query: words.join(' '), filters, tokens }
+}
+
+export interface SavedSearchQuery {
+  query: string
+  scope: SearchScopeKind
+  projectId?: string | null
+  filters?: SearchFilterRequest
+}
+export interface SavedSearchEntry extends SavedSearchQuery { id: string }
+export interface SearchPreferences { saved: SavedSearchEntry[]; history: SavedSearchEntry[]; rememberHistory: boolean }
+export type SearchPreferencesAction =
+  | { action: 'save' | 'remember'; entry: SavedSearchQuery }
+  | { action: 'clear_saved' | 'clear_history' }
+  | { action: 'history_enabled'; enabled: boolean }
+  | { action: 'migrate'; preferences: SearchPreferences }

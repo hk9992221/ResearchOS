@@ -23,6 +23,7 @@ import type { IconName } from './app/icons'
 
 export type RouteKind =
   | 'home'
+  | 'search'
   | 'projects'
   | 'inbox'
   | 'plugin_market'
@@ -113,6 +114,7 @@ const PluginHostFeature = featureRoute(
 )
 
 export const ROUTE_REGISTRY: readonly RouteEntry[] = [
+  { kind: 'search', path: '/search', titleKey: 'shell.search.label', icon: 'search', group: 'workspace', scope: 'global', nav: false, feature: featureRoute(() => import('./features/search/SearchPage')) },
   {
     kind: 'home',
     path: '/',

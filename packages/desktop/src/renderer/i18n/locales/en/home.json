@@ -1,0 +1,14 @@
+{
+  "home.noTasks": "No tasks match these filters",
+  "home.resultCount": "{count} tasks",
+  "home.nothingRecent": "Nothing opened recently",
+  "home.nothingPending": "Nothing pending",
+  "home.nothingDue": "No upcoming deadlines",
+  "home.filter": "Filter projects",
+  "home.inactive": "No research activity in {n} days",
+  "home.anyProject": "All projects",
+  "home.noProjects": "No matching projects",
+  "home.actions": "Actions for {name}",
+  "home.lastViewed": "Last viewed",
+  "home.inactiveLabel": "Days without research activity"
+}

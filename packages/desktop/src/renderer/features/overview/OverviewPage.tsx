@@ -26,7 +26,9 @@ import { routeHref } from '../../routes'
 import { queryKeys } from '../../lib/query'
 import { useShellStore } from '../../state/shell'
 import { overviewApi, overviewKeys } from './api'
+import { ResumeCard } from '../resume/ResumeCard'
 import { OverviewBoard } from './Widgets'
+import { WritingDialog } from '../writing/WritingDialog'
 import { ConnectionsView, ProvenanceView, type GraphTarget } from './provenance'
 import styles from './overview.module.css'
 
@@ -44,14 +46,19 @@ export interface OverviewPageProps {
  * writes change.
  */
 export default function OverviewPage({ projectId }: OverviewPageProps): JSX.Element {
+  const currentProjectId = useShellStore((state) => state.currentProjectId)
+  const pid = projectId ?? currentProjectId ?? ''
+  return <ProjectOverview key={pid} pid={pid} />
+}
+
+function ProjectOverview({ pid }: { pid: string }): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const currentProjectId = useShellStore((state) => state.currentProjectId)
   const setCurrentProjectId = useShellStore((state) => state.setCurrentProjectId)
-  const pid = projectId ?? currentProjectId ?? ''
 
   const [view, setView] = useState<OverviewView>('board')
+  const [writing, setWriting] = useState(false)
   const [target, setTarget] = useState<GraphTarget | null>(null)
   const [refreshing, setRefreshing] = useState<OverviewWidgetKind | null>(null)
   const [widgetErrors, setWidgetErrors] = useState<
@@ -317,11 +324,13 @@ export default function OverviewPage({ projectId }: OverviewPageProps): JSX.Elem
                 {t('shell.overview.btn_export')}
               </Button>
             )}
+            <Button variant="secondary" size="sm" onClick={() => setWriting(true)}>{t('writing.title')}</Button>
             <Menu label={t('shell.overview.btn_more')} items={menuItems} />
           </>
         }
       />
 
+      {writing && <WritingDialog projectId={pid} onClose={() => setWriting(false)} />}
       {archived && (
         <Banner tone="warning" title={t('shell.overview.readonly_title')}>
           {t('shell.overview.readonly_message')}
@@ -344,6 +353,11 @@ export default function OverviewPage({ projectId }: OverviewPageProps): JSX.Elem
         value={view}
         onChange={(id) => setView(id as OverviewView)}
       />
+
+      {view === 'board' && !archived && (
+        <ResumeCard projectId={pid} name={snapshot.project.name}
+          focus={snapshot.currentFocus.focusMd.trim() || snapshot.currentFocus.goalsExcerpt} />
+      )}
 
       {view === 'board' && (
         <OverviewBoard

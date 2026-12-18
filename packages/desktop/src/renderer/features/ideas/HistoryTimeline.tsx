@@ -147,6 +147,20 @@ export function HistoryTimeline({ projectId, ideaId }: HistoryTimelineProps): JS
                   {transition !== null && (
                     <p className={styles.timelineSummary}>{transition}</p>
                   )}
+                  {entry.kind === 'status' && entry.decision === undefined && <p className={styles.muted}>{t('pages.ideas.basis_unrecorded')}</p>}
+                  {entry.decision && <>
+                    {entry.decision.reason && <p>{entry.decision.reason}</p>}{entry.decision.note && <p>{entry.decision.note}</p>}
+                    {entry.decision.basis.length === 0 && <p className={styles.muted}>{t('pages.ideas.basis_unrecorded')}</p>}
+                    {entry.decision.basis.map((basis) => <div key={basis.id} className={styles.timelineRef}>
+                      <Badge tone="neutral">{t(basis.direction === 'support' ? 'pages.ideas.direction_support' : 'pages.ideas.direction_oppose')}</Badge>
+                      <span>{basis.content}</span>
+                      {basis.sourceDeleted || basis.sourceBroken ? <Badge tone="warning">{t('pages.ideas.target_deleted')}</Badge> : <a href={entityRoute(basis.source, projectId)}>{basis.source.type}</a>}
+                      <small>{basis.version}</small>
+                    </div>)}
+                    {entry.decision.verificationPlan && <p>{entry.decision.verificationPlan.support} / {entry.decision.verificationPlan.oppose} / {entry.decision.verificationPlan.boundary}</p>}
+                    {entry.decision.alternatives && <p>{t('pages.ideas.alternatives')} · {entry.decision.alternatives}</p>}
+                    {entry.decision.reviewCondition && <p>{t('pages.ideas.review_condition')} · {entry.decision.reviewCondition}</p>}
+                  </>}
                   <div className={styles.timelineRef}>{refLink(entry)}</div>
                 </div>
               </li>

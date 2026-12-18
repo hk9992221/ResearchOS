@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { SearchStrategy } from '@researchos/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -180,8 +181,30 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
 /** Search index section: one status card per scope, rebuild and cancel. */
 export function SearchTab(): JSX.Element {
   const projectId = useShellStore((state) => state.currentProjectId)
+  const t = useT()
+  const client = useQueryClient()
+  const policy = useQuery({ queryKey: ['search-policy'], queryFn: () => ipc.invoke('search.policy.get') })
+  const [strategy, setStrategy] = useState<SearchStrategy>('keyword')
+  const [policyError, setPolicyError] = useState('')
+  useEffect(() => { if (policy.data) setStrategy(policy.data.strategy) }, [policy.data])
+  const save = async () => {
+    try {
+      await ipc.invoke('search.policy.set', { strategy })
+      setPolicyError('')
+      await client.invalidateQueries({ queryKey: ['search-policy'] })
+      await client.invalidateQueries({ queryKey: ['search'] })
+    } catch (error) { setPolicyError(String(error)) }
+  }
   return (
     <>
+      <Card title={t('search.policy')}>
+        <label>{t('search.strategy')} <select value={strategy} onChange={(event) => setStrategy(event.target.value as SearchStrategy)}>
+          {(['keyword', 'hybrid', 'decision', 'rerank', 'rerank_decision'] as const).map((value) => <option key={value} value={value}>{t('search.strategy.' + value)}</option>)}
+        </select></label>
+        <p>{t('search.outbound')}</p>
+        {policyError && <Banner tone="danger">{policyError}</Banner>}
+        <Button disabled={policy.isPending || strategy === policy.data?.strategy} onClick={() => void save()}>{t('search.apply_policy')}</Button>
+      </Card>
       <IndexCard scope="global" />
       {projectId !== null && <IndexCard scope="project" projectId={projectId} />}
     </>

@@ -246,7 +246,8 @@ export function registerWeeklyHandlers(router: CommandRouter, deps: WeeklyIpcDep
       reportId: request.reportId,
       actor: 'user',
       ackFingerprints: request.ackFingerprints,
-      ackNotes: request.ackNotes
+      ackNotes: request.ackNotes,
+      plan: request.plan
     })
   })
 

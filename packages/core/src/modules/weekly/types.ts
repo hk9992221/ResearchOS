@@ -92,6 +92,9 @@ export interface BlockedTask {
   columnName: string
   isDone: boolean
   reason: string
+  nextStep?: string
+  reviewDate?: string | null
+  state?: 'current' | 'period'
 }
 
 export type PlannedOrigin = 'week_plan' | 'deadline' | 'carry_over' | 'manual'
@@ -104,6 +107,9 @@ export interface PlannedTask {
   deadline?: string
   weekPlan?: string
   origin: PlannedOrigin
+  updatedAt?: string
+  blocked?: boolean
+  blockedReason?: string
 }
 
 export interface DigestStats {
@@ -186,11 +192,14 @@ export interface Coverage {
   computed_at: string
 }
 
+import type { WeeklyPlanInput, WeeklyPlanSnapshot } from '@researchos/shared'
+
 export interface ReportMeta {
   generation?: GenerationMeta
   coverage?: Coverage
   checks?: CheckState
   confirmed_hash?: string
+  plan?: WeeklyPlanSnapshot
   refs?: EntityRef[]
 }
 
@@ -303,6 +312,7 @@ export interface ConfirmInput {
   actor?: WeeklyActor
   ackFingerprints?: string[]
   ackNotes?: Record<string, string>
+  plan?: WeeklyPlanInput
 }
 
 export interface RevertInput {

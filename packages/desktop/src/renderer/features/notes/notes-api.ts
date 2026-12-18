@@ -17,6 +17,7 @@ import type {
   NoteCreateInput,
   NoteBodyView,
   NoteKind,
+  LectureNoteFilter,
   NoteMetaPatch,
   OutboundLink,
   RecordCreateInput,
@@ -38,6 +39,7 @@ export interface NoteListParams {
   readonly kind?: NoteKind
   readonly q?: string
   readonly tags?: string[]
+  readonly lecture?: LectureNoteFilter
   readonly limit?: number
   readonly offset?: number
 }
@@ -91,6 +93,9 @@ export const notesApi = {
   },
   outbound(projectId: string, noteId: string): Promise<OutboundLink[]> {
     return ipc.invoke('notes.links.outbound', { projectId, noteId })
+  },
+  linkedRecord(projectId: string, noteId: string): Promise<DbRecord | null> {
+    return ipc.invoke('notes.linkedRecord', { projectId, noteId })
   },
   promote(projectId: string, noteId: string, databaseId: string): Promise<DbRecord> {
     return ipc.invoke('notes.promote', { projectId, noteId, databaseId })

@@ -40,6 +40,7 @@ import { routeHref } from '../../routes'
 import { useShellStore } from '../../state/shell'
 import { DASHBOARD_FEED, homeApi } from './api'
 import { activityHref, activityIcon, relativeTime } from './format'
+import { ProjectActions, ProjectFilter, QuickCapture, usePinnedProjects } from './HomeProjectActions'
 import { WorkCards } from './WorkCards'
 import styles from './home.module.css'
 
@@ -78,6 +79,8 @@ export default function HomePage(): JSX.Element {
     staleTime: 0
   })
   const snapshot: DashboardSnapshot | undefined = query.data
+  const pins = usePinnedProjects(snapshot)
+  const [stalledDays, setStalledDays] = useState(0)
 
   // An editor can finish saving after Home has mounted. Project changes are
   // already handled by the shell; coalesce the other events from one write.
@@ -88,6 +91,7 @@ export default function HomePage(): JSX.Element {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         void queryClient.invalidateQueries({ queryKey: DASHBOARD_KEY })
+        void queryClient.invalidateQueries({queryKey:['projects','dashboardTasks']})
       }, 100)
     })
     return () => {
@@ -123,6 +127,7 @@ export default function HomePage(): JSX.Element {
     setRefreshError(null)
     try {
       queryClient.setQueryData(DASHBOARD_KEY, await homeApi.refresh())
+      await queryClient.invalidateQueries({ queryKey: ['projects', 'dashboardTasks'] })
     } catch (error) {
       setRefreshError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -229,6 +234,12 @@ export default function HomePage(): JSX.Element {
       ? currentProjectId
       : activeProjects[0]?.id ?? ''
 
+  const visibleProjects = pins.ordered.filter(card => {
+    if (!stalledDays) return true
+    if (card.archived || card.degraded) return false
+    const last = card.lastResearchActivityAt === undefined ? card.lastActivityAt : card.lastResearchActivityAt
+    return Date.now() - Date.parse(last ?? card.project.createdAt) >= stalledDays * 86400000
+  })
   const hour = new Date().getHours()
   const greetingKey =
     hour < 12
@@ -261,6 +272,8 @@ export default function HomePage(): JSX.Element {
             disabled={refreshing}
             onClick={() => void refresh()}
           />
+          {activeProjects.length > 0 && <ProjectFilter days={stalledDays} onChange={setStalledDays} />}
+          <QuickCapture key={snapshot.workspace?.root} snapshot={snapshot} />
           {activeProjects.length > 0 && (
             <Button
               variant="primary"
@@ -313,16 +326,27 @@ export default function HomePage(): JSX.Element {
         />
       ) : (
         <div className={styles.columns}>
-          <CardGrid>
-            {snapshot.projects.map((card) => (
-              <ProjectCard
-                key={card.project.id}
-                card={card}
-                known={known.current.get(card.project.id)}
-                onOpen={() => openProject(card.project.id)}
-              />
-            ))}
-          </CardGrid>
+          <div className={styles.projects}>
+            {stalledDays > 0 && (
+              <div className={styles.filterNotice}>
+                <span>{t('home.inactive', { n: stalledDays })}</span>
+                <Button variant="ghost" size="sm" onClick={() => setStalledDays(0)}>{t('home.anyProject')}</Button>
+              </div>
+            )}
+            {visibleProjects.length === 0 && <p className={styles.muted}>{t('home.noProjects')}</p>}
+            <CardGrid>
+              {visibleProjects.map(card => (
+                <div key={card.project.id} className={styles.projectTile}>
+                  <ProjectCard
+                    card={card}
+                    known={known.current.get(card.project.id)}
+                    onOpen={() => openProject(card.project.id)}
+                  />
+                  {!card.archived && <ProjectActions pins={pins} id={card.project.id} name={card.project.name} />}
+                </div>
+              ))}
+            </CardGrid>
+          </div>
 
           <Card title={t('shell.home.feed_title')}>
             {feed.length === 0 ? (

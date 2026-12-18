@@ -4,7 +4,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { NoteBodyView, PaperNoteView } from '@researchos/shared'
 import { translate } from '../../i18n'
 import { queryKeys, registerFlushHandler } from '../../lib/query'
-import { rememberWork, useWorkspaceStatus } from '../../lib/work-resume'
+import { rememberPosition, rememberWork, useWorkspaceStatus } from '../../lib/work-resume'
 import { pushToast } from '../../state/toasts'
 import { createBodySaver, type BodySaverOptions, type SaveConflict, type SaveState } from './body-saver'
 
@@ -136,9 +136,28 @@ function startSession(
     writer.schedule(draft.markdown)
     pushToast({ tone: 'info', title: translate('pages.notes.draft_recovered') })
   }
-  const detach = registerFlushHandler(writer.flush)
+  let cursor: number | undefined
+  let cursorTimer: number | undefined
+  const persistCursor = () => {
+    window.clearTimeout(cursorTimer)
+    if (cursor !== undefined) rememberPosition(root, projectId, { kind: 'note', entityId: noteId, cursor })
+    if (cursor !== undefined && title) rememberWork(root, {kind:'note', projectId, entityId:noteId, title, cursor})
+    cursor = undefined
+  }
+  const detach = registerFlushHandler(async (reason) => {
+    persistCursor()
+    await writer.flush()
+    if ((reason === 'end-session' || reason === 'backup') && writer.pending() !== null) {
+      throw new Error(translate('pages.notes.toast_save_fail'))
+    }
+  })
 
   return {
+    rememberCursor(head: number): void {
+      cursor = head
+      window.clearTimeout(cursorTimer)
+      cursorTimer = window.setTimeout(persistCursor, 200)
+    },
     subscribe(listener: (value: EditorState) => void, release: () => void): () => void {
       subscribed++
       listeners.add(listener)
@@ -146,6 +165,7 @@ function startSession(
       return () => {
         listeners.delete(listener)
         if (listeners.size !== 0) return
+        persistCursor()
         const generation = subscribed
         // A quick return to this note can rejoin the writer until the last write settles.
         void writer.flush().then(() => {
@@ -223,6 +243,9 @@ export function useBodyEditor(options: BodyEditorOptions) {
     if (markdown !== undefined && options.hash) session.current?.refreshHash(markdown, options.hash)
   }, [markdown, options.hash])
 
+  const rememberCursor = useCallback((head: number) => {
+    if (!readOnly) session.current?.rememberCursor(head)
+  }, [readOnly])
   const change = useCallback((next: string) => {
     if (!readOnly) session.current?.change(next)
   }, [readOnly])
@@ -230,6 +253,6 @@ export function useBodyEditor(options: BodyEditorOptions) {
   const acceptDisk = (value: string, token: string) => session.current?.acceptDisk(value, token)
   const overwrite = (diskHash?: string) => session.current?.overwrite(diskHash)
   const ready = identity !== null && identity === connected
-  return { ...state, projectId, noteId, ready, text: ready ? state.text : markdown ?? '',
+  return { ...state, projectId, noteId, ready, rememberCursor, text: ready ? state.text : markdown ?? '',
     error: workspace.error?.message ?? state.error, change, flush, acceptDisk, overwrite }
 }

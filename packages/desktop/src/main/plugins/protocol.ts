@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 
+import { PLUGIN_RPC_AI_TIMEOUT_MS, PLUGIN_RPC_INTERACTIVE_TIMEOUT_MS } from '@researchos/shared'
 import { PLUGIN_ID_PATTERN } from '@researchos/core/modules/plugins/index'
 
 /**
@@ -216,11 +217,14 @@ export const PLUGIN_IFRAME_BRIDGE_SCRIPT = `(() => {
     if (typeof method !== 'string' || method === '') return Promise.reject(new TypeError('method must be a string'));
     sequence += 1;
     const requestId = 'frame-' + sequence;
+    const timeout = method === 'ui.confirm' || method === 'ui.prompt'
+      ? ${PLUGIN_RPC_INTERACTIVE_TIMEOUT_MS + 1000}
+      : (method === 'ai.complete' || method === 'ai.summarize' ? ${PLUGIN_RPC_AI_TIMEOUT_MS + 1000} : 15000);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(requestId);
         reject(new Error('plugin RPC timed out'));
-      }, 15000);
+      }, timeout);
       pending.set(requestId, { resolve, reject, timer });
       port.postMessage({ type: 'request', requestId, method, params });
     });

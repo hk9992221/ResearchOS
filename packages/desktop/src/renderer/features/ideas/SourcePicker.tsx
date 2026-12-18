@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import type { EvidenceSourceType, ProjectResources, RunSummary } from '@researchos/shared'
@@ -22,6 +22,7 @@ export interface SourcePickerProps {
   readonly onChange: (value: SourceRefValue | null) => void
   readonly types?: readonly EvidenceSourceType[]
   readonly label?: string
+  readonly onValidityChange?: (valid: boolean) => void
 }
 
 interface Candidate {
@@ -40,10 +41,29 @@ export function SourcePicker({
   value,
   onChange,
   types = SOURCE_TYPES,
-  label
+  label,
+  onValidityChange
 }: SourcePickerProps): JSX.Element {
+  return <ProjectSourcePicker key={projectId} {...{projectId, value, onChange, types, label, onValidityChange}} />
+}
+
+function ProjectSourcePicker({projectId, value, onChange, types = SOURCE_TYPES, label, onValidityChange}: SourcePickerProps): JSX.Element {
   const t = useT()
+  const [type, setType] = useState<EvidenceSourceType>(value?.type ?? types[0] ?? 'experiment')
   const [runExperiment, setRunExperiment] = useState('')
+  const selectedRun = useQuery({
+    queryKey: ['experiments', projectId, 'selected-run', value?.id],
+    queryFn: () => ipc.invoke('experiments.runs.get', { projectId, runId: value!.id }),
+    enabled: value?.type === 'run'
+  })
+  useEffect(() => {
+    if (value !== null) setType(value.type)
+  }, [value?.type])
+  useEffect(() => {
+    if (value?.type === 'run' && selectedRun.data?.id === value.id && !selectedRun.data.deletedAt) {
+      setRunExperiment(selectedRun.data.experimentId)
+    }
+  }, [value?.id, value?.type, runExperiment, selectedRun.data])
 
   const resources = useQuery({
     queryKey: ['project', projectId, 'resources'],
@@ -56,7 +76,6 @@ export function SourcePicker({
     enabled: runExperiment !== ''
   })
 
-  const type = value?.type ?? types[0] ?? 'experiment'
 
   const candidates: readonly Candidate[] = (() => {
     const data: ProjectResources | undefined = resources.data
@@ -84,17 +103,25 @@ export function SourcePicker({
   const runsForExperiment: readonly Candidate[] =
     runs.data === undefined
       ? []
-      : (runs.data as RunSummary[]).map((run) => ({
+      : (runs.data as RunSummary[]).filter((run) => !run.deletedAt).map((run) => ({
           id: run.id,
           title: run.displayName.trim() === '' ? run.title : run.displayName,
           detail: run.status
         }))
 
   const pickType = (next: EvidenceSourceType): void => {
+    setType(next)
+    setRunExperiment('')
     onChange(null)
-    if (next !== 'run') setRunExperiment('')
   }
 
+  const selectedMissing = value !== null && (value.type === 'run'
+    ? selectedRun.isError || Boolean(selectedRun.data?.deletedAt) || (runs.isSuccess && !runsForExperiment.some((item) => item.id === value.id))
+    : resources.isSuccess && !candidates.some((item) => item.id === value.id))
+  const valid = value !== null && !selectedMissing && resources.isSuccess &&
+    (value.type === 'run' ? runs.isSuccess && runsForExperiment.some((item) => item.id === value.id)
+      : candidates.some((item) => item.id === value.id))
+  useEffect(() => onValidityChange?.(valid), [valid, onValidityChange])
   return (
     <div>
       <SelectField
@@ -103,6 +130,8 @@ export function SourcePicker({
         options={types.map((item) => ({ value: item, label: t(SOURCE_KEY[item]) }))}
         onChange={(next) => pickType(next as EvidenceSourceType)}
       />
+      {(resources.isError || runs.isError || selectedRun.isError) && <p role="alert">{t('pages.ideas.source_load_error')}</p>}
+      {selectedMissing && <p role="alert">{t('pages.ideas.source_deleted')}</p>}
       {type === 'run' ? (
         <>
           <SelectField
@@ -128,7 +157,9 @@ export function SourcePicker({
                     ? t('pages.ideas.link_empty')
                     : runs.isPending
                       ? t('pages.ideas.task_candidates')
-                      : t('pages.ideas.link_empty')
+                      : runs.isSuccess && runsForExperiment.length === 0
+                        ? t('pages.ideas.source_empty')
+                        : t('pages.ideas.link_empty')
               },
               ...runsForExperiment.map((item) => ({
                 value: item.id,
@@ -147,7 +178,9 @@ export function SourcePicker({
               value: '',
               label: resources.isPending
                 ? t('pages.ideas.task_candidates')
-                : t('pages.ideas.link_empty')
+                : resources.isSuccess && candidates.length === 0
+                  ? t('pages.ideas.source_empty')
+                  : t('pages.ideas.link_empty')
             },
             ...candidates.map((item) => ({
               value: item.id,

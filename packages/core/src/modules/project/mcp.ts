@@ -405,6 +405,7 @@ export const projectTools: ToolDefinition[] = [
       from: z.string().max(64).optional().describe('起始时间 RFC3339（含）'),
       until: z.string().max(64).optional().describe('结束时间 RFC3339（含）'),
       focus_idea_id: z.string().max(64).optional().describe('聚焦的 Idea ID：仅回放其前因后果链路'),
+      granularity: z.enum(['week', 'month']).optional().describe('按周或月分组'),
       milestones: z.boolean().optional().describe('仅保留核心里程碑，过滤日常编辑'),
       format: z.enum(['json', 'markdown']).optional().describe('输出格式')
     },
@@ -417,19 +418,22 @@ export const projectTools: ToolDefinition[] = [
         ...(from === undefined ? {} : { from }),
         ...(until === undefined ? {} : { to: until }),
         ...(args.focus_idea_id === undefined ? {} : { focusIdeaId: args.focus_idea_id }),
+        granularity: args.granularity,
         ...(args.milestones === undefined ? {} : { milestones: args.milestones })
       })
       if (args.format === 'markdown') {
-        return ok(
-          { project_id: report.projectId, node_count: report.nodeCount },
-          service.markdown(report)
-        )
+        const markdown = service.markdown(report)
+        return ok({ project_id: report.projectId, node_count: report.nodeCount, markdown }, markdown)
       }
       const structured: Record<string, unknown> = {
         project_id: report.projectId,
         project_name: report.projectName,
         generated_at: report.generatedAt,
         node_count: report.nodeCount,
+        from: report.from, until: report.to, granularity: args.granularity ?? 'week',
+        sections: report.sections.map(section => ({
+          key: section.key, label: section.label, at: section.at, node_ids: section.nodes.map(node => node.id)
+        })),
         nodes: report.nodes.map(provenanceNodeView),
         lineage: { roots: report.lineage.roots.map(lineageNodeView) }
       }
@@ -468,6 +472,17 @@ export const projectTools: ToolDefinition[] = [
         structured.graph = service.graph(projectId, target, args.depth === 2 ? 2 : 1)
       }
       return ok(structured)
+    }
+  }),
+  readTool({
+    name: 'project_task_suggestions',
+    title: '建议任务',
+    description: '查看指定项目或想法的下一步任务建议，不创建任务。',
+    inputSchema: { project_id: projectIdField, idea_id: z.string().min(1).max(64).optional() },
+    handler: (ctx, args) => {
+      const service = servicesOf(ctx).readiness
+      if (!service) throw missingService('readiness')
+      return ok({ items: service.suggestions(args.project_id, args.idea_id) })
     }
   }),
   readTool({

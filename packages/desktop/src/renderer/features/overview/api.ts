@@ -17,11 +17,19 @@ import type {
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 
+type OverviewProvenanceFilter = {
+  milestones: boolean
+  granularity: ProvenanceGranularity
+  focusIdeaId: string | null
+  from?: string
+  to?: string
+}
+
 export const overviewKeys = {
   snapshot: (projectId: string) => [...queryKeys.project(projectId).all, 'overview'] as const,
   provenance: (
     projectId: string,
-    filter: { milestones: boolean; granularity: ProvenanceGranularity; focusIdeaId: string | null }
+    filter: OverviewProvenanceFilter
   ) => [...queryKeys.project(projectId).all, 'provenance', filter] as const,
   context: (projectId: string, type: string, id: string, depth: 1 | 2) =>
     [...queryKeys.project(projectId).all, 'context', type, id, depth] as const
@@ -53,12 +61,14 @@ export const overviewApi = {
 
   provenance: (
     projectId: string,
-    filter: { milestones: boolean; granularity: ProvenanceGranularity; focusIdeaId: string | null }
+    filter: OverviewProvenanceFilter
   ): Promise<ProvenanceReport> =>
     ipc.invoke('project.provenance', {
       projectId,
       milestones: filter.milestones,
       granularity: filter.granularity,
+      ...(filter.from === undefined ? {} : { from: filter.from }),
+      ...(filter.to === undefined ? {} : { to: filter.to }),
       ...(filter.focusIdeaId === null ? {} : { focusIdeaId: filter.focusIdeaId })
     }),
 

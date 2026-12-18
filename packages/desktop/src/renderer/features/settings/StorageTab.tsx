@@ -1,3 +1,4 @@
+import { BackupPanel } from './BackupPanel'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -71,6 +72,7 @@ export function StorageTab(): JSX.Element {
           </Button>
         </div>
       </Card>
+      <BackupPanel />
       <Card>
         <div>
           <Button

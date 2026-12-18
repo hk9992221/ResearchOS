@@ -1,0 +1,14 @@
+.page { display: flex; flex-direction: column; gap: 12px; padding: 20px; height: 100%; min-height: 0; box-sizing: border-box; }
+.page h1, .page h2 { margin: 0; }
+.page h2 { font-size: var(--text-secondary-size); color: var(--text-secondary); padding-block: 8px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.controls input, .controls select, .page button { border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-primary); border-radius: 6px; padding: 6px 10px; }
+.controls input[aria-label] { min-width: 100px; }
+.controls input:first-child { flex: 1; }
+.page button { cursor: pointer; }
+.page button:disabled { opacity: .45; cursor: default; }
+.results { flex: 1; min-height: 100px; overflow-y: auto; }
+.list { padding: 0; margin: 0; list-style: none; }
+.hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
+.context { grid-column: 1/-1; display: grid; gap: 4px; padding: 8px; white-space: pre-wrap; }
+.context button { text-align: start; }

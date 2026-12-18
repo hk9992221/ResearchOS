@@ -1,0 +1,14 @@
+{
+  "home.noTasks": "暂无符合条件的待办",
+  "home.resultCount": "共 {count} 项",
+  "home.nothingRecent": "还没有最近打开的内容",
+  "home.nothingPending": "暂无待处理事项",
+  "home.nothingDue": "近期没有到期任务",
+  "home.filter": "筛选项目",
+  "home.inactive": "至少 {n} 天没有研究活动",
+  "home.anyProject": "全部项目",
+  "home.noProjects": "没有符合条件的项目",
+  "home.actions": "{name} 的项目操作",
+  "home.lastViewed": "上次查看",
+  "home.inactiveLabel": "最近没有研究活动的天数"
+}

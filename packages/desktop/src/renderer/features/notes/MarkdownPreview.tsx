@@ -6,6 +6,7 @@ import remarkMath from 'remark-math'
 
 import 'katex/dist/katex.min.css'
 
+import { numberedEquations } from './block-reference'
 import styles from './notes.module.css'
 
 export interface MarkdownPreviewProps {
@@ -120,7 +121,7 @@ export function MarkdownPreview({
         components={components}
         urlTransform={(url) => (url.startsWith('ros://') ? url : defaultUrlTransform(url))}
       >
-        {markdown}
+        {numberedEquations(markdown)}
       </ReactMarkdown>
     </div>
   )

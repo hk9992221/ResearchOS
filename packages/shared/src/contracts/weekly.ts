@@ -61,6 +61,9 @@ export interface WeeklyDigest {
     columnName: string
     isDone: boolean
     reason: string
+    state?: 'current' | 'period'
+    nextStep?: string
+    reviewDate?: string | null
   }>
   planned: Array<{
     type: string
@@ -71,6 +74,9 @@ export interface WeeklyDigest {
     deadline: string | null
     weekPlan: string | null
     origin: string
+    updatedAt?: string
+    blocked?: boolean
+    blockedReason?: string
   }>
 }
 
@@ -172,15 +178,30 @@ export interface WeeklyCheckState {
 }
 
 /** The `weekly_reports.meta` document, identical to the Go JSON shape. */
+export interface WeeklyPlanInput {
+  expectedUpdatedAt: string
+  expectedHash: string
+  targetWeek: string
+  carryOver: Array<{ taskId: string; expectedUpdatedAt: string }>
+  newTasks?: Array<{ clientId: string; title: string }>
+}
+export interface WeeklyPlanSnapshot {
+  targetWeek: string
+  items: Array<{ taskId: string; title: string; origin: string; originalWeek: string | null; applied: boolean; clientId?: string }>
+}
 export interface WeeklyReportMeta {
   generation?: WeeklyGenerationMeta
   coverage?: WeeklyCoverage
   checks?: WeeklyCheckState
   confirmed_hash?: string
+  plan?: WeeklyPlanSnapshot
   refs?: Array<{ type: string; id: string }>
 }
 
+export interface WeeklyPlanReviewItem { taskId:string; title:string; originalWeek:string | null; targetWeek:string; state:'planned'|'completed'|'blocked'|'carried'|'removed' }
+
 export interface WeeklyReportView {
+  planReview?: WeeklyPlanReviewItem[]
   reportId: string
   periodStart: string
   periodEnd: string
@@ -313,6 +334,7 @@ export interface WeeklyCommands {
       reportId: string
       ackFingerprints?: string[]
       ackNotes?: Record<string, string>
+      plan?: WeeklyPlanInput
     }
     res: WeeklyReportView
   }

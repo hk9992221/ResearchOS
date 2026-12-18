@@ -542,14 +542,19 @@ export const PLUGIN_RPC_INTERACTIVE_TIMEOUT_MS = 5 * 60_000
 export interface PluginRpcMethods {
   'projects.list': { params: { query?: string }; result: unknown }
   'projects.get': { params: { projectId: string }; result: unknown }
-  'notes.list': { params: { projectId: string; query?: string }; result: unknown }
+  'notes.list': { params: { projectId: string; query?: string; limit?: number; offset?: number }; result: unknown }
   'notes.get': { params: { projectId: string; noteId: string }; result: unknown }
   'notes.saveBody': {
     params: { projectId: string; noteId: string; markdown: string; baseHash: string }
     result: unknown
   }
-  'literature.list': { params: { projectId: string; query?: string }; result: unknown }
-  'ideas.list': { params: { projectId: string }; result: unknown }
+  'literature.list': { params: { projectId: string; query?: string; limit?: number; offset?: number }; result: unknown }
+  'literature.annotations': { params: { projectId: string; paperId: string }; result: import('./contracts/literature').PaperAnnotation[] }
+  'relations.page': {
+    params: { projectId: string; limit?: number; offset?: number }
+    result: { items: Array<{ srcType: string; srcId: string; dstType: string; dstId: string; relation: string }>; more: boolean }
+  }
+  'ideas.list': { params: { projectId: string; cursor?: string; limit?: number }; result: unknown }
   'ideas.create': { params: { projectId: string; title: string; description?: string }; result: unknown }
   'experiments.list': { params: { projectId: string }; result: unknown }
   'kanban.tasks.list': { params: { projectId: string }; result: unknown }
@@ -719,7 +724,7 @@ export interface PluginRpcMethods {
     result: { deleted: boolean }
   }
   'evidence.list': {
-    params: { projectId: string; ideaId?: string; direction?: 'support' | 'oppose' }
+    params: { projectId: string; ideaId?: string; direction?: 'support' | 'oppose'; cursor?: string; limit?: number }
     result: unknown
   }
   'evidence.create': {
@@ -772,6 +777,8 @@ export const PLUGIN_RPC_METHOD_NAMES = [
   'notes.get',
   'notes.saveBody',
   'literature.list',
+  'literature.annotations',
+  'relations.page',
   'ideas.list',
   'ideas.create',
   'experiments.list',

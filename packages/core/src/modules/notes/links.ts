@@ -5,7 +5,7 @@ import { loadNoteRow, readNoteFile } from './notefile'
 import { splitNoteFile } from './notefile'
 import { notFound, type NotesContext } from './support'
 
-const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[?#]page=(\d+)(?:&annotation=[\w%-]+)?)?/gu
+const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[?#]([^\s)>\]]+))?/gu
 const MARKDOWN_LINK = /\]\(\s*([^()\s]+?\.md)(?:#[^()\s]*)?\s*\)/gu
 
 interface LinkHit {
@@ -56,8 +56,9 @@ export function outboundLinks(ctx: NotesContext, noteId: string): OutboundLink[]
     const href = match[0]
     const type = match[1] ?? ''
     const targetId = match[2] ?? ''
-    const pageText = match[3]
-    const pageNo = pageText === undefined ? null : Number(pageText)
+    const pageText = new URLSearchParams(match[3] ?? '').get('page')
+    const page = Number(pageText)
+    const pageNo = Number.isSafeInteger(page) && page > 0 ? page : null
     hits.push({ position: match.index ?? 0, href, type, targetId, pageNo })
   }
   for (const match of body.matchAll(MARKDOWN_LINK)) {

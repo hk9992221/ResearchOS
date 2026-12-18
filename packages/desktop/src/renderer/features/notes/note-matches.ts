@@ -2,7 +2,9 @@ export interface NoteJump {
   query: string
   heading: string
   offset?: number
+  cursor?: number
   annotation?: string
+  block?: string
 }
 
 export interface TextHit { from: number; to: number }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import {
   autocompletion,
   type CompletionContext,
@@ -30,11 +30,22 @@ import {
   rosLinkMatches,
   type ReferenceCandidate
 } from './reference'
+import { createBlockReference, locateBlockReference } from './block-reference'
 import styles from './notes.module.css'
 
+export interface MarkdownEditorControls {
+  focus(): void
+  insert(text: string): boolean
+  selected(): { text: string; offset: number }
+  blockLink(noteId: string): string | null
+}
+
 export interface MarkdownEditorProps {
+  readonly controls?: MutableRefObject<MarkdownEditorControls | null>
+  readonly onLocationExpired?: () => void
   readonly jump?: NoteJump
   readonly onDismissJump?: () => void
+  readonly onCursor?: (head: number) => void
   readonly value: string
   readonly projectId: string
   readonly readOnly?: boolean
@@ -139,7 +150,10 @@ const referencePlugin = ViewPlugin.fromClass(
  */
 export function MarkdownEditor({
   jump,
+  controls,
+  onLocationExpired,
   onDismissJump,
+  onCursor,
   value,
   projectId,
   readOnly = false,
@@ -150,7 +164,14 @@ export function MarkdownEditor({
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const expiredRef = useRef(onLocationExpired)
+  expiredRef.current = onLocationExpired
   const [matches, setMatches] = useState<ReturnType<typeof noteMatches> | null>(null)
+  const [linkedHit, setLinkedHit] = useState(false)
+  const dismissRef = useRef(onDismissJump)
+  dismissRef.current = linkedHit || (jump?.query && matches) ? onDismissJump : undefined
+  const cursorRef = useRef(onCursor)
+  cursorRef.current = onCursor
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
   const onOpenReferenceRef = useRef(onOpenReference)
@@ -189,6 +210,14 @@ export function MarkdownEditor({
                 return true
               }
             },
+            {
+              key: 'Escape',
+              run: () => {
+                if (!dismissRef.current) return false
+                dismissRef.current()
+                return true
+              }
+            },
             ...defaultKeymap,
             ...historyKeymap
           ]),
@@ -210,8 +239,12 @@ export function MarkdownEditor({
             }
           }),
           EditorView.updateListener.of((update) => {
+            if ((update.selectionSet || update.docChanged) && !suppressRef.current) {
+              cursorRef.current?.(update.state.selection.main.head)
+            }
             if (!update.docChanged) return
             setMatches(null)
+            setLinkedHit(false)
             if (!suppressRef.current) onChangeRef.current(update.state.doc.toString())
           }),
           EditorView.theme({
@@ -230,7 +263,28 @@ export function MarkdownEditor({
       })
     })
     viewRef.current = view
+    if (controls) controls.current = {
+      focus() { view.focus() },
+      insert(text) {
+        if (readOnlyRef.current) return false
+        view.dispatch(view.state.replaceSelection(text))
+        view.focus()
+        return true
+      },
+      selected() {
+        const selection = view.state.selection.main
+        return { text: view.state.sliceDoc(selection.from, selection.to), offset: Array.from(view.state.sliceDoc(0, selection.from)).length }
+      },
+      blockLink(noteId) {
+        if (readOnlyRef.current) return null
+        const result = createBlockReference(view.state.doc.toString(), view.state.selection.main.head, noteId)
+        if (result.location.from === result.location.to) return null
+        if (result.insertion) view.dispatch({ changes: { from: result.insertion.from, insert: result.insertion.text } })
+        return result.href
+      }
+    }
     return () => {
+      if (controls) controls.current = null
       view.destroy()
       viewRef.current = null
     }
@@ -266,23 +320,47 @@ export function MarkdownEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    setLinkedHit(false)
     if (!jump) {
       setMatches(null)
-      view.dispatch({ effects: markHit.of(null) })
+      if (view.state.field(searchMark).size) {
+        view.dispatch({ selection: { anchor: view.state.selection.main.head }, effects: markHit.of(null) })
+      }
       return
     }
     const text = view.state.doc.toString()
+    if (jump.block) {
+      const location = locateBlockReference(text, jump.block)
+      if (location) {
+        setMatches(null)
+        setLinkedHit(true)
+        reveal(view, location)
+        view.focus()
+        return
+      }
+      expiredRef.current?.()
+      setLinkedHit(true)
+    }
     if (jump.annotation) {
       const link = rosLinkMatches(text).find(({ href }) => parseRosTarget(href)?.annotation === jump.annotation)
       if (link) {
         setMatches(null)
+        setLinkedHit(true)
         reveal(view, link)
+        view.focus()
         return
       }
+    }
+    if (!jump.query && !jump.heading && jump.cursor !== undefined && Number.isSafeInteger(jump.cursor)) {
+      setMatches(null)
+      reveal(view, undefined, Math.min(text.length, Math.max(0, jump.cursor)))
+      view.focus()
+      return
     }
     const result = noteMatches(text, jump.query, jump.offset, jump.heading)
     setMatches(result)
     reveal(view, result.at(result.index), result.anchor)
+    if (jump.query) view.focus()
   }, [jump, projectId])
 
   const step = (delta: number) => {
@@ -301,6 +379,11 @@ export function MarkdownEditor({
           <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_prev')} disabled={matches.hits.length < 2} onClick={() => step(-1)}>↑</Button>
           <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_next')} disabled={matches.hits.length < 2} onClick={() => step(1)}>↓</Button>
           <Button size="sm" variant="ghost" aria-label={t('pages.notes.match_close')} onClick={onDismissJump}>×</Button>
+        </div>
+      )}
+      {linkedHit && (
+        <div className={styles.matchBar}>
+          <Button size="sm" variant="ghost" onClick={onDismissJump}>{t('pages.notes.clear_highlight')}</Button>
         </div>
       )}
       <div ref={hostRef} className={styles.editor} data-testid="markdown-editor" />

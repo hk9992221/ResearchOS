@@ -11,6 +11,7 @@ import type {
 } from './context'
 import { NODE_FILE_SYSTEM, exportReport } from './export'
 import { generateDraft, generateForPeriod } from './generate'
+import { reviewPlan } from './plan'
 import { defaultPeriod } from './period'
 import { collectActivities, coverageOf, type DigestContext } from './digest'
 import {
@@ -82,6 +83,7 @@ export class WeeklyService {
       events: options.events,
       trash: options.trash,
       ai: options.ai,
+      kanban: options.kanban,
       logger: options.logger,
       fileSystem: options.fileSystem ?? NODE_FILE_SYSTEM,
       skills: options.skillRegistry ?? new SkillRegistry({
@@ -107,7 +109,8 @@ export class WeeklyService {
   }
 
   getReport(reportId: string): ReportView {
-    return toReportView(getReport(this.context, reportId))
+    const report = getReport(this.context, reportId)
+    return {...toReportView(report), planReview:reviewPlan(this.context,report)}
   }
 
   listReports(input: ListReportsInput = {}): ReportPageView {
@@ -295,7 +298,7 @@ export function toDigestView(digest: ActivityDigest): DigestView {
       title: task.title,
       columnName: task.columnName,
       isDone: task.isDone,
-      reason: task.reason
+      reason: task.reason, state:task.state, nextStep:task.nextStep, reviewDate:task.reviewDate
     })),
     planned: digest.planned.map((task) => ({
       type: task.ref.type,
@@ -305,7 +308,7 @@ export function toDigestView(digest: ActivityDigest): DigestView {
       isDone: task.isDone,
       deadline: task.deadline ?? null,
       weekPlan: task.weekPlan ?? null,
-      origin: task.origin
+      origin: task.origin, updatedAt:task.updatedAt, blocked:task.blocked, blockedReason:task.blockedReason
     }))
   }
 }

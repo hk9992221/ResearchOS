@@ -5,6 +5,50 @@
   min-width: 0;
 }
 
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-body-size);
+  font-weight: 600;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  background: var(--bg-hover);
+}
+
+.toggle span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toggle svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.toggle[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+
+.content[hidden] {
+  display: none;
+}
+
+.content iframe {
+  display: block;
+}
+
 .frame {
   width: 100%;
   border: 1px solid var(--border-default);

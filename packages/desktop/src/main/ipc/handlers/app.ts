@@ -116,10 +116,14 @@ const themeSetValidator: CommandValidator<{ mode: ThemeMode }> = {
   }
 }
 
-const flushValidator: CommandValidator<{ reason: FlushReason }> = {
+const flushValidator: CommandValidator<{ reason: FlushReason; requestId?: string; failed?: boolean }> = {
   parse: (input) => {
     if (typeof input !== 'object' || input === null || !('reason' in input)) throw new Error('reason is required')
     const reason = input.reason
+    if (reason === 'backup') {
+      if (!('requestId' in input) || typeof input.requestId !== 'string') throw Error('Missing request ID')
+      return { reason, requestId: input.requestId, failed: 'failed' in input && input.failed === true }
+    }
     if (reason !== 'close' && reason !== 'switch-workspace') throw new Error('reason must be close|switch-workspace')
     return { reason }
   }
@@ -215,7 +219,7 @@ export function registerAppHandlers(router: CommandRouter, deps: AppHandlerDeps)
 
   router.registerHandler('app.flush', flushValidator, async (request) => {
     await deps.flushAll?.()
-    const acknowledged = deps.flush.acknowledge()
+    const acknowledged = deps.flush.acknowledge(request.requestId, request.failed)
     return { flushed: acknowledged, at: new Date().toISOString() }
   })
 

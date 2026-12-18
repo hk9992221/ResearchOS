@@ -11,7 +11,7 @@ import { paperDisplay } from './model'
 import styles from './libraryTools.module.css'
 
 const BATCH_SIZE = 20
-type Fields = Record<keyof Citation, string>
+type Fields = Record<Exclude<keyof Citation, 'publishedDate'>, string>
 
 interface Draft {
   saved?: Citation

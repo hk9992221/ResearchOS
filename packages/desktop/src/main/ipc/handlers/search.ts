@@ -6,6 +6,8 @@ import type {
   SearchQueryRequest,
   SearchQueryResult
 } from '@researchos/shared'
+import { AppError, AppErrorCode } from '@researchos/shared'
+import { searchPreferences, updateSearchPreferences } from '@researchos/core/modules/search/preferences'
 
 import type { SearchEngine } from '@researchos/core/modules/search/engine'
 import type { IndexJob, Scope, SearchHit, SearchRequest } from '@researchos/core/modules/search/types'
@@ -13,7 +15,11 @@ import {
   searchCancelValidator,
   searchIndexStatusValidator,
   searchQueryValidator,
-  searchReindexValidator
+  searchReindexValidator,
+  searchPolicyGetValidator,
+  searchPolicySetValidator,
+  searchPreferencesGetValidator,
+  searchPreferencesUpdateValidator
 } from '@researchos/core/validation/search'
 
 import type { CommandRouter } from '../router'
@@ -46,7 +52,8 @@ function toIpcRequest(request: SearchQueryRequest): SearchRequest {
     limit: request.limit,
     offset: request.offset,
     includeDeleted: request.includeDeleted,
-    rerank
+    rerank,
+    strategy: request.strategy
   }
 }
 
@@ -85,6 +92,22 @@ function toIpcHit(hit: SearchHit): SearchHitView {
 
 /** Registers the four search IPC commands on the shared router. */
 export function registerSearchHandlers(router: CommandRouter, deps: SearchHandlerDeps): void {
+  const checkRoot = (root: string) => {
+    if (root !== deps.search.workspace.root) throw new AppError(AppErrorCode.Conflict, 'Workspace changed')
+  }
+  router.registerHandler('search.preferences.get', searchPreferencesGetValidator, ({ root }) => {
+    checkRoot(root)
+    return searchPreferences(deps.search)
+  })
+  router.registerHandler('search.preferences.update', searchPreferencesUpdateValidator, ({root, change}) => {
+    checkRoot(root)
+    return updateSearchPreferences(deps.search, change)
+  })
+  router.registerHandler('search.policy.get', searchPolicyGetValidator, () => ({ strategy: deps.search.strategy() }))
+  router.registerHandler('search.policy.set', searchPolicySetValidator, (request) => {
+    deps.search.setStrategy(request.strategy)
+    return { strategy: deps.search.strategy() }
+  })
   router.registerHandler('search.query', searchQueryValidator, async (request): Promise<SearchQueryResult> => {
     const response = await deps.search.query(toIpcRequest(request))
     return {

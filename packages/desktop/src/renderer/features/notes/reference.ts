@@ -13,6 +13,7 @@ import type { ChangeSpec } from '@codemirror/state'
 import type { ProjectPaper } from '@researchos/shared'
 
 import { ipc } from '../../lib/ipc'
+import { parsePaperLocation } from '../../lib/paper-location'
 import { notesApi } from './notes-api'
 
 export type ReferenceType = 'note' | 'paper' | 'idea' | 'experiment'
@@ -29,9 +30,15 @@ export interface RosTarget {
   /** Page hint from a query or fragment on a paper reference. */
   readonly page: number | null
   readonly annotation?: string
+  readonly query?: string
+  readonly offset?: number
+  readonly block?: string
+  readonly heading?: string
+  readonly textQuery?: string
+  readonly textOffset?: number
 }
 
-const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-fA-F-]{36})(?:[?#][^\s)>\]]*page=\d+(?:&annotation=[\w%-]+)?)?/g
+const ROS_LINK = /ros:\/\/([a-z_]+)\/([0-9a-fA-F-]{36})(?:[?#][^\s)>\]]+)?/g
 
 /** parseRosTarget reads a `ros://` URL, or null for anything else. */
 export function parseRosTarget(href: string): RosTarget | null {
@@ -39,11 +46,24 @@ export function parseRosTarget(href: string): RosTarget | null {
   if (match === null) return null
   const type = match[1] ?? ''
   const id = match[2] ?? ''
+  if (type === 'paper') {
+    const paper = parsePaperLocation(href)
+    if (paper) return { type, id, ...paper.location }
+  }
   const query = match[3] ?? ''
   const params = new URLSearchParams(query)
   const pageNo = Number(params.get('page'))
   const page = Number.isSafeInteger(pageNo) && pageNo > 0 ? pageNo : null
   const annotation = params.get('annotation')
+  if (type === 'note') {
+    const block = params.get('block') || undefined
+    const heading = params.get('heading') || undefined
+    const textQuery = params.get('q') || undefined
+    const rawOffset = params.get('offset')
+    const textOffset = rawOffset === null ? undefined : Number(rawOffset)
+    return { type, id, page, block, heading, textQuery,
+      textOffset: textOffset !== undefined && Number.isSafeInteger(textOffset) && textOffset >= 0 ? textOffset : undefined }
+  }
   return { type, id, page, ...(annotation && type === 'paper' ? { annotation } : {}) }
 }
 

@@ -27,8 +27,15 @@ export const CONFIRMATION_TOOLS = [
   'paper_folder_delete',
   'evidence_confirm',
   'report_confirm',
+  'report_generate',
   'column_delete',
-  'project_import_confirm'
+  'project_import_confirm',
+  'backup_save',
+  'backup_schedule',
+  'backup_restore',
+  'backup_disable',
+  'backup_list',
+  'search_policy_set'
 ] as const
 
 export type ConfirmationTool = (typeof CONFIRMATION_TOOLS)[number]
@@ -47,11 +54,14 @@ export type ConfirmationEffectMap = Partial<Record<ConfirmationTool, Confirmatio
 
 /** Effects supplied by domain modules. */
 export interface DomainConfirmationEffects {
+  backup?: ConfirmationEffect
+  searchPolicySet?: ConfirmationEffect
   projectDelete?: ConfirmationEffect
   paperSyncApply?: ConfirmationEffect
   paperFolderDelete?: ConfirmationEffect
   evidenceConfirm?: ConfirmationEffect
   reportConfirm?: ConfirmationEffect
+  reportGenerate?: ConfirmationEffect
   columnDelete?: ConfirmationEffect
   projectImportConfirm?: ConfirmationEffect
 }
@@ -146,10 +156,16 @@ export function createConfirmationEffects(
   domain: DomainConfirmationEffects = {}
 ): ConfirmationEffectMap {
   const effects: ConfirmationEffectMap = { trash_empty: trashEmpty }
+  if (domain.backup) {
+    effects.backup_save = effects.backup_list = effects.backup_schedule = domain.backup
+    effects.backup_restore = effects.backup_disable = domain.backup
+  }
+  if (domain.searchPolicySet) effects.search_policy_set = domain.searchPolicySet
   if (domain.projectDelete !== undefined) effects.project_delete = domain.projectDelete
   if (domain.paperSyncApply !== undefined) effects.paper_sync_apply = domain.paperSyncApply
   if (domain.paperFolderDelete !== undefined) effects.paper_folder_delete = domain.paperFolderDelete
   if (domain.evidenceConfirm !== undefined) effects.evidence_confirm = domain.evidenceConfirm
+  if (domain.reportGenerate) effects.report_generate = domain.reportGenerate
   if (domain.reportConfirm !== undefined) effects.report_confirm = domain.reportConfirm
   if (domain.columnDelete !== undefined) effects.column_delete = domain.columnDelete
   if (domain.projectImportConfirm !== undefined) {

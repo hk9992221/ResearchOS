@@ -82,10 +82,11 @@ export function CommandPalette({
     [scope, projectId, searchText]
   )
 
+  const workspace = useQuery({ queryKey: queryKeys.workspace.status(), queryFn: () => ipc.invoke('workspace.status') })
   const searchQuery = useQuery({
-    queryKey: queryKeys.search.query(request),
+    queryKey: [...queryKeys.search.query(request), workspace.data?.root],
     queryFn: () => ipc.invoke('search.query', request),
-    enabled: open && mode === 'search' && !commandMode && searchText !== ''
+    enabled: open && mode === 'search' && !commandMode && searchText !== '' && !!workspace.data?.root
   })
 
   const hits: readonly SearchHitView[] = useMemo(
@@ -122,7 +123,12 @@ export function CommandPalette({
   const runHit = (hit: SearchHitView): void => {
     const href = searchJumpHref(hit, searchText)
     onClose()
-    if (href !== undefined) navigate(href)
+    if (href !== undefined) navigate(href, { state: { searchQuery: searchText } })
+  }
+
+  const allResults = (): void => {
+    onClose()
+    navigate('/search', { state: { query: searchText, scope, projectId } })
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -196,6 +202,7 @@ export function CommandPalette({
               )}
               <option value="global">{t('shell.search.scope_global')}</option>
             </select>
+            {!commandMode && searchText !== '' && <button type="button" className={styles.scope} onClick={allResults}>{t('search.all_results')}</button>}
             {searchQuery.data !== undefined && (
               <span className={styles.optionHint}>
                 {t('shell.search.result_count', { count: searchQuery.data.total })}

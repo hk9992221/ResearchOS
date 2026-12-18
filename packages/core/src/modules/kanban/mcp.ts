@@ -112,6 +112,7 @@ export function taskView(task: KanbanTask): Record<string, unknown> {
     priority: task.priority,
     deadline: task.deadline,
     blocked: task.blocked,
+    blocked_info: task.blockedInfo,
     labels: task.labels,
     week_plan: task.weekPlan,
     sort_order: task.sortOrder,
@@ -132,6 +133,7 @@ export function taskSummaryView(task: TaskSummary): Record<string, unknown> {
     priority: task.priority,
     deadline: task.deadline,
     blocked: task.blocked,
+    blocked_info: task.blockedInfo,
     labels: task.labels,
     week_plan: task.weekPlan,
     subtask_done: task.subtaskDone,
@@ -221,7 +223,8 @@ const taskCreateSchema = z.strictObject({
   parent_id: z.string().optional(),
   priority: priority.optional(),
   deadline: z.string().optional(),
-  labels: z.array(z.string().min(1).max(32)).optional()
+  labels: z.array(z.string().min(1).max(32)).optional(),
+  week_plan: z.string().regex(/^\d{4}-W\d{2}$/).nullable().optional()
 })
 const taskUpdateSchema = z.strictObject({
   project_id: projectId,
@@ -232,6 +235,8 @@ const taskUpdateSchema = z.strictObject({
   priority: priority.optional(),
   deadline: z.string().optional(),
   blocked: z.boolean().optional(),
+  blocked_info: z.strictObject({ reason: z.string().max(2000).optional(), next_step: z.string().max(2000).optional(), review_date: z.string().nullable().optional() }).nullable().optional(),
+  week_plan: z.string().regex(/^\d{4}-W\d{2}$/).nullable().optional(),
   labels: z.array(z.string().min(1).max(32)).optional(),
   column_id: z.string().optional()
 })
@@ -351,7 +356,8 @@ export function createKanbanTools(deps: KanbanToolDeps): ToolDefinition[] {
           descriptionMd: input.description_md,
           priority: input.priority,
           deadline: input.deadline ?? null,
-          labels: input.labels
+          labels: input.labels,
+          weekPlan: input.week_plan
         })
         return ok({ task: taskView(task) })
       }
@@ -374,6 +380,12 @@ export function createKanbanTools(deps: KanbanToolDeps): ToolDefinition[] {
             priority: input.priority,
             deadline: input.deadline === undefined ? undefined : input.deadline === '' ? null : input.deadline,
             blocked: input.blocked,
+            blockedInfo: input.blocked_info === null ? null : input.blocked_info === undefined ? undefined : {
+              ...(input.blocked_info.reason === undefined ? {} : { reason: input.blocked_info.reason }),
+              ...(input.blocked_info.next_step === undefined ? {} : { nextStep: input.blocked_info.next_step }),
+              ...(input.blocked_info.review_date === undefined ? {} : { reviewDate: input.blocked_info.review_date })
+            },
+            weekPlan: input.week_plan,
             labels: input.labels,
             column: input.column_id
           }

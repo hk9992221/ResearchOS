@@ -16,6 +16,7 @@ export interface ToolbarProps {
   readonly onOpenSearch: () => void
   /** Project switcher slot, filled by the project module in a later wave. */
   readonly projectSwitcher?: ReactNode
+  readonly sessionAction?: ReactNode
 }
 
 const MODE_ICON: Record<string, IconName> = {
@@ -34,7 +35,8 @@ export function Toolbar({
   onToggleSidebar,
   onOpenPalette,
   onOpenSearch,
-  projectSwitcher
+  projectSwitcher,
+  sessionAction
 }: ToolbarProps): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
@@ -90,6 +92,7 @@ export function Toolbar({
       </div>
 
       <div className={styles.right}>
+        {sessionAction}
         <Button
           variant="ghost"
           size="sm"

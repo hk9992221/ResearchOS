@@ -6,6 +6,7 @@
   "pages.notes.history_empty": "No earlier versions",
   "pages.notes.match_next": "Next match",
   "pages.notes.match_prev": "Previous match",
+  "pages.notes.clear_highlight": "Clear highlight",
   "pages.notes.match_close": "Close search",
   "pages.notes.banner_problem": "The notes module reported a problem",
   "pages.notes.btn_accept_disk": "Use the file's content",

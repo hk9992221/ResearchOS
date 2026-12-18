@@ -506,7 +506,69 @@ export interface CompareRequest {
 
 /* --------------------------------------------------------------- commands */
 
+export interface Observation {
+  id: string
+  experimentId: string
+  title: string
+  status: RunStatus
+  version: string
+  params: Record<string, string>
+  versions: Array<{ id: string; at: string; status: 'manual' | 'confirmed' | 'pending' }>
+  snapshotId: string | null
+  git: { commit: string | null; dirty: boolean } | null
+  metrics: Array<{ metric: Metric; key: string; known: boolean }>
+}
+
+export interface StatisticsRequest {
+  projectId: string
+  experimentIds: string[]
+  versions: Record<string, string>
+  runVersions?: Record<string, string>
+  selected?: string[]
+  measure?: string
+  metricIndices?: Record<string, number>
+  reviewed?: boolean
+  repeatNote?: string
+}
+
+export interface StatisticGroup {
+  id: string
+  params: Record<string, string>
+  observations: Array<{ runId: string; index: number; value: number }>
+  n: number
+  mean: number
+  sd: number | null
+  min: number
+  max: number
+}
+
+export interface StatisticsReport {
+  runs: Observation[]
+  groups: StatisticGroup[]
+  excluded: Array<{ runId: string; reason: string }>
+}
+
+export interface SeriesRequest {
+  jobId?: string
+  projectId: string
+  runId: string
+  file: string
+  x?: string
+  y?: string
+  sha256?: string
+}
+
+export interface RunSeries {
+  columns: string[]
+  sha256: string
+  points: Array<[number, number, number]>
+  gaps: number
+}
+
 export interface ExperimentsCommands {
+  'experiments.statistics': { req: StatisticsRequest; res: StatisticsReport }
+  'experiments.series.cancel': { req: { jobId: string }; res: void }
+  'experiments.series': { req: SeriesRequest; res: RunSeries }
   'experiments.list': {
     req: { projectId: string; q?: string; includeDeleted?: boolean; limit?: number; offset?: number }
     res: ExperimentSummary[]

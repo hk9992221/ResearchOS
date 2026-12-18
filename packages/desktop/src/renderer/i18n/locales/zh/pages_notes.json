@@ -6,6 +6,7 @@
   "pages.notes.history_empty": "暂无历史版本",
   "pages.notes.match_next": "下一处匹配",
   "pages.notes.match_prev": "上一处匹配",
+  "pages.notes.clear_highlight": "清除高亮",
   "pages.notes.match_close": "关闭搜索",
   "pages.notes.banner_problem": "笔记模块报告了问题",
   "pages.notes.btn_accept_disk": "采纳磁盘",

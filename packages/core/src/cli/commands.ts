@@ -20,10 +20,16 @@ export function toolName(parts: string[]): string {
 export const overview = [
   'researchos status | tools [分组] | <分组> --help | <命令> --help',
   'researchos project list --limit 10 --fields id,name --json',
+  'researchos dashboard tasks --group upcoming --json',
+  'researchos project resume --project ID --json',
+  'researchos search --scope global --query "Transformer" --json',
+  'researchos tools --schemas --json',
+  'researchos backup status --json',
   'researchos paper search "Transformer" --project ID',
   'researchos folder tree --project ID',
   'researchos paper bibtex --project ID --ids ID1 ID2 --out refs.bib',
   'researchos call TOOL --args JSON | --input 文件或 -',
+  'researchos writing --help',
   '用 --port 选择本地 MCP 端口。--key 指定写入幂等键，重试时复用。'
 ].join('\n')
 
@@ -108,13 +114,24 @@ export function parseFlags(argv: string[]): Flags {
 }
 
 function typed(prop: Schema, value: string | undefined, name: string): unknown {
+  if (prop.anyOf) {
+    const variants = prop.anyOf
+    if (value === 'null' && variants.some(v => v.type === 'null')) return null
+    const choices = variants.filter(v => v.type !== 'null')
+    if (choices.length === 1) return typed(choices[0]!, value, name)
+    if (variants.some(v => v.type === 'boolean') && (value === undefined || value === 'true' || value === 'false')) {
+      return typed({ type: 'boolean' }, value, name)
+    }
+    if (value && /^[\[{]/.test(value.trim()) && variants.some(v => v.type === 'object' || v.type === 'array')) {
+      return JSON.parse(value)
+    }
+  }
   if (prop.type === 'boolean') {
     if (value === undefined || value === 'true') return true
     if (value === 'false') return false
     throw new CliError('--' + name + ' 需要 true 或 false')
   }
   if (value === undefined) throw new CliError('--' + name + ' 需要参数')
-  if (value === 'null' && prop.anyOf?.some((item) => item.type === 'null')) return null
   if (prop.type === 'integer' || prop.type === 'number') {
     const n = Number(value)
     if (!value.trim() || !Number.isFinite(n) || (prop.type === 'integer' && !Number.isSafeInteger(n))) {
@@ -128,10 +145,11 @@ function typed(prop: Schema, value: string | undefined, name: string): unknown {
 
 export function argumentsFor(tool: Tool, flags: Flags): Data {
   const { options, parts } = flags
+  const backup = tool.name.startsWith('backup_')
   const props = tool.inputSchema.properties
   const args: Data = Object.create(null)
   const add = (key: string, value: unknown) => {
-    if (!Object.hasOwn(props, key)) throw new CliError('不支持参数 ' + key)
+    if (!Object.hasOwn(props, key)) throw new CliError(backup ? '备份输入包含未知参数' : '不支持参数 ' + key)
     if (Object.hasOwn(args, key)) throw new CliError('重复参数 ' + key)
     args[key] = value
   }
@@ -142,20 +160,30 @@ export function argumentsFor(tool: Tool, flags: Flags): Data {
     const value = values[0]
     if (name === 'args' || name === 'input') {
       if (!value) throw new CliError('缺少 JSON 输入')
+      if (name === 'args' && backup) throw new CliError('备份参数请使用 --input - 或本地文件')
       const text = name === 'input' ? readFileSync(value === '-' ? 0 : value, 'utf8') : value
-      const data: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))
+      let data: unknown
+      try { data = JSON.parse(text.replace(/^\uFEFF/, '')) }
+      catch { throw new CliError('输入不是有效的 JSON 对象') }
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CliError('参数需要 JSON 对象')
       for (const [key, entry] of Object.entries(data)) add(key, entry)
     } else if (name === 'file' && tool.name === 'paper_import_bibliography') {
       if (!value) throw new CliError('--file 需要书目文件路径')
       add('text', readFileSync(value === '-' ? 0 : value, 'utf8'))
-    } else if (name === 'ids') {
+    } else if (name === 'ids' && props.paper_ids) {
+      if (value?.trim().startsWith('[') && values.length === 1) {
+        add('paper_ids', JSON.parse(value))
+        continue
+      }
       const ids = values.flatMap((id) => id.split(',')).map((id) => id.trim())
       if (!ids.length || !ids.every(Boolean)) throw new CliError('--ids 需要文献 ID')
       add('paper_ids', ids)
     } else if (name === 'unfiled' && !values.length) add('folder_id', null)
     else if (name === 'all' && bib && !values.length) continue
     else {
+      if (backup && (name === 'recovery' || name === 'remote')) {
+        throw new CliError('请用 --input - 提供备份连接信息，避免密钥出现在命令行')
+      }
       const key = Object.keys(aliases).find((field) => aliases[field] === name && Object.hasOwn(props, field))
         ?? name.replaceAll('-', '_')
       if (!Object.hasOwn(props, key) || name === 'all') throw new CliError('不支持参数 --' + name)

@@ -1,4 +1,7 @@
 {
+  "pages.kanban.blocked_reason": "Blocked reason",
+  "pages.kanban.blocked_next": "Next step",
+  "pages.kanban.blocked_review": "Review date",
   "pages.kanban.archive_empty_reason": "Archived tasks leave the board but stay in the project.",
   "pages.kanban.archive_empty_title": "No archived tasks",
   "pages.kanban.archive_switch": "Archive",

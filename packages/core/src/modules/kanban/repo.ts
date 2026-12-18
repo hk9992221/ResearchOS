@@ -18,11 +18,11 @@ export type SqlValue = string | number | null
 export type SqlFragment = { where: string[]; args: SqlValue[] }
 
 export const TASK_COLUMNS =
-  'id, title, "column", parent_task_id, description_md, priority, deadline, blocked, labels, ' +
+  'id, title, "column", parent_task_id, description_md, priority, deadline, blocked, blocked_info, labels, ' +
   'week_plan, sort_order, completed_at, archived_at, deleted_at, created_at, updated_at'
 
 const SUMMARY_COLUMNS =
-  't.id, t.title, t."column", t.parent_task_id, t.priority, t.deadline, t.blocked, t.labels, ' +
+  't.id, t.title, t."column", t.parent_task_id, t.priority, t.deadline, t.blocked, t.blocked_info, t.labels, ' +
   't.week_plan, t.sort_order, t.completed_at, t.archived_at, t.updated_at, ' +
   '(SELECT count(*) FROM tasks s WHERE s.parent_task_id = t.id AND s.deleted_at IS NULL) AS subtask_total, ' +
   '(SELECT count(*) FROM tasks s WHERE s.parent_task_id = t.id AND s.deleted_at IS NULL ' +
@@ -30,6 +30,10 @@ const SUMMARY_COLUMNS =
   '(SELECT count(*) FROM task_checklist_items c WHERE c.task_id = t.id) AS checklist_total, ' +
   '(SELECT count(*) FROM task_checklist_items c WHERE c.task_id = t.id AND c.done = 1) AS checklist_done, ' +
   '(SELECT count(*) FROM entity_relations r WHERE r.src_type = ? AND r.src_id = t.id) AS link_count'
+
+export function decodeBlockInfo(raw: string): {reason?: string; nextStep?: string; reviewDate?: string | null} {
+  try { return JSON.parse(raw) ?? {} } catch { return {} }
+}
 
 export function normalizePriority(value: string | null | undefined): TaskPriority {
   if (value === 'high' || value === 'medium' || value === 'low') return value
@@ -46,6 +50,7 @@ export function mapTask(row: TaskRow): KanbanTask {
     priority: normalizePriority(row.priority),
     deadline: row.deadline,
     blocked: row.blocked !== 0,
+    blockedInfo: row.blocked !== 0 && row.blocked_info ? decodeBlockInfo(row.blocked_info) : undefined,
     labels: decodeLabels(row.labels),
     weekPlan: row.week_plan,
     sortOrder: row.sort_order,
@@ -66,6 +71,7 @@ export function mapSummary(row: SummaryRow): TaskSummary {
     priority: normalizePriority(row.priority),
     deadline: row.deadline,
     blocked: row.blocked !== 0,
+    blockedInfo: row.blocked !== 0 && row.blocked_info ? decodeBlockInfo(row.blocked_info) : undefined,
     labels: decodeLabels(row.labels),
     weekPlan: row.week_plan,
     sortOrder: row.sort_order,
@@ -492,4 +498,3 @@ export function liveLabelRows(db: Db): string[] {
     .all() as Array<{ labels: string }>
   return rows.map((row) => row.labels)
 }
-

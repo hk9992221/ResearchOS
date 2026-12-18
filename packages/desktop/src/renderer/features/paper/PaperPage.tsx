@@ -36,6 +36,7 @@ import { routeHref } from '../../routes'
 import { NoteHistory } from '../notes/NoteHistory'
 import { paperApi } from './api'
 import { paperDisplay } from '../literature/model'
+import { useMatrixNavigation } from '../literature/matrix/navigation'
 import { useBodyEditor } from '../notes/useBodyEditor'
 import styles from './paper.module.css'
 
@@ -166,6 +167,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
 }): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
+  const matrix = useMatrixNavigation(resolvedProjectId)
   const queryClient = useQueryClient()
 
   const paperQuery = useQuery({
@@ -315,6 +317,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
 
   const paper = paperQuery.data
   const display = paperDisplay(paper)
+  const abstract = paper.metadata?.['abstractNote']
   const citation = [display.authors, display.year === null ? '' : String(display.year), display.venue]
     .filter((part) => part !== '')
     .join(' · ')
@@ -330,17 +333,18 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
             <Button
               variant="secondary"
               onClick={() => {
+                if (matrix.back) return matrix.back()
                 const href = routeHref('literature', { projectId: resolvedProjectId })
                 if (href !== undefined) navigate(href)
               }}
             >
-              {t('pages.paper.btn_back')}
+              {t(matrix.back ? 'matrix.back' : 'pages.paper.btn_back')}
             </Button>
             <Button
               variant="primary"
               disabled={paper.fileState === 'missing' || pdfHref === undefined}
               onClick={() => {
-                if (pdfHref !== undefined) navigate(pdfHref)
+                if (pdfHref !== undefined) navigate(pdfHref, { state: matrix.state })
               }}
             >
               {t('pages.paper.btn_open_pdf')}
@@ -381,6 +385,11 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
 
       <div className={styles.columns}>
         <div className={styles.stack}>
+          {matrix.back && typeof abstract === 'string' && abstract.trim() && (
+            <Card title={t('matrix.source.abstract')} collapsible>
+              <p>{abstract}</p>
+            </Card>
+          )}
           <Card
             title={t('pages.paper.card_note')}
             actions={
@@ -470,6 +479,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
                   className={`${styles.textarea} ${styles.bodyTextarea}`}
                   aria-label={t('pages.paper.field_body')}
                   value={editor.text}
+                  onSelect={(event) => editor.rememberCursor(event.currentTarget.selectionEnd)}
                   disabled={readonly || !editor.ready}
                   onChange={(event) => editor.change(event.target.value)}
                 />

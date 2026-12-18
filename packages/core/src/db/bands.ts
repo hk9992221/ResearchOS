@@ -114,6 +114,13 @@ export const MIGRATION_SOURCES: Readonly<Record<MigrationKind, readonly Migratio
       band: "rewrite",
       sql: "-- ============================================================\n-- Rewrite addition (0510, global.db) — MCP confirmation approval note.\n-- SPEC-11 §11.3: important judgments keep a change explanation. The desktop\n-- approval path stores the operator's note on the row; MCP clients never set it.\n-- Version 0510 is free above the rewrite band's 0500 and has no Go counterpart;\n-- existing rows receive the empty-string default without being rewritten.\n-- ============================================================\n\nALTER TABLE mcp_confirmation ADD COLUMN note TEXT NOT NULL DEFAULT '';"
     },
+    {
+      version: 511,
+      name: "search_lifecycle",
+      checksum: "60228c3969b76cc673e8d05be122ca37a3df106f9789459429045121c87c39ee",
+      band: "rewrite",
+      sql: "ALTER TABLE paper_index_dirty ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;\nCREATE TABLE search_pending (entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, PRIMARY KEY(entity_type, entity_id));\nINSERT OR IGNORE INTO search_pending SELECT 'paper', id FROM papers;\nINSERT OR IGNORE INTO search_pending SELECT entity_type, entity_id FROM paper_index_docs WHERE entity_type = 'paper';\nCREATE TRIGGER search_papers_insert AFTER INSERT ON papers BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('paper', NEW.id);\nEND;\nCREATE TRIGGER search_papers_update AFTER UPDATE ON papers BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('paper', NEW.id);\nEND;\nCREATE TRIGGER search_papers_delete AFTER DELETE ON papers BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('paper', OLD.id);\nEND;\n"
+    },
   ],
   project: [
     {
@@ -221,10 +228,38 @@ export const MIGRATION_SOURCES: Readonly<Record<MigrationKind, readonly Migratio
       band: "rewrite",
       sql: "CREATE TABLE paper_library (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  reading_status TEXT NOT NULL DEFAULT 'unread'\n    CHECK (reading_status IN ('unread','reading','read','studied')),\n  tags TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags)),\n  metadata TEXT CHECK (metadata IS NULL OR json_valid(metadata)),\n  PRIMARY KEY (project_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\n\nCREATE TABLE paper_versions (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  primary_id TEXT NOT NULL CHECK (primary_id <> paper_id),\n  PRIMARY KEY (project_id, paper_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE,\n  FOREIGN KEY (project_id, primary_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_paper_versions_primary ON paper_versions(primary_id);\n\nCREATE TABLE smart_folders (\n  id TEXT NOT NULL PRIMARY KEY,\n  name TEXT NOT NULL,\n  name_key TEXT NOT NULL UNIQUE,\n  folder_id TEXT REFERENCES paper_folders(id) ON DELETE CASCADE,\n  filters TEXT NOT NULL CHECK (json_valid(filters))\n);\n"
     },
+    {
+      version: 504,
+      name: "literature_matrix",
+      checksum: "171c8b6780eaa3b4609451a0382d34447f614e84b0605669cb298a794ae0e123",
+      band: "rewrite",
+      sql: "CREATE TABLE literature_matrix_columns (\n  id TEXT NOT NULL PRIMARY KEY,\n  name TEXT NOT NULL,\n  instruction TEXT NOT NULL,\n  position INTEGER NOT NULL\n);\n\nCREATE TABLE literature_matrix_cells (\n  project_id TEXT NOT NULL,\n  paper_id TEXT NOT NULL,\n  column_id TEXT NOT NULL REFERENCES literature_matrix_columns(id) ON DELETE CASCADE,\n  content TEXT NOT NULL CHECK (json_valid(content)),\n  PRIMARY KEY (project_id, paper_id, column_id),\n  FOREIGN KEY (project_id, paper_id) REFERENCES project_papers(project_id, paper_id)\n    ON UPDATE CASCADE ON DELETE CASCADE\n);\nCREATE INDEX idx_matrix_column ON literature_matrix_cells(column_id);\n"
+    },
+    {
+      version: 506,
+      name: "idea_verification",
+      checksum: "dbc66d410dd24f551d24bcdb0dcb9fe1e553796b7f13d20ef8fa48e487481395",
+      band: "rewrite",
+      sql: "ALTER TABLE ideas ADD COLUMN verification_plan TEXT NOT NULL DEFAULT '{}';"
+    },
+    {
+      version: 507,
+      name: "task_blocked_info",
+      checksum: "448db1f90b842d8c4d904a53094efa00ee77aa2206724cbd008d948bea29fbb9",
+      band: "rewrite",
+      sql: "ALTER TABLE tasks ADD COLUMN blocked_info TEXT NOT NULL DEFAULT '{}';\nCREATE TABLE weekly_plan_applications (\n  report_id TEXT NOT NULL,\n  version TEXT NOT NULL,\n  request TEXT NOT NULL,\n  result TEXT NOT NULL,\n  PRIMARY KEY(report_id, version)\n);"
+    },
+    {
+      version: 511,
+      name: "search_lifecycle",
+      checksum: "12c30a16e476aa5b5d363901964518b5a33b840b4eb1af189c55a5bddffa03e4",
+      band: "rewrite",
+      sql: "ALTER TABLE index_dirty ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;\nCREATE TABLE search_pending (entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, PRIMARY KEY(entity_type, entity_id));\nINSERT OR IGNORE INTO search_pending SELECT 'note', id FROM notes;\nCREATE TRIGGER search_notes_insert AFTER INSERT ON notes BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('note', NEW.id);\n  INSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records WHERE note_id = NEW.id;\nEND;\nCREATE TRIGGER search_notes_update AFTER UPDATE ON notes BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('note', NEW.id);\n  INSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records WHERE note_id = NEW.id;\nEND;\nCREATE TRIGGER search_notes_delete AFTER DELETE ON notes BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('note', OLD.id);\n  INSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records WHERE note_id = OLD.id;\nEND;\nINSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records;\nCREATE TRIGGER search_db_records_insert AFTER INSERT ON db_records BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('db_record', NEW.id);\nEND;\nCREATE TRIGGER search_db_records_update AFTER UPDATE ON db_records BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('db_record', NEW.id);\nEND;\nCREATE TRIGGER search_db_records_delete AFTER DELETE ON db_records BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('db_record', OLD.id);\nEND;\nINSERT OR IGNORE INTO search_pending SELECT 'idea', id FROM ideas;\nCREATE TRIGGER search_ideas_insert AFTER INSERT ON ideas BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('idea', NEW.id);\nEND;\nCREATE TRIGGER search_ideas_update AFTER UPDATE ON ideas BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('idea', NEW.id);\nEND;\nCREATE TRIGGER search_ideas_delete AFTER DELETE ON ideas BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('idea', OLD.id);\nEND;\nINSERT OR IGNORE INTO search_pending SELECT 'experiment', id FROM experiments;\nCREATE TRIGGER search_experiments_insert AFTER INSERT ON experiments BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('experiment', NEW.id);\nEND;\nCREATE TRIGGER search_experiments_update AFTER UPDATE ON experiments BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('experiment', NEW.id);\nEND;\nCREATE TRIGGER search_experiments_delete AFTER DELETE ON experiments BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('experiment', OLD.id);\nEND;\nCREATE TRIGGER search_fields_insert AFTER INSERT ON db_fields BEGIN\n  INSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records WHERE database_id = NEW.database_id;\nEND;\nCREATE TRIGGER search_snapshots_insert AFTER INSERT ON snapshots WHEN NEW.target_type = 'experiment' BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('experiment', NEW.target_id);\nEND;\nCREATE TRIGGER search_fields_update AFTER UPDATE ON db_fields BEGIN\n  INSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records WHERE database_id = NEW.database_id;\nEND;\nCREATE TRIGGER search_snapshots_update AFTER UPDATE ON snapshots WHEN NEW.target_type = 'experiment' BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('experiment', NEW.target_id);\nEND;\nCREATE TRIGGER search_fields_delete AFTER DELETE ON db_fields BEGIN\n  INSERT OR IGNORE INTO search_pending SELECT 'db_record', id FROM db_records WHERE database_id = OLD.database_id;\nEND;\nCREATE TRIGGER search_snapshots_delete AFTER DELETE ON snapshots WHEN OLD.target_type = 'experiment' BEGIN\n  INSERT OR IGNORE INTO search_pending VALUES ('experiment', OLD.target_id);\nEND;\nINSERT OR IGNORE INTO search_pending SELECT entity_type, entity_id FROM index_docs WHERE entity_type IN ('note','db_record','idea','experiment');\n"
+    },
   ],
 }
 
 export const TARGET_VERSIONS: Readonly<Record<MigrationKind, number>> = {
-  global: 510,
-  project: 503,
+  global: 511,
+  project: 511,
 }

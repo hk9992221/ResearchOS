@@ -153,6 +153,8 @@ const METHOD_DEFINITIONS: Readonly<Record<PluginRpcMethod, MethodDefinition>> = 
   'records.update': { scope: 'notes.write', summary: 'update a database record', write: true },
   'records.delete': { scope: 'notes.write', summary: 'delete a database record', write: true },
   'literature.list': { scope: 'literature.read', summary: 'list papers', write: false },
+  'literature.annotations': { scope: 'literature.read', summary: 'list project paper annotations', write: false },
+  'relations.page': { scope: 'relations.read', summary: 'read a page of project relations', write: false },
   'literature.get': { scope: 'literature.read', summary: 'read a paper', write: false },
   'ideas.list': { scope: 'ideas.read', summary: 'list ideas', write: false },
   'ideas.get': { scope: 'ideas.read', summary: 'read an idea', write: false },

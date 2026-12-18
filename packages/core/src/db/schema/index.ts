@@ -56,6 +56,7 @@ import { vTrash } from './project/views'
 import { paperAnnotations } from './project/annotations'
 import { noteVersions } from './project/note-versions'
 import { paperFolders, paperFolderItems } from './project/paper-folders'
+import { matrixColumns, matrixCells } from './project/matrix'
 import { paperLibrary, paperVersions, smartFolders } from './project/library'
 
 /** Every regular table in global.db, in migration order. */
@@ -119,7 +120,9 @@ export const PROJECT_TABLES: readonly SQLiteTable[] = [
   paperFolderItems,
   paperLibrary,
   paperVersions,
-  smartFolders
+  smartFolders,
+  matrixColumns,
+  matrixCells
 ]
 
 /** FTS5 virtual tables have no Drizzle builder; this is their checked shape. */

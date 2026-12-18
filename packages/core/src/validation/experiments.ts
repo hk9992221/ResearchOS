@@ -173,6 +173,26 @@ export const metricsExtractSchema = z
 
 export const gitInfoSchema = metricsExtractSchema
 
+export const statisticsSchema = z.object({
+  projectId: z.string().min(1),
+  experimentIds: z.array(z.string().min(1)).min(1).max(50),
+  versions: z.record(z.string(), z.string().min(1)),
+  runVersions: z.record(z.string(), z.string().min(1)).optional(),
+  selected: z.array(z.string().min(1)).optional(),
+  measure: z.string().optional(),
+  metricIndices: z.record(z.string(), z.number().int().nonnegative()).optional(),
+  reviewed: z.boolean().optional(),
+  repeatNote: z.string().max(500).optional()
+}).strict()
+
+export const cancelSeriesSchema = z.strictObject({ jobId: z.string().uuid() })
+export const seriesSchema = z.object({
+  jobId: z.string().uuid().optional(),
+  projectId: z.string().min(1), runId: z.string().min(1),
+  file: z.string().min(1), x: z.string().optional(), y: z.string().optional(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional()
+}).strict()
+
 export const compareSchema = z
   .object({
     projectId: z.string().min(1),

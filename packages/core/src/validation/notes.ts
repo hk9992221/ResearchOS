@@ -53,6 +53,14 @@ export const fieldPatchSchema = z
   })
   .strict()
 
+const localDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u)
+  .refine(value => { const date = new Date(value + 'T00:00:00Z'); return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value })
+export const lectureSchema = z.strictObject({
+  course: z.string().trim().min(1).max(200), session: z.string().trim().min(1).max(80), date: localDate,
+  topic: z.string().trim().max(200), handoutPaperId: idSchema.optional(), reviewed: z.boolean()
+})
+const lectureFilterSchema = z.strictObject({ course: z.string().max(200).optional(), date: localDate.optional(), reviewed: z.boolean().optional() })
+
 export const noteListSchema = z
   .object({
     projectId: projectIdSchema,
@@ -60,6 +68,7 @@ export const noteListSchema = z
     q: z.string().max(500).optional(),
     tags: z.array(z.string().min(1)).max(50).optional(),
     includeDeleted: z.boolean().optional(),
+    lecture: lectureFilterSchema.optional(),
     limit: z.number().int().min(1).max(500).optional(),
     offset: z.number().int().min(0).optional()
   })
@@ -79,7 +88,8 @@ export const noteCreateSchema = z
     description: z.string().max(2000).optional(),
     bodyMd: z.string().max(5 * 1024 * 1024).optional(),
     tags: z.array(z.string().min(1)).max(50).optional(),
-    paperId: z.string().min(1).max(64).nullable().optional()
+    paperId: z.string().min(1).max(64).nullable().optional(),
+    lecture: lectureSchema.optional()
   })
   .strict()
 
@@ -90,7 +100,8 @@ export const noteUpdateMetaSchema = z
     patch: z
       .object({
         title: z.string().min(1).max(200).optional(),
-        description: z.string().max(4000).optional()
+        description: z.string().max(4000).optional(),
+        lecture: lectureSchema.optional()
       })
       .strict(),
     expectedUpdatedAt: z.string().min(1).optional()
@@ -223,6 +234,7 @@ export const recordListSchema = z
       .max(20)
       .optional(),
     includeDeleted: z.boolean().optional(),
+    lecture: lectureFilterSchema.optional(),
     limit: z.number().int().min(1).max(500).optional(),
     offset: z.number().int().min(0).optional()
   })

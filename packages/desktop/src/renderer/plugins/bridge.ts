@@ -65,7 +65,8 @@ export function parseFrameMessage(value: unknown): FrameMessage {
     throw new TypeError('plugin request id is invalid')
   }
   const method = message['method']
-  if (!isPluginRpcMethod(method)) {
+  // These two methods are handled by the mounted reader, never by the main process.
+  if (method !== 'reader.current' && method !== 'reader.open' && !isPluginRpcMethod(method)) {
     throw new TypeError(`unknown plugin RPC method: ${String(method)}`)
   }
   const params = message['params']
@@ -191,9 +192,9 @@ export function createPluginFrameBridge(options: PluginFrameBridgeOptions): Plug
           options.onResize?.(message.width, message.height)
           return
         }
-        void answerFrameRequest(message, options.invoke).then(({ response, error }) => {
-          if (error !== undefined) options.onError?.(error)
-          if (channel !== undefined) channel.port1.postMessage(response)
+        // An RPC denial is a normal response. Only transport failures break the panel.
+        void answerFrameRequest(message, options.invoke).then(({ response }) => {
+          if (channel === created) created.port1.postMessage(response)
         })
       }
       const theme =

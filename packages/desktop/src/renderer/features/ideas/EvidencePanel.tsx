@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
@@ -8,6 +8,7 @@ import remarkMath from 'remark-math'
 
 import type {
   EvidenceDirection,
+  EvidenceResultSelection,
   EvidenceView,
   IdeaDetail
 } from '@researchos/shared'
@@ -51,6 +52,25 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const evidenceRun = params.get('evidenceRun')
+  const snapshotId = params.get('evidenceSnapshot')
+  const sourceVersion = params.get('evidenceVersion')
+  const result: EvidenceResultSelection | undefined = snapshotId && sourceVersion ? {
+    snapshotId, sourceVersion, metricKey: params.get('evidenceMetric') ?? undefined,
+    value: params.has('evidenceValue') ? Number(params.get('evidenceValue')) : undefined,
+    unit: params.get('evidenceUnit') ?? undefined,
+    metricIndex: params.has('evidenceIndex') ? Number(params.get('evidenceIndex')) : undefined
+  } : undefined
+  const closeCreate = (): void => {
+    setCreateOpen(false)
+    if (evidenceRun !== null) {
+      const next = new URLSearchParams(params)
+      for (const key of ['evidenceRun','evidenceSnapshot','evidenceMetric','evidenceValue','evidenceUnit','evidenceVersion','evidenceContext','evidenceIndex']) next.delete(key)
+      next.set('view', 'evidence')
+      setParams(next, {replace:true})
+    }
+  }
   const [extractOpen, setExtractOpen] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -107,11 +127,11 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
     ])
   }
 
-  const confirmDraft = async (draft: EvidenceView): Promise<void> => {
+  const confirmDraft = async (draft: EvidenceView, direction?: EvidenceDirection): Promise<void> => {
     setPendingId(draft.id)
     setActionError(null)
     try {
-      await ideasApi.evidence.confirm(projectId, draft.id)
+      await ideasApi.evidence.confirm(projectId, draft.id, direction)
       await refresh()
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : t('pages.ideas.toast_evidence_fail'))
@@ -211,6 +231,9 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
           {t(item.direction === 'support' ? 'pages.ideas.direction_support' : 'pages.ideas.direction_oppose')}
         </Badge>
         {sourceLink(item)}
+        {!!item.provenance?.condition && <Badge tone="info">{String(item.provenance.condition)}</Badge>}
+        {!!item.provenance?.comparison && <Badge tone="info">{t('pages.ideas.manual_comparison')} · {String((item.provenance.comparison as {basis?:string}).basis ?? '')}</Badge>}
+        {item.sourceChanged && <Badge tone="warning">{t('pages.ideas.source_changed')}</Badge>}
         {item.aiGenerated && <Badge tone="info">{t('pages.ideas.ai_marker')}</Badge>}
         <span className={styles.muted}>{formatTime(item.createdAt)}</span>
       </header>
@@ -269,7 +292,7 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
             <article key={draft.id} className={styles.evidenceCard} data-focused={draft.id === focusId}
               ref={draft.id === focusId ? focusRef : undefined}>
               <header className={styles.evidenceHead}>
-                <Badge tone="info">{t('pages.ideas.draft_marker')}</Badge>
+                <Badge tone="info">{t(draft.aiGenerated ? 'pages.ideas.draft_marker' : 'pages.ideas.pending_material')}</Badge>
                 {sourceLink(draft)}
               </header>
               <div className={styles.markdownBody}>
@@ -282,10 +305,11 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
                   variant="primary"
                   size="sm"
                   disabled={archived || pendingId === draft.id}
-                  onClick={() => void confirmDraft(draft)}
+                  onClick={() => void confirmDraft(draft, draft.aiGenerated ? undefined : 'support')}
                 >
-                  {t('pages.ideas.evidence_accept')}
+                  {t(draft.aiGenerated ? 'pages.ideas.evidence_accept' : 'pages.ideas.direction_support')}
                 </Button>
+                {!draft.aiGenerated && <Button size="sm" disabled={archived || pendingId === draft.id} onClick={() => void confirmDraft(draft, 'oppose')}>{t('pages.ideas.direction_oppose')}</Button>}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -348,16 +372,18 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
         </div>
       )}
 
-      <EvidenceCreateDialog
-        open={createOpen}
+      {!archived && (createOpen || evidenceRun !== null) && <EvidenceCreateDialog
+        key={evidenceRun ?? 'manual'}
+        open={true}
+        prefill={evidenceRun === null ? undefined : {runId: evidenceRun, result}}
         projectId={projectId}
         idea={idea}
-        onClose={() => setCreateOpen(false)}
+        onClose={closeCreate}
         onCreated={() => {
-          setCreateOpen(false)
+          closeCreate()
           void refresh()
         }}
-      />
+      />}
       <ExtractDialog
         open={extractOpen}
         projectId={projectId}

@@ -84,7 +84,7 @@ export type AppEvent =
     }
   | { type: 'theme.system.changed'; dark: boolean }
   | { type: 'prefers.reduced-motion.changed'; reduced: boolean }
-  | { type: 'app.flush'; reason: 'close' | 'switch-workspace' }
+  | { type: 'app.flush'; reason: 'close' | 'switch-workspace' | 'backup'; requestId?: string }
 
 export type AppEventType = AppEvent['type']
 export type AppEventPayload<E extends AppEventType> = Extract<AppEvent, { type: E }>

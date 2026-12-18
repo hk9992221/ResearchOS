@@ -173,6 +173,13 @@ export class NotesModule {
     return resolveEntityLink(this.ctx, type, id)
   }
 
+  linkedRecord(noteId: string): DbRecord | null {
+    getNote(this.ctx, noteId)
+    const row = this.ctx.db.prepare('SELECT id FROM db_records WHERE note_id = ? AND deleted_at IS NULL')
+      .get(noteId) as { id: string } | undefined
+    return row ? getRecord(this.ctx, row.id) : null
+  }
+
   promote(noteId: string, databaseId: string, actor: Actor = 'user'): PromotedRecord {
     return promoteNote(this.ctx, noteId, databaseId, actor)
   }

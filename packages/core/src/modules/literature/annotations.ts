@@ -223,6 +223,9 @@ export function updateAnnotation(
 ): PaperAnnotation {
   ctx.requireActive(projectId)
   const current = requireAnnotation(ctx, projectId, annotationId)
+  if (parseLocator(current.locator)?.fileHash && patch.quote !== undefined && patch.quote !== current.quote) {
+    throw appError(AppErrorCode.InvalidArgument, 'Exact PDF quote is immutable')
+  }
   if (patch.noteId !== undefined && patch.noteId !== null) {
     validateLink(ctx, projectId, 'note', patch.noteId)
   }

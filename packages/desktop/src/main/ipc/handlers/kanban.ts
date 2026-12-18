@@ -17,6 +17,7 @@ export interface KanbanHandlerDeps {
   /** Readiness/AI preview (W3). Absent → `AI_UNAVAILABLE`, never a stub. */
   suggestTasks?(projectId: string, ideaId?: string): Promise<KanbanTaskSuggestions>
   actor?: ActivityActor
+  onTaskUpdated?(projectId:string,taskId:string):void
 }
 
 /**
@@ -65,9 +66,11 @@ export function registerKanbanHandlers(router: CommandRouter, deps: KanbanHandle
   register('kanban.tasks.create', (request) =>
     deps.resolve(request.projectId).tasks.create(actor, request)
   )
-  register('kanban.tasks.update', (request) =>
-    deps.resolve(request.projectId).tasks.update(actor, request)
-  )
+  register('kanban.tasks.update', (request) => {
+    const task=deps.resolve(request.projectId).tasks.update(actor,request)
+    deps.onTaskUpdated?.(request.projectId,task.id)
+    return task
+  })
   register('kanban.tasks.move', (request) =>
     deps.resolve(request.projectId).tasks.move(actor, request)
   )

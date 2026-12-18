@@ -1,0 +1,1 @@
+ALTER TABLE ideas ADD COLUMN verification_plan TEXT NOT NULL DEFAULT '{}';

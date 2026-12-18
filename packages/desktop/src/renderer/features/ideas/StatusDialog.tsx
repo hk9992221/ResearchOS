@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { Idea, IdeaDetail, IdeaStatus } from '@researchos/shared'
 
@@ -34,7 +34,14 @@ export function StatusDialog({
 }: StatusDialogProps): JSX.Element | null {
   const t = useT()
   const queryClient = useQueryClient()
+  const [expectedUpdatedAt] = useState(idea.updatedAt)
   const [reason, setReason] = useState('')
+  const [basisIds, setBasisIds] = useState<string[]>([])
+  const [includePlan, setIncludePlan] = useState(false)
+  const [alternatives, setAlternatives] = useState('')
+  const [reviewCondition, setReviewCondition] = useState('')
+  const evidence = useQuery({ queryKey: ['ideas', projectId, 'decision-evidence', idea.id],
+    queryFn: () => ideasApi.evidence.list(projectId, idea.id, {confirmed: true, limit: 200}), enabled: open })
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -44,6 +51,10 @@ export function StatusDialog({
 
   const reset = (): void => {
     setReason('')
+    setBasisIds([])
+    setIncludePlan(false)
+    setAlternatives('')
+    setReviewCondition('')
     setNote('')
     setError(null)
     setBusy(false)
@@ -65,7 +76,9 @@ export function StatusDialog({
     try {
       const updated = await ideasApi.changeStatus(projectId, idea.id, target, {
         rejectionReason: requiresReason ? reason : undefined,
-        note
+        note,
+        expectedUpdatedAt,
+        decision: { evidenceIds: basisIds, includeVerificationPlan: includePlan, alternatives, reviewCondition }
       })
       await queryClient.invalidateQueries({ queryKey: queryKeys.ideas.all(projectId) })
       onChanged(updated)
@@ -129,6 +142,16 @@ export function StatusDialog({
           </p>
         )
       )}
+      {idea.verificationPlan && <label><input type="checkbox" checked={includePlan} onChange={(event) => setIncludePlan(event.target.checked)} /> {t('pages.ideas.include_plan')}</label>}
+      {evidence.data && evidence.data.items.length > 0 && <fieldset>
+        <legend>{t('pages.ideas.decision_basis')}</legend>
+        {evidence.data.items.map((item) => <label key={item.id} style={{display:'block'}}>
+          <input type="checkbox" checked={basisIds.includes(item.id)} onChange={(event) => setBasisIds((ids) => event.target.checked ? [...ids,item.id] : ids.filter((id) => id !== item.id))}/>
+          {t(item.direction === 'support' ? 'pages.ideas.direction_support' : 'pages.ideas.direction_oppose')} · {item.sourceTitle} · {item.content.slice(0,120)}
+        </label>)}
+      </fieldset>}
+      <label className={styles.fieldLabel}>{t('pages.ideas.alternatives')}<textarea className={styles.textarea} value={alternatives} onChange={(event) => setAlternatives(event.target.value)} /></label>
+      <label className={styles.fieldLabel}>{t('pages.ideas.review_condition')}<textarea className={styles.textarea} value={reviewCondition} onChange={(event) => setReviewCondition(event.target.value)} /></label>
       <div className={styles.formBlock}>
         <label className={styles.fieldLabel} htmlFor="idea-status-note">
           {t('pages.ideas.field_note')}

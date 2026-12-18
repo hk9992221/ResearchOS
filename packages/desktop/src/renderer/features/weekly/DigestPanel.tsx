@@ -127,7 +127,7 @@ export function DigestPanel({ projectId, digest, loading, error, onRetry }: Dige
         ) : (
           <ul className={styles.list}>
             {digest.blocked.map((task) => (
-              <li key={`${task.type}:${task.id}`}>{source(task, task.title)}</li>
+              <li key={`${task.type}:${task.id}:${task.state}`}>{source(task, task.title)} · {t(task.state === 'period' ? 'pages.weekly_review.blocked_period' : 'pages.weekly_review.blocked_current')} · {task.reason || t('pages.weekly_review.blocked_unknown')} {task.nextStep} {task.reviewDate}</li>
             ))}
           </ul>
         )}

@@ -3,8 +3,10 @@ import { z } from 'zod'
 import type { DbField, DbRecord, FilterNode, Note, ResearchDatabase, SortKey } from '@researchos/shared'
 import { DB_FIELD_TYPES, NOTE_KINDS } from '@researchos/shared'
 
-import type { Actor } from '../../schema'
-import { parseInput } from '../../validation/notes'
+import { lectureSchema, noteListSchema, parseInput } from '../../validation/notes'
+import { IDEAS_RUNTIME_KEY, type IdeasMcpRuntime } from '../ideas/mcp'
+import { kanbanModuleFromContext } from '../kanban/mcp'
+import { conflict, invalid } from './support'
 import type { NotesModule } from './index'
 import { decodeCursor, encodeCursor, type Json } from './support'
 import type { FieldInput } from './database'
@@ -22,7 +24,7 @@ export interface NotesToolDeps {
   project(projectId: string, ctx: HandlerContext): NotesModule
 }
 
-const MCP_ACTOR: Actor = 'mcp'
+const MCP_ACTOR = 'mcp' as const
 const projectId = z.string().min(1).max(64)
 const entityId = z.string().min(1).max(64)
 const scratchpadKind = z.literal('scratchpad')
@@ -45,7 +47,9 @@ function noteSummaryView(note: Note): Json {
     description: note.description,
     file_path: note.filePath,
     created_at: note.createdAt,
-    updated_at: note.updatedAt
+    updated_at: note.updatedAt,
+    lecture: note.metaJson?.lecture ?? null,
+    tags: note.tags ?? []
   }
   if (note.deletedAt !== null) view.deleted_at = note.deletedAt
   return view
@@ -145,31 +149,152 @@ const listSchema = z
     kind: z.enum(NOTE_KINDS).optional(),
     q: z.string().max(500).optional(),
     include_deleted: z.boolean().optional(),
+    lecture: noteListSchema.shape.lecture,
+    tags: noteListSchema.shape.tags,
     limit: z.number().int().min(1).max(200).optional(),
     cursor: z.string().max(1024).optional()
   })
   .strict()
 
+const noteRef = { project_id: projectId, note_id: entityId }
+const lectureMapping = z.strictObject({ course: entityId, session: entityId, date: entityId, reviewed: entityId })
+const lectureRoles = ['course', 'session', 'date', 'reviewed'] as const
+const roleTypes = { course: 'text', session: 'text', date: 'date', reviewed: 'checkbox' } as const
+
+function lectureBody(info: z.infer<typeof lectureSchema>): string {
+  const metadata = ['- Course: ' + info.course, '- Session: ' + info.session, '- Date: ' + info.date, '- Topic: ' + info.topic]
+  if (info.handoutPaperId) metadata.push('- [Handout](ros://paper/' + info.handoutPaperId + '#page=1)')
+  return [...metadata, '', '## Concepts', '', '## Derivations', '', '## Examples', '', '## Questions', '', '## Recap', ''].join('\n')
+}
+
+const anchorFields = { ...noteRef, text: z.string().trim().min(1).max(8000), offset: z.number().int().nonnegative().optional(), expected_hash: z.string().min(1).max(128) }
+const anchorSchema = z.strictObject(anchorFields)
+
+function noteAnchor(module: NotesModule, input: z.infer<typeof anchorSchema>): string {
+  const body = module.loadBody(input.note_id)
+  if (body.hash !== input.expected_hash || body.state !== 'ok') throw conflict('Note body changed or is unavailable. Read the note again.')
+  if (!body.markdown.includes(input.text)) throw invalid('Selected text is absent from the note.')
+  const parameters = new URLSearchParams({ q: input.text.slice(0, 240) })
+  if (input.offset !== undefined) parameters.set('offset', String(input.offset))
+  return 'ros://note/' + input.note_id + '#' + parameters.toString()
+}
+
 export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
   return [
+    readTool({
+      name: 'note_linked_record',
+      title: 'Linked note record',
+      description: 'Read the current database record associated with a note.',
+      inputSchema: noteRef,
+      handler(ctx, args) {
+        const input = parse(z.strictObject(noteRef), args)
+        const record = moduleOf(deps, ctx, input.project_id).linkedRecord(input.note_id)
+        return ok({ record: record === null ? null : recordView(record) })
+      }
+    }),
+    writeTool({
+      name: 'note_promote',
+      title: 'Associate note with database',
+      description: 'Associate a note with one database record; existing association is returned on retry.',
+      inputSchema: { ...noteRef, database_id: entityId },
+      handler(ctx, args) {
+        const input = parse(z.strictObject({ ...noteRef, database_id: entityId }), args)
+        const module = moduleOf(deps, ctx, input.project_id)
+        const existing = module.linkedRecord(input.note_id)
+        if (existing && existing.databaseId !== input.database_id) throw invalid('Note is already linked to a different database.')
+        return ok({ record: recordView(existing ?? module.promote(input.note_id, input.database_id, MCP_ACTOR)) })
+      }
+    }),
+    writeTool({
+      name: 'note_course_database_create',
+      title: 'Create course database',
+      description: 'Create a database with course, session, date and reviewed fields and return the mapping.',
+      inputSchema: { project_id: projectId, name: z.string().trim().min(1).max(200) },
+      handler(ctx, args) {
+        const input = parse(z.strictObject({ project_id: projectId, name: z.string().trim().min(1).max(200) }), args)
+        const result = moduleOf(deps, ctx, input.project_id).createDatabase({
+          name: input.name, actor: MCP_ACTOR,
+          fields: [{ name: 'Title', type: 'text', role: 'title' }, ...lectureRoles.map(role => ({ name: role, type: roleTypes[role] }))]
+        })
+        return ok({ database: databaseView(result.database), fields: result.fields.map(fieldView),
+          mapping: Object.fromEntries(lectureRoles.map(role => [role, result.fields.find(field => field.name === role)!.id])) })
+      }
+    }),
+    writeTool({
+      name: 'note_course_record_upsert',
+      title: 'Synchronize course record',
+      description: 'Associate lecture note and synchronize its course fields using the given mapping.',
+      inputSchema: { ...noteRef, database_id: entityId, mapping: lectureMapping, expected_updated_at: z.string().optional() },
+      handler(ctx, args) {
+        const input = parse(z.strictObject({ ...noteRef, database_id: entityId, mapping: lectureMapping, expected_updated_at: z.string().optional() }), args)
+        const module = moduleOf(deps, ctx, input.project_id)
+        return module.ctx.inTx(() => {
+          const note = module.getNote(input.note_id)
+          if (input.expected_updated_at !== undefined && note.updatedAt !== input.expected_updated_at) throw conflict('Note changed. Read it again.')
+          const lecture = lectureSchema.parse(note.metaJson?.lecture)
+          const fields = module.listFields(input.database_id)
+          if (new Set(Object.values(input.mapping)).size !== lectureRoles.length) throw invalid('Course field mapping must contain distinct fields.')
+          for (const role of lectureRoles) {
+            if (!fields.some(field => field.id === input.mapping[role] && field.type === roleTypes[role] && field.role !== 'title')) throw invalid('Invalid field mapping for ' + role)
+          }
+          const values = Object.fromEntries(lectureRoles.map(role => [input.mapping[role], lecture[role]]))
+          const existing = module.linkedRecord(input.note_id)
+          if (existing && existing.databaseId !== input.database_id) throw invalid('Note is already linked to another database.')
+          const record = existing
+            ? module.updateRecord({ recordId: existing.id, values, expectedUpdatedAt: existing.updatedAt, actor: MCP_ACTOR })
+            : module.createRecord({ databaseId: input.database_id, noteId: note.id, title: note.title, values, actor: MCP_ACTOR })
+          return ok({ record: recordView(record) })
+        })
+      }
+    }),
+    readTool({
+      name: 'note_block_anchor',
+      title: 'Note block link',
+      description: 'Generate a block link for selected text in the given note revision.',
+      inputSchema: anchorFields,
+      handler(ctx, args) {
+        const input = parse(anchorSchema, args)
+        return ok({ href: noteAnchor(moduleOf(deps, ctx, input.project_id), input) })
+      }
+    }),
+    writeTool({
+      name: 'note_question_convert',
+      title: 'Convert note question',
+      description: 'Create a linked Idea or task with selected question and source note block.',
+      inputSchema: { ...anchorFields, kind: z.enum(['idea', 'task']), title: z.string().trim().min(1).max(200).optional() },
+      handler(ctx, args) {
+        const input = parse(anchorSchema.extend({ kind: z.enum(['idea', 'task']), title: z.string().trim().min(1).max(200).optional() }), args)
+        const module = moduleOf(deps, ctx, input.project_id)
+        const href = noteAnchor(module, input)
+        const description = input.text + '\n\n[Source note](' + href + ')'
+        const title = input.title ?? input.text.replace(/\s+/gu, ' ').slice(0, 160)
+        if (input.kind === 'task') {
+          const task = kanbanModuleFromContext(ctx).tasks.create(MCP_ACTOR, { projectId: input.project_id, title, descriptionMd: description })
+          return ok({ kind: input.kind, entity_id: task.id, href })
+        }
+        const ideas = (ctx.services[IDEAS_RUNTIME_KEY] as IdeasMcpRuntime | undefined)?.service
+        if (!ideas) throw invalid('Ideas runtime is unavailable.')
+        return module.ctx.inTx(() => {
+          const idea = ideas.createIdea(input.project_id, { title, description, actor: MCP_ACTOR })
+          ideas.linkEntity(input.project_id, idea.id, { type: 'note', id: input.note_id }, MCP_ACTOR)
+          return ok({ kind: input.kind, entity_id: idea.id, href })
+        })
+      }
+    }),
     readTool({
       name: 'note_list',
       title: '笔记列表',
       description: '列出项目笔记，可按类型、标题关键字、标签过滤。',
-      inputSchema: {
-        project_id: projectId,
-        kind: z.enum(NOTE_KINDS).optional(),
-        q: z.string().max(500).optional(),
-        include_deleted: z.boolean().optional(),
-        limit: z.number().int().min(1).max(200).optional(),
-        cursor: z.string().max(1024).optional()
-      },
+      inputSchema: listSchema.shape,
       handler(ctx, args) {
         const input = parse(listSchema, args)
         const offset = decodeCursor(input.cursor)
         const page = moduleOf(deps, ctx, input.project_id).listNotes({
           kind: input.kind,
           q: input.q,
+          tags: input.tags,
+          lecture: input.lecture,
+          includeDeleted: input.include_deleted,
           limit: input.limit,
           offset
         })
@@ -220,7 +345,8 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
         title: z.string().min(1).max(200),
         description: z.string().optional(),
         kind: scratchpadKind,
-        body_md: z.string().optional()
+        body_md: z.string().optional(),
+        lecture: lectureSchema.optional()
       },
       handler(ctx, args) {
         const input = parse(
@@ -231,6 +357,7 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
               description: z.string().optional(),
               kind: scratchpadKind,
               body_md: z.string().optional(),
+              lecture: lectureSchema.optional(),
             })
             .strict(),
           args
@@ -239,7 +366,8 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
           kind: 'scratchpad',
           title: input.title,
           description: input.description,
-          bodyMd: input.body_md,
+          bodyMd: input.body_md ?? (input.lecture ? lectureBody(input.lecture) : undefined),
+          lecture: input.lecture,
           actor: MCP_ACTOR
         })
         return ok({ note: noteView(note) })
@@ -275,8 +403,10 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
       inputSchema: {
         project_id: projectId,
         note_id: entityId,
-        title: z.string().min(1).max(200),
-        description: z.string().optional()
+        title: z.string().min(1).max(200).optional(),
+        description: z.string().optional(),
+        lecture: lectureSchema.optional(),
+        expected_updated_at: z.string().optional()
       },
       handler(ctx, args) {
         const input = parse(
@@ -284,16 +414,18 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
             .object({
               project_id: projectId,
               note_id: entityId,
-              title: z.string().min(1).max(200),
+              title: z.string().min(1).max(200).optional(),
               description: z.string().optional(),
+              lecture: lectureSchema.optional(),
+              expected_updated_at: z.string().optional()
             })
             .strict(),
           args
         )
         const note = moduleOf(deps, ctx, input.project_id).updateNoteMeta(
           input.note_id,
-          { title: input.title, description: input.description },
-          undefined,
+          { title: input.title, description: input.description, lecture: input.lecture },
+          input.expected_updated_at,
           MCP_ACTOR
         )
         return ok({ note: noteView(note) })

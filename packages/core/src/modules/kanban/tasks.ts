@@ -245,13 +245,16 @@ export class TaskService {
 
     const newColumn = patch.column !== undefined && patch.column !== task.column ? patch.column : undefined
     const blockedTo = patch.blocked !== undefined && patch.blocked !== task.blocked ? patch.blocked : undefined
+    const blockInfo = !(patch.blocked ?? task.blocked) || patch.blockedInfo === null ? {} : {...task.blockedInfo, ...patch.blockedInfo}
+    if (blockInfo.reviewDate) validateDeadline(blockInfo.reviewDate)
+    const editBlockInfo = blockedTo !== undefined || patch.blockedInfo !== undefined
     const hasFieldEdit =
       title !== undefined ||
       patch.descriptionMd !== undefined ||
       patch.priority !== undefined ||
       deadline !== undefined ||
       weekPlan !== undefined ||
-      labels !== undefined
+      labels !== undefined || editBlockInfo
     if (!hasFieldEdit && blockedTo === undefined && newColumn === undefined) return task
 
     return this.m.seededTx((tx) => {
@@ -295,6 +298,7 @@ export class TaskService {
         set.push('labels = ?')
         args.push(JSON.stringify(labels))
       }
+      if (editBlockInfo) { set.push('blocked_info = ?'); args.push(JSON.stringify(blockInfo)) }
       if (blockedTo !== undefined) {
         set.push('blocked = ?')
         args.push(blockedTo ? 1 : 0)
@@ -337,14 +341,15 @@ export class TaskService {
           type: 'status.changed',
           entityType: 'task',
           entityId: task.id,
-          old: { blocked: !blockedTo },
-          new: { blocked: blockedTo },
+          old: { blocked: !blockedTo, blockedInfo: task.blockedInfo, title: task.title, column: task.column },
+          new: { blocked: blockedTo, blockedInfo: blockInfo, title: title ?? task.title, column: newColumn ?? task.column },
           summary: blockedTo
             ? `任务${quoteTitle(task.title)}标记为受阻`
             : `任务${quoteTitle(task.title)}解除受阻`,
           actor: this.m.actor(actor)
         })
       }
+      if (editBlockInfo && blockedTo === undefined && task.blocked) this.m.emit(tx, {type:'status.changed', entityType:'task', entityId:task.id, old:{blocked:true, blockedInfo:task.blockedInfo}, new:{blocked:true, blockedInfo:blockInfo, title:title ?? task.title, column:newColumn ?? task.column}, summary:'更新受阻原因', actor:this.m.actor(actor)})
       return this.m.readTask(tx, task.id)
     })
   }

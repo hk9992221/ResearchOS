@@ -100,6 +100,7 @@ export const citation = z.strictObject({
   volume: z.string().max(128).optional(),
   issue: z.string().max(128).optional(),
   pages: z.string().max(256).optional(),
+  publishedDate: z.string().regex(/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u).optional(),
   abstract: z.string().max(200000).optional(),
   references: z.array(z.string().max(2048)).max(2000).optional()
 })
@@ -116,7 +117,39 @@ const paperFilters = {
   hasNote: z.boolean().optional()
 }
 
+const matrixBase = z.string().regex(/^[0-9a-f]{64}$/)
+const matrixColumn = z.strictObject({
+  id: id.optional(), name: label(80), instruction: z.string().trim().max(500)
+})
+const matrixEntry = z.strictObject({
+  value: z.string().trim().max(2000),
+  missing: z.boolean(),
+  confirmed: z.boolean(),
+  source: z.enum(['pdf', 'annotation', 'abstract', 'note', 'manual']),
+  page: z.number().int().min(1).max(100000).nullable(),
+  quote: z.string().trim().max(4000),
+  locator: z.string().trim().max(200),
+  annotationId: id.optional()
+})
+
 const validators = {
+  'literature.overview.comparison': z.union([
+    z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200), paperIds: z.array(id).max(10000) }),
+    z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200), filters: z.strictObject(paperFilters) }),
+    z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200) })
+  ]),
+  'literature.matrix.get': z.strictObject({
+    projectId, paperIds: z.array(id).max(10000).optional(), filters: z.strictObject(paperFilters).optional()
+  }),
+  'literature.matrix.configure': z.strictObject({
+    projectId, base: matrixBase, columns: z.array(matrixColumn).max(40)
+  }),
+  'literature.matrix.save': z.strictObject({
+    projectId, paperId: id, columnId: id, base: id.nullable(), entry: matrixEntry.nullable()
+  }),
+  'literature.matrix.extract': z.strictObject({
+    projectId, paperId: id, columnIds: z.array(id).min(1).max(40), base: matrixBase, includeNotes: z.boolean()
+  }),
   'literature.library.organization': z.strictObject({ projectId }),
   'literature.library.organize': z.strictObject({
     projectId, paperIds: z.array(id).min(1).max(10000), patch: organizePatch
@@ -138,6 +171,10 @@ const validators = {
     kind: z.enum(['cites', 'references', 'keyword', 'author', 'journal', 'doi', 'title']), value: label(2048)
   }),
   'literature.library.subscriptions': z.strictObject({ projectId }),
+  'literature.library.subscriptionResults': z.strictObject({ projectId }),
+  'literature.library.subscriptionState': z.strictObject({ projectId, resultId: z.string().min(1).max(2048),
+    read: z.boolean().optional(), disposition: z.enum(['pending', 'later', 'ignored']).optional() }),
+  'literature.library.subscriptionSeen': z.strictObject({ projectId, batch: z.number().int().nonnegative() }),
   'literature.library.subscribe': z.strictObject({
     projectId, kind: z.enum(['keyword', 'author', 'journal']), value: label(300)
   }),

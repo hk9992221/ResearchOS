@@ -23,6 +23,7 @@ import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
 import { experimentsApi } from './api'
 import { AnalysisTab } from './AnalysisTab'
+import { StatisticsTab } from './StatisticsTab'
 import { MatrixTab } from './MatrixTab'
 import { OverviewTab } from './OverviewTab'
 import { RelinkDialog } from './RelinkDialog'
@@ -34,7 +35,7 @@ import { formatTime, parseRosTarget, rosHrefFor } from './model'
 import { useFeatureToasts } from './useFeatureToasts'
 import styles from './experiments.module.css'
 
-type DetailTab = 'overview' | 'scan' | 'outline' | 'results' | 'runs' | 'snapshots' | 'matrix'
+type DetailTab = 'overview' | 'scan' | 'outline' | 'results' | 'runs' | 'snapshots' | 'matrix' | 'statistics'
 
 const TAB_ORDER: readonly DetailTab[] = [
   'overview',
@@ -43,7 +44,8 @@ const TAB_ORDER: readonly DetailTab[] = [
   'results',
   'runs',
   'snapshots',
-  'matrix'
+  'matrix',
+  'statistics'
 ]
 
 function initialTab(view: string | null): DetailTab {
@@ -173,7 +175,8 @@ export default function ExperimentDetailPage({
     { id: 'results', label: t('pages.experiments.tab_results') },
     { id: 'runs', label: t('pages.experiments.card_runs') },
     { id: 'snapshots', label: t('pages.experiments.tab_history') },
-    { id: 'matrix', label: t('pages.experiments.tab_matrix') }
+    { id: 'matrix', label: t('pages.experiments.tab_matrix') },
+    { id: 'statistics', label: t('analysis.title') }
   ]
 
   return (
@@ -303,6 +306,8 @@ export default function ExperimentDetailPage({
           onOpenReference={openReference}
         />
       )}
+
+      {tab === 'statistics' && <StatisticsTab projectId={resolvedProjectId} experimentId={experiment.id}/>}
 
       {tab === 'matrix' && (
         <MatrixTab projectId={resolvedProjectId} experiment={experiment} notify={notify} />

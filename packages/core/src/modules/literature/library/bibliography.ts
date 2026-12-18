@@ -53,7 +53,7 @@ export function toMetadata(entry: Citation): Record<string, unknown> {
   })
   const fields = {
     title: data.title, itemType: data.itemType, creators: creators.length ? creators : undefined,
-    date: data.year ? String(data.year) : undefined, DOI: data.doi, url: data.url,
+    date: data.publishedDate ?? (data.year ? String(data.year) : undefined), DOI: data.doi, url: data.url,
     publicationTitle: data.venue, abstractNote: data.abstract, citationKey: data.citationKey,
     volume: data.volume, issue: data.issue, pages: data.pages, references: data.references
   }

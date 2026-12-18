@@ -1,4 +1,4 @@
-import type { Rect } from '@researchos/shared'
+import { isTextRun, type Rect, type TextRun } from '@researchos/shared'
 
 import type { PdfBlock, PdfDocument, PdfParseOptions, PdfParser } from './types'
 
@@ -31,6 +31,7 @@ export class PdfParserUnavailableError extends Error {
 
 interface PdfjsTextItem {
   str?: string
+  hasEOL?: boolean
   transform?: number[]
   width?: number
   height?: number
@@ -90,6 +91,34 @@ export class PdfJsParser implements PdfParser {
       })
     }
     return this.module
+  }
+
+  async textPages(buffer: Uint8Array, options: PdfParseOptions, signal?: AbortSignal) {
+    const pdfjs = await this.load()
+    signal?.throwIfAborted()
+    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false,
+      disableFontFace: true, useSystemFonts: false })
+    try {
+      const document = await loadingTask.promise
+      const pageCount = document.numPages
+      const start = Math.max(1, options.startPage ?? 1)
+      const end = Math.min(pageCount, start + (options.maxPage ?? pageCount) - 1)
+      const pages: Array<{ pageNo: number; runs: TextRun[] | null }> = []
+      for (let pageNo = start; pageNo <= end; pageNo++) {
+        signal?.throwIfAborted()
+        try {
+          const page = await document.getPage(pageNo)
+          const content = await page.getTextContent()
+          pages.push({ pageNo, runs: content.items.filter(isTextRun) as TextRun[] })
+        } catch {
+          pages.push({ pageNo, runs: null })
+        }
+      }
+      signal?.throwIfAborted()
+      return { pageCount, pages }
+    } finally {
+      await loadingTask.destroy().catch(() => undefined)
+    }
   }
 
   async parse(buffer: Uint8Array, options: PdfParseOptions = {}): Promise<PdfDocument> {

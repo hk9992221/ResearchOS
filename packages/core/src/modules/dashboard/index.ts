@@ -1,5 +1,7 @@
 import type {
   DashboardProjectCard,
+  DashboardTasksQuery,
+  DashboardTasksPage,
   DashboardSnapshot,
   DashboardTotals,
   DashboardWorkspaceSummary,
@@ -12,6 +14,7 @@ import type {
 
 import { formatTimestamp, type Clock } from '../../clock'
 import type { ProjectService } from '../project/service'
+import { readDashboardTasks } from './tasks'
 import { readResume } from './resume'
 
 /**
@@ -66,6 +69,10 @@ export class DashboardService {
       options.statsBudgetMs !== undefined && options.statsBudgetMs > 0
         ? options.statsBudgetMs
         : DEFAULT_STATS_BUDGET_MS
+  }
+
+  tasks(query: DashboardTasksQuery): DashboardTasksPage {
+    return readDashboardTasks(this.project, this.clock.now(), query)
   }
 
   /** The whole read model, or the cached copy while it is fresh. */
@@ -177,6 +184,15 @@ export class DashboardService {
       }
       if (!card.archived) {
         try {
+          card.lastResearchActivityAt = this.project.workspace.project(project.id).db.prepare(
+            "SELECT max(created_at) FROM activities WHERE entity_type IN " +
+            "('note','idea','experiment','run','evidence','task','paper','weekly_report') " +
+            "AND event_type IN ('entity.created','entity.updated','note.updated','status.changed','relation.added')"
+          ).pluck().get() as string | null
+        } catch {
+          // A missing activity timestamp only affects the inactivity filter.
+        }
+        try {
           card.resume = readResume(this.project.workspace.project(project.id).db, this.clock.now())
         } catch {
           // A failed shortcut query must not erase the project's valid statistics.
@@ -282,7 +298,7 @@ function totalsOf(cards: DashboardProjectCard[]): DashboardTotals {
     else totals.active += 1
     totals.notes += card.stats.notes
     totals.papers += card.stats.papers
-    totals.openTasks += card.stats.tasksOpen
+    if (!card.archived) totals.openTasks += card.stats.tasksOpen
   }
   return totals
 }

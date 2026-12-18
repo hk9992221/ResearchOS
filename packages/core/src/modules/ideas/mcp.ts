@@ -92,6 +92,7 @@ const updateSchema = z.strictObject({
   idea_id: id,
   title: z.string().min(1).max(200).optional(),
   description: z.string().optional(),
+  verification_plan: z.strictObject({ support: z.string().max(2000), oppose: z.string().max(2000), boundary: z.string().max(2000) }).optional(),
   expected_updated_at: timestamp.optional()
 })
 
@@ -100,7 +101,9 @@ const changeStatusSchema = z.strictObject({
   idea_id: id,
   status: statusEnum,
   rejection_reason: z.string().max(4_000).optional(),
-  note: z.string().max(2_000).optional()
+  note: z.string().max(2_000).optional(),
+  expected_updated_at: timestamp.optional(),
+  decision: z.strictObject({ evidence_ids: z.array(id).max(200), include_verification_plan: z.boolean().optional(), alternatives: z.string().max(2000).optional(), review_condition: z.string().max(2000).optional() }).optional()
 })
 
 const deriveSchema = z.strictObject({
@@ -127,7 +130,17 @@ const evidenceCreateSchema = z.strictObject({
   direction: directionEnum,
   content: z.string().min(1).max(8_000),
   source_type: sourceTypeEnum.optional(),
-  source_id: id.optional()
+  source_id: id.optional(),
+  locator: z.strictObject({
+    pageNo: z.number().int().positive().optional(), blockNo: z.number().int().nonnegative().optional(),
+    charStart: z.number().int().nonnegative().optional(), charEnd: z.number().int().nonnegative().optional(),
+    heading: z.string().max(500).optional(), fieldId: z.string().optional(),
+    rects: z.array(z.strictObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })).max(200).optional()
+  }).optional(),
+  condition: z.string().max(2000).optional(),
+  comparison: z.strictObject({ runId: id, basis: z.string().trim().min(1).max(2000) }).optional(),
+  pending: z.boolean().optional(),
+  result: z.strictObject({ snapshotId: id, metricKey: z.string().max(500).optional(), metricIndex: z.number().int().nonnegative().optional(), sourceVersion: timestamp, value: z.number().optional(), unit: z.string().max(200).optional() }).optional()
 })
 
 const evidenceUpdateSchema = z.strictObject({
@@ -151,7 +164,8 @@ const evidenceExtractSchema = z.strictObject({
 const evidenceConfirmSchema = z.strictObject({
   ...projectId,
   idea_id: id,
-  evidence_ids: z.array(id).min(1)
+  evidence_ids: z.array(id).min(1),
+  direction: directionEnum.optional()
 })
 
 /* ------------------------------------------------------------- projections */
@@ -163,6 +177,7 @@ function ideaView(idea: Idea): Record<string, unknown> {
     status: idea.status,
     description_md: idea.description,
     rejection_reason: idea.rejectionReason,
+    verification_plan: idea.verificationPlan,
     created_at: idea.createdAt,
     updated_at: idea.updatedAt,
     deleted_at: idea.deletedAt
@@ -191,10 +206,11 @@ function evidenceOf(view: EvidenceView) {
     content: view.content,
     ai_generated: view.aiGenerated,
     confirmed: view.confirmed,
-    source: { type: view.source.type, id: view.source.id },
+    source: view.source,
     source_title: view.sourceTitle,
     source_broken: view.sourceBroken,
     source_deleted: view.sourceDeleted,
+    source_changed: view.sourceChanged,
     content_hash: view.contentHash,
     provenance: view.provenance,
     created_at: view.createdAt,
@@ -212,7 +228,8 @@ function historyView(entry: IdeaHistoryEntry): Record<string, unknown> {
     old: entry.old,
     new: entry.new,
     ref: entry.ref,
-    synthesized: entry.synthesized
+    synthesized: entry.synthesized,
+    decision: entry.decision
   }
 }
 
@@ -282,6 +299,32 @@ export const ideasTools: readonly ToolDefinition[] = [
     }
   }),
 
+  readTool({
+    name: 'idea_history',
+    title: 'Idea history',
+    description: 'Read full paginated Idea history and decision basis.',
+    inputSchema: { ...projectId, idea_id: id, ...paging,
+      kinds: z.array(z.enum(['created', 'status', 'relation', 'evidence', 'deleted', 'restored', 'ai', 'derived'])).max(8).optional() },
+    handler(ctx, args) {
+      const input = args as { project_id: string; idea_id: string; kinds?: string[]; limit?: number; cursor?: string }
+      const page = serviceOf(ctx).history(projectOf(ctx, input.project_id), {
+        ideaId: input.idea_id, kinds: input.kinds, limit: input.limit, cursor: input.cursor
+      })
+      return ok({ items: page.items.map(historyView), next_cursor: page.nextCursor })
+    }
+  }),
+
+  readTool({
+    name: 'evidence_get',
+    title: 'Evidence detail',
+    description: 'Read individual evidence, source locator and provenance.',
+    inputSchema: { ...projectId, evidence_id: id },
+    handler(ctx, args) {
+      const input = evidenceDeleteSchema.parse(stripIdempotencyKey(args))
+      return ok({ evidence: evidenceOf(serviceOf(ctx).evidenceById(projectOf(ctx, input.project_id), input.evidence_id)) })
+    }
+  }),
+
   writeTool({
     name: 'idea_create',
     title: '创建 Idea',
@@ -307,13 +350,13 @@ export const ideasTools: readonly ToolDefinition[] = [
     handler(ctx, args) {
       const input = updateSchema.parse(stripIdempotencyKey(args))
       const project = projectOf(ctx, input.project_id)
-      if (input.title === undefined && input.description === undefined) {
-        throw invalidInput('provide title or description to update')
+      if (input.title === undefined && input.description === undefined && input.verification_plan === undefined) {
+        throw invalidInput('provide title, description or verification_plan to update')
       }
       const idea = serviceOf(ctx).updateIdea(
         project,
         input.idea_id,
-        { title: input.title, description: input.description },
+        { title: input.title, description: input.description, verificationPlan: input.verification_plan },
         { actor: 'mcp', expectedUpdatedAt: input.expected_updated_at }
       )
       return ok({ idea: ideaView(idea) })
@@ -332,6 +375,13 @@ export const ideasTools: readonly ToolDefinition[] = [
         status: input.status,
         rejectionReason: input.rejection_reason,
         note: input.note,
+        expectedUpdatedAt: input.expected_updated_at,
+        decision: input.decision === undefined ? undefined : {
+          evidenceIds: input.decision.evidence_ids,
+          includeVerificationPlan: input.decision.include_verification_plan,
+          alternatives: input.decision.alternatives,
+          reviewCondition: input.decision.review_condition
+        },
         actor: 'mcp'
       })
       return ok({ idea: ideaView(idea) })
@@ -406,7 +456,11 @@ export const ideasTools: readonly ToolDefinition[] = [
         ideaId: input.idea_id,
         direction: input.direction,
         content: input.content,
-        source: { type: input.source_type, id: input.source_id },
+        source: { type: input.source_type, id: input.source_id, locator: input.locator },
+        condition: input.condition,
+        comparison: input.comparison,
+        result: input.result,
+        pending: input.pending,
         actor: 'mcp'
       })
       return ok({ evidence: evidenceOf(evidence) })
@@ -519,7 +573,7 @@ export const ideasTools: readonly ToolDefinition[] = [
             { evidence_id: evidenceId, idea_id: input.idea_id }
           )
         }
-        if (!evidence.aiGenerated || evidence.confirmed) {
+        if (evidence.confirmed || (!evidence.aiGenerated && (evidence.provenance?.pending !== true || input.direction === undefined))) {
           throw invalidInput(`evidence ${evidenceId} is not an unconfirmed AI draft`, {
             evidence_id: evidenceId
           })
@@ -537,10 +591,12 @@ export const ideasTools: readonly ToolDefinition[] = [
       const request: Record<string, unknown> = {
         project_id: project,
         idea_id: input.idea_id,
-        evidence_ids: [...input.evidence_ids]
+        evidence_ids: [...input.evidence_ids],
+        ...(input.direction === undefined ? {} : { direction: input.direction }),
+        expected_versions: Object.fromEntries(drafts.map(draft => [draft.evidence_id, draft.updated_at]))
       }
       const summary = `把 ${input.evidence_ids.length} 条证据草稿标记为已确认。`
-      const impact = { idea_id: input.idea_id, drafts }
+      const impact = { idea_id: input.idea_id, drafts, ...(input.direction === undefined ? {} : { direction: input.direction }) }
       const confirmation = confirmations.enqueue(ctx.principal, {
         tool: 'evidence_confirm',
         args: request,
@@ -575,10 +631,25 @@ export function createEvidenceConfirmEffect(service: IdeasService): Confirmation
     if (typeof projectIdValue !== 'string' || typeof ideaId !== 'string' || !Array.isArray(evidenceIds)) {
       throw invalidInput('evidence_confirm args are incomplete')
     }
+    const direction = directionEnum.optional().parse(context.args['direction'])
+    if (context.confirmation.projectId !== projectIdValue) throw invalidInput('confirmation project mismatch')
+    const ids = z.array(id).min(1).parse(evidenceIds)
+    const versions = z.record(z.string(), z.string()).optional().parse(context.args['expected_versions'])
+    for (const evidenceId of ids) {
+      const evidence = service.evidenceById(projectIdValue, evidenceId)
+      if (evidence.ideaId !== ideaId) throw invalidInput('evidence does not belong to this idea')
+      if (versions !== undefined && versions[evidenceId] !== evidence.updatedAt) {
+        throw new AppError(AppErrorCode.Conflict, 'Evidence changed after confirmation was requested')
+      }
+    }
+    if (direction !== undefined) {
+      const confirmed = ids.map(evidenceId => service.confirmEvidenceItem(projectIdValue, evidenceId, 'user', direction).id)
+      return { confirmed, failed: [] }
+    }
     return service.executeEvidenceConfirm(
       projectIdValue,
       ideaId,
-      evidenceIds.filter((value): value is string => typeof value === 'string')
+      ids
     )
   }
 }

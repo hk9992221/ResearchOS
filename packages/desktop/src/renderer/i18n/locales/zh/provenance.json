@@ -1,0 +1,9 @@
+{
+  "provenance.date_range": "日期范围",
+  "provenance.from": "起始日期",
+  "provenance.to": "结束日期",
+  "provenance.all_dates": "不限日期",
+  "provenance.invalid": "请输入有效日期。",
+  "provenance.order": "结束日期不能早于起始日期。",
+  "provenance.empty_range": "调整日期范围、活动筛选或聚焦想法。"
+}

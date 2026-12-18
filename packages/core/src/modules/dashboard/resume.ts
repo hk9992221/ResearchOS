@@ -1,17 +1,11 @@
 import type { DashboardResume } from '@researchos/shared'
 
-import { dayStamp } from '../../clock'
+import { localDay, OPEN_TASKS_CONDITION } from './tasks'
 import type { Db } from '../../db/open'
 
-// Deadlines are local calendar dates, including across DST and month boundaries.
-function localDay(now: Date, offset: number): string {
-  return dayStamp(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + offset))
-}
 
 const OPEN_TASKS = `SELECT t.id, t.title, t.deadline
-  FROM tasks t LEFT JOIN task_columns c ON c.name = t."column"
-  WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.completed_at IS NULL
-    AND COALESCE(c.is_done, 0) = 0 AND t.deadline <> ''`
+  FROM tasks t WHERE ${OPEN_TASKS_CONDITION} AND t.deadline <> ''`
 
 export function readResume(db: Db, now: Date): DashboardResume {
   const notes = db.prepare(

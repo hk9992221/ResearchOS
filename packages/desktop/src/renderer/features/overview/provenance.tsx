@@ -19,13 +19,15 @@ import {
   IconButton,
   Skeleton,
   Tabs,
-  Toolbar
+  Toolbar,
+  TextInput
 } from '../../design/components'
 import { useT } from '../../i18n'
 import { routeHref, type RouteKind } from '../../routes'
 import { isContextKind, overviewApi, overviewKeys } from './api'
 import { milestoneLabel, milestoneTone, nodeTime } from './format'
 import { EgoGraph, LineageFlow } from './graphs'
+import { provenanceDateRange } from './provenance-date'
 import styles from './overview.module.css'
 
 const ENTITY_ROUTE: Readonly<Record<string, RouteKind>> = {
@@ -57,11 +59,15 @@ export function ProvenanceView({ projectId, onInspect }: ProvenanceViewProps): J
   const [milestones, setMilestones] = useState(false)
   const [granularity, setGranularity] = useState<ProvenanceGranularity>('week')
   const [focusIdeaId, setFocusIdeaId] = useState<string | null>(null)
+  const [fromDay, setFromDay] = useState('')
+  const [toDay, setToDay] = useState('')
+  const { from, to, error: rangeError } = provenanceDateRange(fromDay, toDay)
 
-  const filter = { milestones, granularity, focusIdeaId }
+  const filter = { milestones, granularity, focusIdeaId, from, to }
   const query = useQuery({
     queryKey: overviewKeys.provenance(projectId, filter),
-    queryFn: () => overviewApi.provenance(projectId, filter)
+    queryFn: () => overviewApi.provenance(projectId, filter),
+    enabled: rangeError === undefined
   })
 
   const report: ProvenanceReport | undefined = query.data
@@ -88,6 +94,15 @@ export function ProvenanceView({ projectId, onInspect }: ProvenanceViewProps): J
           value={granularity}
           onChange={(id) => setGranularity(id as ProvenanceGranularity)}
         />
+        <div className={styles.provenanceDates} role="group" aria-label={t('provenance.date_range')}>
+          <TextInput type="date" label={t('provenance.from')} hideLabel value={fromDay} onChange={setFromDay} />
+          <span aria-hidden="true">–</span>
+          <TextInput type="date" label={t('provenance.to')} hideLabel value={toDay} onChange={setToDay}
+            error={rangeError ? t('provenance.' + rangeError) : undefined} />
+          <Button variant="ghost" size="sm" disabled={!fromDay && !toDay} onClick={() => { setFromDay(''); setToDay('') }}>
+            {t('provenance.all_dates')}
+          </Button>
+        </div>
         {focusIdeaId !== null && (
           <Button variant="ghost" size="sm" icon={X} onClick={() => setFocusIdeaId(null)}>
             {t('shell.prov.clear_focus')}
@@ -95,7 +110,7 @@ export function ProvenanceView({ projectId, onInspect }: ProvenanceViewProps): J
         )}
       </Toolbar>
 
-      {query.isError && (
+      {!rangeError && query.isError && (
         <ErrorState
           title={t('shell.prov.load_fail')}
           message={query.error instanceof Error ? query.error.message : undefined}
@@ -104,9 +119,9 @@ export function ProvenanceView({ projectId, onInspect }: ProvenanceViewProps): J
         />
       )}
 
-      {query.isPending && <Skeleton rows={10} />}
+      {!rangeError && query.isPending && <Skeleton rows={10} />}
 
-      {query.isSuccess && report !== undefined && (
+      {!rangeError && query.isSuccess && report !== undefined && (
         <>
           {tree !== undefined && tree.roots.length > 0 && (
             <Card title={t('shell.prov.lineage_title')}>
@@ -127,7 +142,7 @@ export function ProvenanceView({ projectId, onInspect }: ProvenanceViewProps): J
             {report.nodes.length === 0 ? (
               <EmptyState
                 title={t('shell.prov.empty_range_title')}
-                description={t('shell.prov.empty_range_reason')}
+                description={t('provenance.empty_range')}
                 compact
                 headingLevel={3}
               />

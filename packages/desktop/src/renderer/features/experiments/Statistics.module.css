@@ -1,0 +1,14 @@
+.container { display: grid; gap: var(--space-4); min-width: 0; }
+.container details > summary { cursor: pointer; font-weight: 550; padding-block: var(--space-2); }
+.container details[open] > summary { margin-bottom: var(--space-2); }
+.line { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.line input:not([type=checkbox]) { padding: var(--space-2); color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.plot { max-width: 920px; width: 100%; margin-inline: auto; }
+.container tr:focus { outline: 2px solid var(--accent-default); outline-offset: -2px; }
+.container select { max-width: min(22rem, 100%); }
+.container summary { overflow-wrap: anywhere; }
+@media print {
+  :global(body) * { visibility: hidden; }
+  .plot, .plot * { visibility: visible; }
+  .plot { position: fixed; inset: 0; background: white; }
+}

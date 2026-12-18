@@ -23,6 +23,7 @@ import { routeHref } from '../../routes'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { ideasApi } from './api'
 import { DeriveDialog } from './DeriveDialog'
+import { VerificationPlanEditor } from './VerificationPlanEditor'
 import { EvidencePanel } from './EvidencePanel'
 import { HistoryTimeline } from './HistoryTimeline'
 import { LineageGraph } from './LineageGraph'
@@ -62,7 +63,7 @@ export default function IdeaDetailPage({
 
   const [params, setParams] = useSearchParams()
   const evidenceId = params.get('evidence')
-  const tab = tabIds.find((id) => id === params.get('view')) ?? 'overview'
+  const tab = params.has('evidenceRun') ? 'evidence' : tabIds.find((id) => id === params.get('view')) ?? 'overview'
   const setTab = (id: TabId): void => {
     const next = new URLSearchParams(params)
     if (id === 'overview') next.delete('view')
@@ -372,6 +373,7 @@ export default function IdeaDetailPage({
             </div>
           </div>
           <aside className={styles.overviewSide}>
+            <VerificationPlanEditor key={detail.id} projectId={projectId} idea={detail} archived={archived} />
             <h2 className={styles.subTitle}>{t('pages.ideas.sidebar_title')}</h2>
             <dl className={styles.sideRows}>
               <div className={styles.sideRow}>
@@ -441,7 +443,7 @@ export default function IdeaDetailPage({
       {tab === 'readiness' && <ReadinessPanel projectId={projectId} ideaId={entityId} />}
 
       <StatusDialog
-        key={`status-${entityId}`}
+        key={`status-${entityId}-${statusTarget ?? 'closed'}`}
         open={statusTarget !== null}
         projectId={projectId}
         idea={detail}

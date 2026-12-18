@@ -8,6 +8,7 @@ import { iconFor } from '../../app/icons'
 import { Banner, Button, SelectField, Skeleton, TextInput } from '../../design/components'
 import { useI18n, useT } from '../../i18n'
 import { literatureApi } from './api'
+import { SubscriptionResults, subscriptionResultKey } from './SubscriptionResults'
 import type { ToolProps } from './LibraryTools'
 import { paperDoi, paperOptions, type Drafts } from './LibraryToolsMetadata'
 import styles from './libraryTools.module.css'
@@ -245,6 +246,7 @@ export function Subscriptions(props: ToolProps) {
         setCurrent('')
         await list.refetch()
       }
+      await client.invalidateQueries({ queryKey: subscriptionResultKey(projectId) })
     }
   })
 
@@ -291,10 +293,10 @@ export function Subscriptions(props: ToolProps) {
             ? t('libraryTools.updated', { time: new Date(feed.updatedAt).toLocaleString(language) })
             : t('libraryTools.notChecked')}</p>
           {feed.error && <Banner tone="danger">{feed.error}</Banner>}
-          {(feed.entries.length > 0 || (feed.updatedAt && !feed.error)) &&
-            <Results {...props} key={feed.id + feed.updatedAt} entries={feed.entries} />}
+
         </>
       )}
+      <SubscriptionResults {...props} />
     </>
   )
 }

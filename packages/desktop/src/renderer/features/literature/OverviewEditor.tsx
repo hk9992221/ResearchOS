@@ -7,6 +7,7 @@
  * that page).
  */
 
+import { registerFlushHandler } from '../../lib/query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
@@ -15,7 +16,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import 'katex/dist/katex.min.css'
 
-import type { PaperNoteView, ProjectPaper } from '@researchos/shared'
+import type { PaperFilters } from '@researchos/shared'
 import { AppError, AppErrorCode } from '@researchos/shared'
 
 import {
@@ -28,46 +29,23 @@ import {
   Skeleton
 } from '../../design/components'
 import { useT } from '../../i18n'
-import { queryKeys } from '../../lib/query'
 import { useNavigate } from 'react-router-dom'
-import { routeHref } from '../../routes'
 import { literatureApi } from './api'
-import { paperDisplay, rosDestination, rosHrefs } from './model'
+import { rosDestination, rosHrefs } from './model'
+import { ReviewComparison } from './ReviewComparison'
 import styles from './literature.module.css'
 
 type Mode = 'source' | 'split' | 'preview'
 
-const FIELD_KEYS = [
-  'summary',
-  'problem',
-  'method',
-  'contribution',
-  'limitations',
-  'understanding'
-] as const
-
-type FieldKey = (typeof FIELD_KEYS)[number]
-
-const FIELD_LABEL: Readonly<Record<FieldKey, string>> = {
-  summary: 'pages.paper.field_summary',
-  problem: 'pages.paper.field_problem',
-  method: 'pages.paper.field_method',
-  contribution: 'pages.paper.field_contribution',
-  limitations: 'pages.paper.field_limitations',
-  understanding: 'pages.paper.field_understanding'
-}
-
-interface ComparisonData {
-  readonly papers: readonly ProjectPaper[]
-  readonly notes: ReadonlyMap<string, PaperNoteView>
-}
-
 export interface OverviewEditorProps {
   readonly projectId: string
   readonly archived: boolean
+  readonly selected?: readonly string[]
+  readonly filters?: PaperFilters
+  readonly current?: readonly string[] | null
 }
 
-export function OverviewEditor({ projectId, archived }: OverviewEditorProps): JSX.Element {
+export function OverviewEditor({ projectId, archived, selected = [], filters = {}, current = null }: OverviewEditorProps): JSX.Element {
   const t = useT()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -86,37 +64,20 @@ export function OverviewEditor({ projectId, archived }: OverviewEditorProps): JS
     queryFn: () => literatureApi.overview(projectId)
   })
 
-  const comparisonQuery = useQuery<ComparisonData>({
-    queryKey: ['literature', projectId, 'comparison'],
-    queryFn: async () => {
-      const page = await literatureApi.papers({ projectId, limit: 60, offset: 0 })
-      const notes = await Promise.all(
-        page.items.map(async (paper) => {
-          try {
-            return [paper.id, await literatureApi.paperNote(projectId, paper.id)] as const
-          } catch {
-            return [paper.id, null] as const
-          }
-        })
-      )
-      const map = new Map<string, PaperNoteView>()
-      for (const [paperId, note] of notes) if (note !== null) map.set(paperId, note)
-      return { papers: page.items, notes: map }
-    }
-  })
-
-  const loadedHash = overviewQuery.data?.bodyHash ?? null
   useEffect(() => {
-    if (overviewQuery.data === undefined) return
+    if (overviewQuery.data === undefined || saving) return
     const marker = overviewQuery.data?.bodyHash ?? ''
-    if (lastLoaded.current === marker && dirty) return
+    if (dirty && lastLoaded.current !== null) {
+      if (lastLoaded.current !== marker) setConflict(true)
+      return
+    }
     lastLoaded.current = marker
     setMarkdown(overviewQuery.data?.markdown ?? '')
     setBaseHash(overviewQuery.data?.bodyHash ?? null)
     setDirty(false)
-  }, [overviewQuery.data, dirty])
+  }, [overviewQuery.data, dirty, saving])
 
-  const save = async (force?: string): Promise<void> => {
+  const save = async (force?: string): Promise<boolean> => {
     setSaving(true)
     setSaveError(null)
     setConflict(false)
@@ -126,22 +87,31 @@ export function OverviewEditor({ projectId, archived }: OverviewEditorProps): JS
         markdown,
         force ?? baseHash ?? undefined
       )
+      lastLoaded.current = saved.fileHash
       setBaseHash(saved.fileHash)
       setSavedAt(saved.savedAt)
       setDirty(false)
       await queryClient.invalidateQueries({ queryKey: ['literature', projectId, 'overview'] })
+      return true
     } catch (cause) {
       if (cause instanceof AppError && cause.code === AppErrorCode.Conflict) {
         setConflict(true)
       }
       setSaveError(cause instanceof Error ? cause.message : String(cause))
+      return false
     } finally {
       setSaving(false)
     }
   }
 
+  useEffect(() => registerFlushHandler(async reason => {
+    if (reason !== 'backup' || (!dirty && !saving)) return
+    if (saving || archived || conflict || !await save()) throw Error('Unsaved overview')
+  }))
+
   const reload = async (): Promise<void> => {
     const fresh = await overviewQuery.refetch()
+    lastLoaded.current = fresh.data?.bodyHash ?? ''
     setMarkdown(fresh.data?.markdown ?? '')
     setBaseHash(fresh.data?.bodyHash ?? null)
     setDirty(false)
@@ -214,14 +184,13 @@ export function OverviewEditor({ projectId, archived }: OverviewEditorProps): JS
     )
   }
 
-  const comparison = comparisonQuery.data
   const editorColumn = (
     <textarea
       className={styles.editor}
       aria-label={t('pages.literature.overview_editor')}
       value={markdown}
       placeholder={t('pages.literature.overview_placeholder')}
-      disabled={archived}
+      disabled={archived || saving}
       onChange={(event) => {
         setMarkdown(event.target.value)
         setDirty(true)
@@ -269,70 +238,11 @@ export function OverviewEditor({ projectId, archived }: OverviewEditorProps): JS
         </Banner>
       )}
 
-      <Card title={t('pages.literature.overview_comparison')}>
-        {comparisonQuery.isPending ? (
-          <Skeleton rows={4} />
-        ) : comparisonQuery.isError ? (
-          <ErrorState
-            title={t('pages.literature.overview_comparison_fail')}
-            onRetry={() => void comparisonQuery.refetch()}
-            retryLabel={t('pages.literature.btn_retry')}
-          />
-        ) : comparison === undefined || comparison.papers.length === 0 ? (
-          <EmptyState
-            title={t('pages.literature.project_empty_title')}
-            description={t('pages.literature.project_empty_reason')}
-          />
-        ) : (
-          <div className={styles.comparisonWrap}>
-            <table className={styles.comparison} aria-label={t('pages.literature.overview_comparison')}>
-              <thead>
-                <tr>
-                  <th>{t('pages.literature.col_title')}</th>
-                  <th>{t('pages.literature.col_year')}</th>
-                  {FIELD_KEYS.map((field) => (
-                    <th key={field}>{t(FIELD_LABEL[field])}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {comparison.papers.map((paper) => {
-                  const display = paperDisplay(paper)
-                  const note = comparison.notes.get(paper.id)
-                  return (
-                    <tr key={paper.id}>
-                      <td>
-                        <button
-                          type="button"
-                          className={styles.paperLink}
-                          onClick={() => {
-                            const href = routeHref('paper', { projectId, entityId: paper.id })
-                            if (href !== undefined) navigate(href)
-                          }}
-                        >
-                          {display.title || t('pages.paper.untitled')}
-                        </button>
-                        {note === null && (
-                          <div>
-                            <Badge tone="neutral">{t('pages.literature.overview_no_note')}</Badge>
-                          </div>
-                        )}
-                      </td>
-                      <td className={styles.subtle}>{display.year ?? ''}</td>
-                      {FIELD_KEYS.map((field) => (
-                        <td key={field}>
-                          <span className={styles.cellText}>{note?.fields[field] ?? ''}</span>
-                        </td>
-                      ))}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-
+      <ReviewComparison projectId={projectId} archived={archived || saving}
+        selected={selected} filters={filters} current={current} onInsert={value => {
+          setMarkdown(previous => previous + (previous ? '\n\n' : '') + value + '\n')
+          setDirty(true)
+        }} />
       <Card
         title={t('pages.literature.tab_overview')}
         actions={
