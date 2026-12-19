@@ -256,10 +256,6 @@
   cursor: text;
 }
 
-.textLayer ::selection {
-  background: var(--accent-default);
-}
-
 .highlightLayer {
   position: absolute;
   inset: 0;
@@ -449,7 +445,9 @@
   display: contents;
 }
 
+/* The canvas paints the glyphs. Keep the selectable text invisible. */
 .textLayer ::selection {
+  color: transparent;
   background: color-mix(in srgb, var(--accent-default) 35%, transparent);
 }
 
