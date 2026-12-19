@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { HashRouter, Route, Routes } from 'react-router-dom'
 
 import { AppShell, type AppShellProps } from './app/AppShell'
@@ -9,6 +9,8 @@ import { I18nProvider, type LanguagePreference } from './i18n'
 import { createQueryClient, wireAppEvents } from './lib/query'
 
 export interface AppProps extends AppShellProps {
+  /** Shared with a host that can switch workspaces outside the wizard. */
+  readonly queryClient?: QueryClient
   /** Test/host seam; the stored preference is used otherwise. */
   readonly initialTheme?: ThemeMode
   readonly initialLanguage?: LanguagePreference
@@ -26,9 +28,10 @@ export interface AppProps extends AppShellProps {
 export default function App({
   initialTheme,
   initialLanguage,
+  queryClient: hostClient,
   ...shell
 }: AppProps): JSX.Element {
-  const [queryClient] = useState(createQueryClient)
+  const [queryClient] = useState(() => hostClient ?? createQueryClient())
 
   useEffect(() => wireAppEvents(queryClient), [queryClient])
 

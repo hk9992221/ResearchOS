@@ -206,12 +206,21 @@ export function createQueryClient(): QueryClient {
 /* ------------------------------------------------------------ flush hooks */
 
 export type FlushReason = 'close' | 'switch-workspace' | 'backup' | 'end-session'
-export type FlushHandler = (reason: FlushReason) => void | Promise<void>
+export type FlushHandler = (reason: FlushReason, requireSaved: boolean) => void | Promise<void>
 
 const flushHandlers = new Set<FlushHandler>()
 
-export async function flushEditors(reason: FlushReason): Promise<void> {
-  await Promise.all([...flushHandlers].map((handler) => handler(reason)))
+export async function flushEditors(
+  reason: FlushReason,
+  requireSaved = reason === 'backup' || reason === 'end-session'
+): Promise<void> {
+  // A failed editor must not skip the others or acknowledge while another
+  // editor is still writing. An async callback also catches synchronous throws.
+  const results = await Promise.allSettled(
+    [...flushHandlers].map(async (handler) => handler(reason, requireSaved))
+  )
+  const failure = results.find((result) => result.status === 'rejected')
+  if (failure) throw failure.reason
 }
 
 /**
@@ -321,15 +330,21 @@ export function wireAppEvents(client: QueryClient, source: AppEventSource = ipc)
   detach.push(
     source.on('app.flush', (event) => {
       void (async () => {
+        // Electron sends an unnumbered close. The native shell requires
+        // confirmation of the exact ticket for close, switch and backup.
+        const confirm = event.requestId !== undefined || event.reason === 'backup'
         let failed = false
         try {
-          await flushEditors(event.reason)
+          await flushEditors(event.reason, confirm)
         } catch {
           failed = true
         } finally {
           // Acknowledge the close handshake after every editor save settled.
           try {
-            await ipc.invoke('app.flush', { reason: event.reason, ...(event.reason === 'backup' ? { requestId: event.requestId, failed } : {}) })
+            await ipc.invoke('app.flush', {
+              reason: event.reason,
+              ...(confirm ? { requestId: event.requestId, failed } : {})
+            })
           } catch {
             // The window is closing; the main timeout is the backstop.
           }

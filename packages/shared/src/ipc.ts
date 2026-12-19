@@ -89,10 +89,50 @@ export type AppEvent =
 export type AppEventType = AppEvent['type']
 export type AppEventPayload<E extends AppEventType> = Extract<AppEvent, { type: E }>
 
+/** Compile-time assertion: instantiating it with a non-`never` type is an error. */
+type AssertExhaustive<T extends never> = T
+
+/**
+ * Every event type, in one place: `scripts/tauri-build/gen-contracts.mjs`
+ * generates the Rust table from this list, so the two sides cannot drift.
+ */
+export const APP_EVENT_TYPES = [
+  'ai.activity',
+  'app.flush',
+  'entity.changed',
+  'job.done',
+  'job.progress',
+  'mcp.confirmations.changed',
+  'mcp.status.changed',
+  'plugins.changed',
+  'plugins.event',
+  'plugins.navigate',
+  'plugins.prompt.cancel',
+  'plugins.prompt.request',
+  'plugins.toast',
+  'plugins.updated',
+  'prefers.reduced-motion.changed',
+  'theme.system.changed'
+] as const satisfies readonly AppEventType[]
+
+/** Fails the build when a new `AppEvent` variant is missing from `APP_EVENT_TYPES`. */
+export type _AllEventTypesListed = AssertExhaustive<
+  Exclude<AppEventType, (typeof APP_EVENT_TYPES)[number]>
+>
+
 export const APP_EVENT_CHANNEL_PREFIX = 'researchos:event:'
 
+/**
+ * Tauri 2 only accepts `[A-Za-z0-9\-/: _]` in event names and rejects `.`, so
+ * the channel name encodes the type's dots as slashes. The payload keeps the
+ * literal `type`; nothing decodes the channel back into a type.
+ */
+export function encodeEventType(type: AppEventType): string {
+  return type.replaceAll('.', '/')
+}
+
 export function appEventChannel(type: AppEventType): string {
-  return `${APP_EVENT_CHANNEL_PREFIX}${type}`
+  return `${APP_EVENT_CHANNEL_PREFIX}${encodeEventType(type)}`
 }
 
 /* --------------------------------------------------------------- bridge */

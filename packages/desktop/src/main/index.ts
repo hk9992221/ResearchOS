@@ -41,6 +41,7 @@ import { PluginPromptHost } from './plugins/prompt-host'
 import { createPluginDomainHandlers } from './plugins/domain-handlers'
 import { runNativeSmoke } from './native-smoke'
 import { createMainWindow, resolveAppIcon } from './window'
+import { exportRendererState } from './draft-export'
 
 // Privileged scheme registration must happen before app.whenReady().
 protocol.registerSchemesAsPrivileged([...pluginSchemePrivileges(), ...rosAssetSchemePrivileges()])
@@ -347,6 +348,9 @@ function bootstrap(): void {
 
   installRosAssetProtocol(() => integration?.workspaceRoot ?? null)
   mainWindow = openMainWindow()
+  // Opt-in migration helper: `RESEARCHOS_TAURI_DRAFT_EXPORT=<file>` dumps the
+  // renderer-owned drafts/home state and quits. Inert without the variable.
+  void exportRendererState(mainWindow, integration?.workspaceRoot ?? null)
 
   if (process.platform === 'darwin') {
     const icon = resolveAppIcon()

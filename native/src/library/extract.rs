@@ -1,0 +1,446 @@
+//! Source extraction: notes and papers into index documents.
+//!
+//! Port of `packages/core/src/modules/search/extract.ts` for the two sources the
+//! pilot covers (`scratchpad`/`paper_note` notes and `paper` metadata +
+//! full text). `db_record`, `idea` and `experiment_*` stay declared gaps: the
+//! status and query paths already understand their document ids.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+use serde_json::{Map, Value};
+
+use super::chunk::{
+    chunk_markdown, chunk_pdf_blocks, hash_text, is_cjk, join_chunk_text, PdfBlock,
+};
+use super::model::{
+    paper_fulltext_doc_id, paper_metadata_doc_id, Chunk, ExtractProblem, ExtractResult, IndexDoc,
+    Locator, PARSER_VERSION_MARKDOWN, PARSER_VERSION_PDF,
+};
+use super::pdf;
+
+/// `papers` row needed by the extractor.
+#[derive(Debug, Clone)]
+pub struct PaperSource {
+    pub id: String,
+    pub metadata: String,
+    pub file_path: Option<String>,
+    pub file_hash: Option<String>,
+    pub updated_at: String,
+}
+
+fn error_text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+/// Resolves a workspace-relative path, refusing anything that escapes the root.
+pub fn workspace_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let relative = relative.trim();
+    if relative.is_empty() {
+        return Err("path is empty".to_owned());
+    }
+    if relative.starts_with('/') || relative.starts_with('\\') || relative.contains(':') {
+        return Err(format!("path {relative:?} is not workspace-relative"));
+    }
+    let mut path = root.to_path_buf();
+    for part in relative.split(['/', '\\']) {
+        match part {
+            "" | "." => continue,
+            ".." => return Err(format!("path {relative:?} escapes the workspace")),
+            other => path.push(other),
+        }
+    }
+    Ok(path)
+}
+
+fn read_note_body(root: &Path, relative: &str) -> Result<String, String> {
+    let path = workspace_path(root, relative)?;
+    std::fs::read_to_string(&path)
+        .map_err(|error| format!("note file is missing: {relative} ({error})"))
+}
+
+/// `detectLang` from query.ts: 20% CJK already defeats word analysis.
+pub fn detect_lang(text: &str) -> String {
+    let mut cjk = 0u32;
+    let mut latin = 0u32;
+    for c in text.chars() {
+        if is_cjk(c) {
+            cjk += 1;
+        } else if c.is_alphabetic() {
+            latin += 1;
+        }
+    }
+    if cjk == 0 && latin == 0 {
+        return String::new();
+    }
+    if cjk > 0 && latin == 0 {
+        return "zh".to_owned();
+    }
+    if cjk * 4 >= latin {
+        "zh".to_owned()
+    } else {
+        "en".to_owned()
+    }
+}
+
+/// `markdownDoc`: title + body, chunks from the Markdown body only.
+#[allow(clippy::too_many_arguments)]
+pub fn markdown_doc(
+    doc_id: &str,
+    project_id: &str,
+    source: &'static str,
+    entity_type: &'static str,
+    entity_id: &str,
+    title: &str,
+    body: &str,
+    updated_at: &str,
+) -> IndexDoc {
+    let chunks = chunk_markdown(doc_id, body);
+    IndexDoc {
+        doc_id: doc_id.to_owned(),
+        project_id: project_id.to_owned(),
+        source,
+        entity_type,
+        entity_id: entity_id.to_owned(),
+        title: title.to_owned(),
+        lang: detect_lang(&format!("{title}\n{body}")),
+        updated_at: updated_at.to_owned(),
+        content_hash: hash_text(&format!("{title}\u{0}{body}")),
+        parser_version: PARSER_VERSION_MARKDOWN,
+        chunks,
+        no_text: false,
+    }
+}
+
+/* ------------------------------------------------------------ paper metadata */
+
+fn meta_authors(metadata: &Map<String, Value>) -> String {
+    let mut names: Vec<String> = Vec::new();
+    if let Some(Value::Array(creators)) = metadata.get("creators") {
+        for creator in creators {
+            let Value::Object(creator) = creator else {
+                continue;
+            };
+            let text = |key: &str| -> String {
+                creator
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned()
+            };
+            let joined = format!("{} {}", text("lastName"), text("firstName"));
+            let name = if joined.trim().is_empty() {
+                text("name")
+            } else {
+                joined.trim().to_owned()
+            };
+            if !name.is_empty() {
+                names.push(name);
+            }
+        }
+    }
+    names.join("; ")
+}
+
+fn meta_tags(metadata: &Map<String, Value>) -> String {
+    let mut tags: Vec<String> = Vec::new();
+    if let Some(Value::Array(items)) = metadata.get("tags") {
+        for item in items {
+            let Value::Object(item) = item else {
+                continue;
+            };
+            let tag = item.get("tag").and_then(Value::as_str).unwrap_or("").trim();
+            if !tag.is_empty() {
+                tags.push(tag.to_owned());
+            }
+        }
+    }
+    tags.join(", ")
+}
+
+fn meta_year(date: &str) -> String {
+    for field in date.split(|c: char| !c.is_ascii_digit()) {
+        if field.len() == 4 {
+            if let Ok(year) = field.parse::<i32>() {
+                if (1000..=2999).contains(&year) {
+                    return field.to_owned();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Searchable metadata text, one field per line so a hit points at a field.
+pub fn meta_text(metadata: &Map<String, Value>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut add = |label: &str, value: String| {
+        if !value.trim().is_empty() {
+            parts.push(format!("{label}: {value}"));
+        }
+    };
+    let text = |key: &str| -> String {
+        metadata
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    add("Title", text("title"));
+    add("Type", text("itemType"));
+    add("Authors", meta_authors(metadata));
+    add("Year", meta_year(&text("date")));
+    add("Venue", text("publicationTitle"));
+    add("DOI", text("DOI"));
+    add("URL", text("url"));
+    add("Abstract", text("abstractNote"));
+    add("Tags", meta_tags(metadata));
+    add("Language", text("language"));
+    parts.join("\n")
+}
+
+pub fn paper_metadata_chunks(doc_id: &str, metadata: &Map<String, Value>) -> Vec<Chunk> {
+    let mut chunks: Vec<Chunk> = Vec::new();
+    for (index, line) in meta_text(metadata).split('\n').enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let ordinal = chunks.len() as u32;
+        chunks.push(Chunk {
+            chunk_id: super::chunk::chunk_id(doc_id, ordinal),
+            doc_id: doc_id.to_owned(),
+            ordinal,
+            text: line.to_owned(),
+            content_hash: hash_text(line),
+            locator: Locator {
+                block_no: Some(index as u32),
+                heading: Some("Metadata".to_owned()),
+                ..Locator::default()
+            },
+        });
+    }
+    chunks
+}
+
+fn metadata_object(raw: &str) -> Result<Map<String, Value>, String> {
+    if raw.trim().is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Ok(Map::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn paper_title(metadata: &Map<String, Value>) -> String {
+    let title = metadata
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if title.is_empty() {
+        "Untitled paper".to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+/* ------------------------------------------------------------------ sources */
+
+/// Every Markdown note in the project (`scratchpad` and `paper_note` kinds).
+pub fn note_docs(conn: &Connection, root: &Path, project_id: &str) -> ExtractResult {
+    let mut result = ExtractResult::default();
+    let mut statement = match conn.prepare(
+        "SELECT id, title, file_path, kind, updated_at FROM notes
+          WHERE deleted_at IS NULL AND kind IN ('scratchpad','paper_note')
+          ORDER BY id",
+    ) {
+        Ok(statement) => statement,
+        Err(error) => {
+            result.problems.push(ExtractProblem {
+                doc_id: "notes".to_owned(),
+                error: error_text(error),
+            });
+            return result;
+        }
+    };
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    });
+    let Ok(rows) = rows else {
+        return result;
+    };
+    for row in rows.flatten() {
+        let (note_id, title, file_path, kind, updated_at) = row;
+        let doc_id = format!("note:{note_id}");
+        match read_note_body(root, &file_path) {
+            Ok(body) => {
+                let source = if kind == "paper_note" {
+                    "paper_note"
+                } else {
+                    "scratchpad"
+                };
+                result.docs.push(markdown_doc(
+                    &doc_id,
+                    project_id,
+                    source,
+                    "note",
+                    &note_id,
+                    &title,
+                    &body,
+                    &updated_at,
+                ));
+            }
+            Err(error) => result.problems.push(ExtractProblem { doc_id, error }),
+        }
+    }
+    result
+}
+
+/// One paper's metadata document plus its PDF full text (global partition).
+///
+/// `reparse_pdf` is accepted for contract compatibility but the parser always
+/// re-reads the copy: the legacy shortcut reused chunks when the file hash was
+/// unchanged, and this build does not have that cache yet (recorded as a gap in
+/// the A4 report).
+pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> ExtractResult {
+    let _ = reparse_pdf;
+    let mut result = ExtractResult::default();
+    let metadata_doc_id = paper_metadata_doc_id(&paper.id);
+    let metadata = match metadata_object(&paper.metadata) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            result.problems.push(ExtractProblem {
+                doc_id: metadata_doc_id,
+                error: format!("paper {} metadata is not JSON: {error}", paper.id),
+            });
+            return result;
+        }
+    };
+    let title = paper_title(&metadata);
+    let meta = meta_text(&metadata);
+    result.docs.push(IndexDoc {
+        doc_id: metadata_doc_id.clone(),
+        project_id: String::new(),
+        source: "paper_metadata",
+        entity_type: "paper",
+        entity_id: paper.id.clone(),
+        title: title.clone(),
+        lang: detect_lang(&meta),
+        updated_at: paper.updated_at.clone(),
+        content_hash: hash_text(&meta),
+        parser_version: PARSER_VERSION_MARKDOWN,
+        chunks: paper_metadata_chunks(&metadata_doc_id, &metadata),
+        no_text: false,
+    });
+
+    let full_doc_id = paper_fulltext_doc_id(&paper.id);
+    let Some(relative) = paper
+        .file_path
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return result;
+    };
+    let absolute = match workspace_path(root, relative) {
+        Ok(path) => path,
+        Err(error) => {
+            result.problems.push(ExtractProblem {
+                doc_id: full_doc_id,
+                error,
+            });
+            return result;
+        }
+    };
+    let data = match std::fs::read(&absolute) {
+        Ok(data) => data,
+        Err(error) => {
+            result.problems.push(ExtractProblem {
+                doc_id: full_doc_id,
+                error: format!("PDF copy is missing ({error})"),
+            });
+            return result;
+        }
+    };
+    let parsed = match pdf::parse(&data) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            result.problems.push(ExtractProblem {
+                doc_id: full_doc_id,
+                error,
+            });
+            return result;
+        }
+    };
+    if parsed.blocks.is_empty() {
+        result.docs.push(IndexDoc {
+            doc_id: full_doc_id.clone(),
+            project_id: String::new(),
+            source: "paper_fulltext",
+            entity_type: "paper",
+            entity_id: paper.id.clone(),
+            title: title.clone(),
+            lang: String::new(),
+            updated_at: paper.updated_at.clone(),
+            content_hash: hash_text(&format!(
+                "no_text\u{0}{}\u{0}{title}",
+                paper.file_hash.clone().unwrap_or_default()
+            )),
+            parser_version: PARSER_VERSION_PDF,
+            chunks: Vec::new(),
+            no_text: true,
+        });
+        return result;
+    }
+    let blocks: Vec<PdfBlock> = parsed.blocks;
+    let chunks = chunk_pdf_blocks(&full_doc_id, &blocks);
+    let text = join_chunk_text(&chunks);
+    result.docs.push(IndexDoc {
+        doc_id: full_doc_id,
+        project_id: String::new(),
+        source: "paper_fulltext",
+        entity_type: "paper",
+        entity_id: paper.id.clone(),
+        title: title.clone(),
+        lang: detect_lang(&text),
+        updated_at: paper.updated_at.clone(),
+        content_hash: hash_text(&format!(
+            "{}\u{0}{title}\u{0}{text}",
+            paper.file_hash.clone().unwrap_or_default()
+        )),
+        parser_version: PARSER_VERSION_PDF,
+        chunks,
+        no_text: false,
+    });
+    result
+}
+
+/// Loads every paper row the global index covers.
+pub fn paper_sources(conn: &Connection) -> Result<Vec<PaperSource>, crate::storage::StorageError> {
+    use crate::storage::{StorageCode, StorageError};
+    let storage =
+        |error: rusqlite::Error| StorageError::new(StorageCode::Internal, error.to_string());
+    let mut statement = conn
+        .prepare("SELECT id, metadata, file_path, file_hash, updated_at FROM papers ORDER BY id")
+        .map_err(storage)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(PaperSource {
+                id: row.get(0)?,
+                metadata: row.get(1)?,
+                file_path: row.get(2)?,
+                file_hash: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        })
+        .map_err(storage)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(storage)
+}

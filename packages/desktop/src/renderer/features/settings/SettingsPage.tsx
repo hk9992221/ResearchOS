@@ -8,6 +8,7 @@ import { ExternalTab } from './ExternalTab'
 import { McpTab } from './McpTab'
 import { SearchTab } from './SearchTab'
 import { StorageTab } from './StorageTab'
+import { UpdatePanel } from './UpdatePanel'
 import { WorkspaceTab } from './WorkspaceTab'
 
 const TABS = [
@@ -16,7 +17,8 @@ const TABS = [
   { id: 'ai', key: 'pages.settings.tab_ai' },
   { id: 'mcp', key: 'pages.settings.tab_mcp' },
   { id: 'search', key: 'pages.settings.tab_search' },
-  { id: 'storage', key: 'pages.settings.tab_storage' }
+  { id: 'storage', key: 'pages.settings.tab_storage' },
+  { id: 'updates', key: 'pages.settings.update.tab' }
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
@@ -25,7 +27,7 @@ function isTabId(value: string | null): value is TabId {
   return TABS.some((tab) => tab.id === value)
 }
 
-/** Settings: six deep-linkable sections (Go pages/settings*.go). */
+/** Settings sections support direct links. */
 export default function SettingsPage(_props: RouteFeatureProps): JSX.Element {
   const t = useT()
   const [params, setParams] = useSearchParams()
@@ -51,6 +53,7 @@ export default function SettingsPage(_props: RouteFeatureProps): JSX.Element {
       {active === 'mcp' && <McpTab />}
       {active === 'search' && <SearchTab />}
       {active === 'storage' && <StorageTab />}
+      {active === 'updates' && <UpdatePanel />}
     </Page>
   )
 }

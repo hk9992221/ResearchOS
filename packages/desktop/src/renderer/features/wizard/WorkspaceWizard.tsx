@@ -1,3 +1,4 @@
+import { UpdatePanel } from '../settings/UpdatePanel'
 import { BackupPanel } from '../settings/BackupPanel'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -193,6 +194,7 @@ export default function WorkspaceWizard(): JSX.Element {
               {t('pages.wizard.btn_start')}
             </Button>
           </div>
+          <UpdatePanel />
         </>
       )}
 

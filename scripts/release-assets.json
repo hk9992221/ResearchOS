@@ -1,0 +1,19 @@
+{
+  "win32-x64": [
+    "win-x64-setup.exe",
+    "win-x64-portable.exe"
+  ],
+  "darwin-x64": [
+    "mac-x64.dmg",
+    "mac-x64.zip"
+  ],
+  "darwin-arm64": [
+    "mac-arm64.dmg",
+    "mac-arm64.zip"
+  ],
+  "linux-x64": [
+    "linux-x86_64.AppImage",
+    "linux-amd64.deb",
+    "linux-x86_64.rpm"
+  ]
+}

@@ -25,5 +25,9 @@ out/
 *.tsbuildinfo
 .vite/
 
+# Native compiler output and generated Tauri schemas
+/native/target/
+/native/gen/schemas/
+
 # electron-builder output
 release/
