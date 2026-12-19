@@ -1,0 +1,37 @@
+[package]
+name = "researchos-native"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+description = "ResearchOS native shell (Tauri 2 + Rust): dispatch core, contracts, build entry"
+license = "UNLICENSED"
+
+[lib]
+name = "researchos_native"
+path = "src/lib.rs"
+
+[[bin]]
+name = "researchos-native"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# A1 owns storage; `bundled` guarantees FTS5 trigram + JSON1 on every host.
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+# A2's `app.pickFolder`: folder picker only, granted to the main window alone.
+tauri-plugin-dialog = "=2.8.4"
+ureq = { version = "3.1", default-features = false, features = ["rustls"] }
+sha2 = "0.11"
+semver = "1"
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

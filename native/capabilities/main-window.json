@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Only the application main window may reach the native command surface. Plugin and auxiliary windows get no capability; the Rust dispatcher re-checks the window label.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}

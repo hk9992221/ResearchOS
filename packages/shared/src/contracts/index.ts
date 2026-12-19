@@ -96,6 +96,8 @@ export const COMMAND_CHANNELS = [
   'app.diagnostics',
   'app.flush',
   'app.info',
+  'app.update.check',
+  'app.update.download',
   'app.log',
   'app.nativeSmoke',
   'app.pickFile',

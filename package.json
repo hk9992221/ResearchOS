@@ -1,6 +1,6 @@
 {
   "name": "researchos",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "private": true,
   "description": "ResearchOS desktop application (Electron + TypeScript monorepo)",
   "packageManager": "pnpm@10.11.0",
@@ -13,6 +13,8 @@
     "build": "pnpm run build:libs && pnpm --filter @researchos/desktop build",
     "dist": "pnpm run build && electron-builder --win --x64 --publish never",
     "dist:dir": "pnpm run build && electron-builder --win --x64 --dir --publish never",
+    "build:tauri:ui": "pnpm run build:libs && pnpm --dir packages/desktop exec vite build --config tauri/vite.config.ts",
+    "build:tauri": "pnpm run build:tauri:ui && cargo build --locked --release --manifest-path native/Cargo.toml --target-dir out/tauri/target",
     "build:libs": "pnpm --filter @researchos/shared build && pnpm --filter @researchos/core build",
     "typecheck": "pnpm run build:libs && pnpm --filter @researchos/shared typecheck && pnpm --filter @researchos/core typecheck && pnpm --filter @researchos/desktop typecheck",
     "test": "vitest run",

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      Plugin panels use a sandboxed child frame and the renderer's message bridge.
+      `ipc:` / `http://ipc.localhost` are the
+      Tauri 2 IPC endpoints; everything else stays same-origin.
+      `wasm-unsafe-eval` is the single narrow exception, for the pdf.js JBIG2 /
+      JPEG-2000 decoders copied into `pdfjs/wasm/`. It is not `unsafe-eval`.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://ros-asset.localhost ros-asset://workspace; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://ros-asset.localhost ros-asset://workspace; frame-src http://ros-plugin.localhost ros-plugin://localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ResearchOS</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

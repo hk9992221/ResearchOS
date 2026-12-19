@@ -13,6 +13,7 @@ import type {
   ThemeMode
 } from '@researchos/shared'
 
+import { checkRelease, downloadRelease } from '../../app-update'
 import type { FlushCoordinator, FlushReason } from '../../flush'
 import { noPayloadValidator, type CommandRouter } from '../router'
 
@@ -214,6 +215,23 @@ export function registerAppHandlers(router: CommandRouter, deps: AppHandlerDeps)
       schemaVersion: 1
     }
   })
+
+  const target = `${process.platform}-${process.arch}`
+  router.registerHandler('app.update.check', noPayloadValidator, () =>
+    checkRelease(fetch, app.getVersion(), target)
+  )
+  router.registerHandler('app.update.download', {
+    parse(input) {
+      if (!input || typeof input !== 'object' || !('name' in input) ||
+          typeof input.name !== 'string' || input.name.length > 128) throw new Error('Invalid package name')
+      return { name: input.name }
+    }
+  }, ({ name }) => downloadRelease(fetch, app.getVersion(), target, name, async () => {
+    const window = deps.getMainWindow()
+    const options: OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0] ?? null
+  }))
 
   router.registerHandler('app.nativeSmoke', noPayloadValidator, (): DbSmokeResult => deps.runNativeSmoke())
 

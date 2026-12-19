@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
 import {
-  APP_EVENT_CHANNEL_PREFIX,
+  appEventChannel,
   type AppEventPayload,
   type AppEventType,
   type CommandChannel,
@@ -34,7 +34,7 @@ const bridge: ResearchOsBridge = {
   },
 
   on<E extends AppEventType>(event: E, handler: (payload: AppEventPayload<E>) => void): () => void {
-    const channel = `${APP_EVENT_CHANNEL_PREFIX}${event}`
+    const channel = appEventChannel(event)
     const listener = (_event: IpcRendererEvent, payload: unknown): void => {
       // Payloads are produced by this app's main process for this event type.
       handler(payload as AppEventPayload<E>)
@@ -46,7 +46,7 @@ const bridge: ResearchOsBridge = {
   },
 
   off<E extends AppEventType>(event: E, handler: (payload: AppEventPayload<E>) => void): void {
-    const channel = `${APP_EVENT_CHANNEL_PREFIX}${event}`
+    const channel = appEventChannel(event)
     const entry = subscriptions.find((item) => item.channel === channel && item.handler === handler)
     if (entry !== undefined) removeSubscription(entry)
   },

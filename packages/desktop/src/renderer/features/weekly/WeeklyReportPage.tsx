@@ -185,8 +185,8 @@ export default function WeeklyReportPage({
   }, [saveNow])
   useEffect(
     () =>
-      registerFlushHandler(async (reason) => {
-        if (!(await saveRef.current()) && (reason === 'end-session' || reason === 'backup')) throw new Error(t('resume.unsaved'))
+      registerFlushHandler(async (_reason, requireSaved) => {
+        if (!(await saveRef.current()) && requireSaved) throw new Error(t('resume.unsaved'))
       }),
     [t]
   )

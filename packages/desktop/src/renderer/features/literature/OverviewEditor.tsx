@@ -104,8 +104,8 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
     }
   }
 
-  useEffect(() => registerFlushHandler(async reason => {
-    if (reason !== 'backup' || (!dirty && !saving)) return
+  useEffect(() => registerFlushHandler(async (reason, requireSaved) => {
+    if (!requireSaved || reason === 'end-session' || (!dirty && !saving)) return
     if (saving || archived || conflict || !await save()) throw Error('Unsaved overview')
   }))
 

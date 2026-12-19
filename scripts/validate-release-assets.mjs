@@ -1,31 +1,16 @@
 #!/usr/bin/env node
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 const [directory, version, platform, arch] = process.argv.slice(2)
 if (!directory || !version || !platform) {
   throw new Error('Usage: node validate-release-assets.mjs OUTPUT_DIRECTORY VERSION win|mac|linux|all [x64|arm64]')
 }
-const files = {
-  'win-x64': [
-    `ResearchOS-${version}-win-x64-setup.exe`,
-    `ResearchOS-${version}-win-x64-portable.exe`
-  ],
-  'mac-x64': [
-    `ResearchOS-${version}-mac-x64.dmg`,
-    `ResearchOS-${version}-mac-x64.zip`
-  ],
-  'mac-arm64': [
-    `ResearchOS-${version}-mac-arm64.dmg`,
-    `ResearchOS-${version}-mac-arm64.zip`
-  ],
-  // electron-builder uses Debian's amd64 convention and x86_64 for RPM/AppImage.
-  'linux-x64': [
-    `ResearchOS-${version}-linux-amd64.deb`,
-    `ResearchOS-${version}-linux-x86_64.rpm`,
-    `ResearchOS-${version}-linux-x86_64.AppImage`
-  ]
-}
+const formats = JSON.parse(readFileSync(new URL('./release-assets.json', import.meta.url), 'utf8'))
+const files = Object.fromEntries(Object.entries(formats).map(([target, suffixes]) => [
+  target.replace(/^win32-/, 'win-').replace(/^darwin-/, 'mac-'),
+  suffixes.map(suffix => `ResearchOS-${version}-${suffix}`)
+]))
 const expected = platform === 'all'
   ? Object.values(files).flat()
   : files[`${platform}-${arch}`]

@@ -60,6 +60,12 @@ jobs:
               echo "Version mismatch in $manifest: $SOURCE_VERSION (expected $VERSION)"; exit 1
             fi
           done
+          test "$(node -p 'require("./native/tauri.conf.json").version')" = "$VERSION" || {
+            echo 'Tauri application version mismatch'; exit 1
+          }
+          grep -Fxq "version = \"$VERSION\"" native/Cargo.toml || {
+            echo 'Native package version mismatch'; exit 1
+          }
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             TAG_SHA="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
             # After an amended release-tooling commit, the immutable tag can

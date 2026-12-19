@@ -21,8 +21,27 @@ export interface SavePathResult {
   path?: string
 }
 
+export interface UpdateAsset {
+  name: string
+  size: number
+  digest: string
+}
+
+export interface ReleaseCheck {
+  status: 'available' | 'current' | 'unpublished' | 'unsupported' | 'limited' | 'failed'
+  version?: string
+  tag?: string
+  assets: UpdateAsset[]
+}
+
+export type ReleaseDownload =
+  | { status: 'saved'; path: string }
+  | { status: 'canceled' | 'exists' | 'changed' | 'invalid' | 'failed' | 'limited' }
+
 export interface AppCommands {
   'app.info': { req: void; res: AppInfo }
+  'app.update.check': { req: void; res: ReleaseCheck }
+  'app.update.download': { req: { name: string }; res: ReleaseDownload }
 
   'app.preferences.get': { req: void; res: AppPreferences }
   'app.preferences.set': { req: { patch: Partial<AppPreferences> }; res: AppPreferences }

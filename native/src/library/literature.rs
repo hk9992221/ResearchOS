@@ -1,0 +1,1128 @@
+//! `literature.papers.*`, `literature.annotations.*` and
+//! `literature.paperNote.get`.
+//!
+//! Ports of `library/query.ts`, `annotations.ts` and `library/papernote.ts` over
+//! A1's session. One deliberate behaviour change is documented in the run
+//! report: `annotations.create` validates `pageNo` against the real page count
+//! of the PDF copy instead of accepting any positive integer.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+use crate::contracts::context::WorkspaceId;
+use crate::contracts::error::{AppError, ErrorCode};
+use crate::storage::{DatabaseKind, WorkspaceSession};
+
+use super::extract::workspace_path;
+use super::ids::{is_valid_id, new_id};
+use super::pdf;
+use super::store::WithApp;
+
+type StorageResult<T> = Result<T, AppError>;
+
+fn storage(error: crate::storage::StorageError) -> AppError {
+    crate::storage::session::to_app_error(&error)
+}
+
+fn invalid(message: impl Into<String>, field: &str) -> AppError {
+    AppError::new(ErrorCode::InvalidArgument, message).detail("field", field)
+}
+
+pub struct Literature<'a> {
+    pub session: &'a Arc<WorkspaceSession>,
+    pub workspace: &'a WorkspaceId,
+}
+
+pub struct ProjectInfo {
+    pub id: String,
+    pub name: String,
+    pub archived: bool,
+}
+
+impl<'a> Literature<'a> {
+    fn global(&self) -> StorageResult<Arc<crate::storage::DbHandle>> {
+        self.session
+            .handle(self.workspace, DatabaseKind::Global)
+            .map_err(storage)
+    }
+
+    fn project_handle(&self, project_id: &str) -> StorageResult<Arc<crate::storage::DbHandle>> {
+        self.session
+            .open_project(self.workspace, project_id)
+            .map_err(storage)?;
+        self.session
+            .project_handle(self.workspace, project_id)
+            .map_err(storage)
+    }
+
+    pub fn project_info(&self, project_id: &str) -> StorageResult<ProjectInfo> {
+        let global = self.global()?;
+        global.with_app(|conn| {
+            conn.query_row(
+                "SELECT id, name, status FROM projects WHERE id = ?",
+                params![project_id],
+                |row| {
+                    Ok(ProjectInfo {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        archived: row.get::<_, String>(2)? == "archived",
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| {
+                AppError::new(
+                    ErrorCode::Internal,
+                    format!("project lookup failed: {error}"),
+                )
+            })?
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::NotFound, format!("项目 {project_id} 不存在"))
+                    .detail("project_id", project_id)
+            })
+        })
+    }
+
+    fn require_active(&self, project_id: &str) -> StorageResult<ProjectInfo> {
+        let info = self.project_info(project_id)?;
+        if info.archived {
+            return Err(AppError::new(
+                ErrorCode::ArchivedReadOnly,
+                format!("项目《{}》已归档，只能查看", info.name),
+            )
+            .detail("project_id", project_id));
+        }
+        Ok(info)
+    }
+
+    fn require_paper(&self, paper_id: &str) -> StorageResult<Value> {
+        if !is_valid_id(paper_id) {
+            return Err(invalid(
+                format!(
+                    "无效的文献 ID {}",
+                    serde_json::to_string(paper_id).unwrap_or_default()
+                ),
+                "paper_id",
+            ));
+        }
+        let global = self.global()?;
+        let looked_up =
+            global.with_app(|conn| {
+                Ok::<_, AppError>(
+            conn.query_row(
+                "SELECT id, zotero_library_id, zotero_key, attachment_key, metadata, file_path,
+                        file_hash, file_size, file_state, source_state, last_synced_at,
+                        imported_at, updated_at
+                   FROM papers WHERE id = ?",
+                params![paper_id],
+                |row| {
+                    let mut map = Map::new();
+                    map.insert("id".into(), json!(row.get::<_, String>(0)?));
+                    map.insert("zoteroLibraryId".into(), json!(row.get::<_, String>(1)?));
+                    map.insert("zoteroKey".into(), json!(row.get::<_, String>(2)?));
+                    map.insert("attachmentKey".into(), json!(row.get::<_, Option<String>>(3)?));
+                    map.insert("metadata".into(), json!(row.get::<_, String>(4)?));
+                    map.insert("filePath".into(), json!(row.get::<_, Option<String>>(5)?));
+                    map.insert("fileHash".into(), json!(row.get::<_, Option<String>>(6)?));
+                    map.insert("fileSize".into(), json!(row.get::<_, Option<i64>>(7)?));
+                    map.insert("fileState".into(), json!(row.get::<_, String>(8)?));
+                    map.insert("sourceState".into(), json!(row.get::<_, String>(9)?));
+                    map.insert("lastSyncedAt".into(), json!(row.get::<_, Option<String>>(10)?));
+                    map.insert("importedAt".into(), json!(row.get::<_, String>(11)?));
+                    map.insert("updatedAt".into(), json!(row.get::<_, String>(12)?));
+                    Ok(Value::Object(map))
+                },
+            )
+            .optional())
+            })?;
+        let row = looked_up.map_err(|error| {
+            AppError::new(ErrorCode::Internal, format!("paper lookup failed: {error}"))
+        })?;
+        row.ok_or_else(|| {
+            AppError::new(ErrorCode::NotFound, format!("文献 {paper_id} 不存在"))
+                .detail("paper_id", paper_id)
+        })
+    }
+
+    fn root(&self) -> StorageResult<std::path::PathBuf> {
+        self.session
+            .root()
+            .ok_or_else(|| AppError::new(ErrorCode::NotWorkspace, "no workspace is open"))
+    }
+
+    /// Real page count of the paper's local PDF copy.
+    pub fn paper_page_count(&self, paper_id: &str) -> StorageResult<Option<u32>> {
+        let paper = self.require_paper(paper_id)?;
+        let Some(relative) = paper.get("filePath").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        if relative.trim().is_empty() {
+            return Ok(None);
+        }
+        let absolute =
+            workspace_path(&self.root()?, relative).map_err(|error| invalid(error, "file_path"))?;
+        let Ok(data) = std::fs::read(&absolute) else {
+            return Ok(None);
+        };
+        let pages = pdf::page_count(&data);
+        Ok((pages > 0).then_some(pages))
+    }
+
+    /* ---------------------------------------------------------- papers */
+
+    pub fn list_papers(
+        &self,
+        project_id: &str,
+        filters: &PaperFilters,
+        limit: i64,
+        offset: i64,
+    ) -> StorageResult<Value> {
+        self.project_info(project_id)?;
+        let handle = self.project_handle(project_id)?;
+        let global = self.global()?;
+        let root = self.root()?;
+        let limit = limit.clamp(1, 200);
+        let offset = offset.max(0);
+        let items = handle.with_app(|conn| {
+            let links = link_rows(conn, project_id, filters)?;
+            let notes = note_ids(conn, project_id)?;
+            let mut items: Vec<Value> = Vec::new();
+            let mut total = 0i64;
+            for link in links {
+                let Some(paper) = global.with_app(|global| {
+                    paper_row(global, &link.paper_id).map_err(|error| {
+                        AppError::new(ErrorCode::Internal, format!("paper lookup failed: {error}"))
+                    })
+                })?
+                else {
+                    continue;
+                };
+                let metadata = link
+                    .metadata
+                    .clone()
+                    .unwrap_or_else(|| paper.raw_metadata.clone());
+                let meta = parse_metadata(&metadata);
+                let reading_status = link
+                    .reading_status
+                    .clone()
+                    .unwrap_or_else(|| "unread".to_owned());
+                if let Some(expected) = &filters.reading_status {
+                    if expected != &reading_status {
+                        continue;
+                    }
+                }
+                let tags: Vec<Value> = link
+                    .tags
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok())
+                    .unwrap_or_default();
+                if let Some(tag) = &filters.tag {
+                    let wanted = tag.trim().to_lowercase();
+                    let hit = tags.iter().any(|tag| {
+                        tag.get("name")
+                            .and_then(Value::as_str)
+                            .map(|name| name.to_lowercase() == wanted)
+                            .unwrap_or(false)
+                    });
+                    if !hit {
+                        continue;
+                    }
+                }
+                let note_id = notes.get(&link.paper_id).cloned();
+                if let Some(expected) = filters.has_note {
+                    if (note_id.is_some()) != expected {
+                        continue;
+                    }
+                }
+                if let Some(term) = filters
+                    .q
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    let term = term.to_lowercase();
+                    if !metadata.to_lowercase().contains(&term) {
+                        continue;
+                    }
+                }
+                if let Some(author) = filters
+                    .author
+                    .as_deref()
+                    .map(|v| v.trim().to_lowercase())
+                    .filter(|v| !v.is_empty())
+                {
+                    if !meta.authors.to_lowercase().contains(&author) {
+                        continue;
+                    }
+                }
+                if let Some(year) = filters.year {
+                    if meta.year != year {
+                        continue;
+                    }
+                }
+                if let Some(state) = &filters.source_state {
+                    if &paper.source_state != state {
+                        continue;
+                    }
+                }
+                let broken = paper.broken(&root);
+                if let Some(state) = &filters.file_state {
+                    let actual = if broken { "missing" } else { &paper.file_state };
+                    if state != actual {
+                        continue;
+                    }
+                }
+                if total >= offset && (items.len() as i64) < limit {
+                    let mut view = paper.view(
+                        &metadata,
+                        &meta,
+                        note_id.clone(),
+                        Some(link.linked_at.clone()),
+                        broken,
+                    );
+                    let object = view.as_object_mut().expect("paper view object");
+                    object.insert("tags".into(), Value::Array(tags));
+                    object.insert("readingStatus".into(), json!(reading_status));
+                    object.insert("versions".into(), json!(version_ids(conn, &link.paper_id)?));
+                    object.insert("folderIds".into(), json!(folder_ids(conn, &link.paper_id)?));
+                    items.push(view);
+                }
+                total += 1;
+            }
+            Ok(json!({
+                "items": items,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+            }))
+        })?;
+        Ok(items)
+    }
+
+    pub fn get_paper(&self, project_id: &str, paper_id: &str) -> StorageResult<Value> {
+        self.project_info(project_id)?;
+        let handle = self.project_handle(project_id)?;
+        let paper = self.require_paper(paper_id)?;
+        let root = self.root()?;
+        handle.with_app(|conn| {
+            let metadata = conn
+                .query_row(
+                    "SELECT metadata FROM paper_library WHERE project_id = ? AND paper_id = ?",
+                    params![project_id, paper_id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .flatten()
+                .unwrap_or_else(|| {
+                    paper
+                        .get("metadata")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned()
+                });
+            let linked_at = conn
+                .query_row(
+                    "SELECT linked_at FROM project_papers WHERE project_id = ? AND paper_id = ?",
+                    params![project_id, paper_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .ok()
+                .flatten();
+            if linked_at.is_none() {
+                return Err(AppError::new(
+                    ErrorCode::NotFound,
+                    format!("文献 {paper_id} 未关联到项目 {project_id}"),
+                )
+                .detail("paperId", paper_id));
+            }
+            let note_id = note_ids(conn, project_id)?.get(paper_id).cloned();
+            let parsed = parse_metadata(&metadata);
+            let row = PaperRecord::from_value(&paper);
+            Ok(row.view(&metadata, &parsed, note_id, linked_at, row.broken(&root)))
+        })
+    }
+
+    /* ----------------------------------------------------- annotations */
+
+    pub fn list_annotations(&self, project_id: &str, paper_id: &str) -> StorageResult<Value> {
+        self.project_info(project_id)?;
+        let handle = self.project_handle(project_id)?;
+        handle.with_app(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT id, paper_id, project_id, note_id, evidence_id, page_no, rects,
+                            quote, color, locator, created_at, updated_at
+                       FROM paper_annotations
+                      WHERE project_id = ? AND paper_id = ?
+                      ORDER BY page_no, created_at, id",
+                )
+                .map_err(internal)?;
+            let rows = statement
+                .query_map(params![project_id, paper_id], annotation_row)
+                .map_err(internal)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(internal)?);
+            }
+            Ok(Value::Array(out))
+        })
+    }
+
+    pub fn create_annotation(
+        &self,
+        project_id: &str,
+        paper_id: &str,
+        input: &CreateAnnotation,
+    ) -> StorageResult<Value> {
+        self.require_active(project_id)?;
+        self.require_paper(paper_id)?;
+        let handle = self.project_handle(project_id)?;
+        let linked = handle.with_app(|conn| {
+            conn.query_row(
+                "SELECT 1 FROM project_papers WHERE project_id = ? AND paper_id = ?",
+                params![project_id, paper_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(internal)
+        })?;
+        if linked.is_none() {
+            return Err(AppError::new(ErrorCode::Conflict, "论文尚未关联到该项目")
+                .detail("paper_id", paper_id));
+        }
+        if input.page_no < 1 {
+            return Err(
+                AppError::new(ErrorCode::InvalidArgument, "page_no 必须是从 1 开始的整数")
+                    .detail("field", "page_no"),
+            );
+        }
+        let page_count = self.paper_page_count(paper_id)?;
+        match page_count {
+            None => {
+                return Err(AppError::new(
+                    ErrorCode::InvalidArgument,
+                    "无法校验页码：该文献没有可读取的 PDF 副本",
+                )
+                .detail("pageNo", input.page_no)
+                .detail("reason", "pdf-unavailable"));
+            }
+            Some(count) if input.page_no > count => {
+                return Err(AppError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("页码 {} 超出文档页数 {}", input.page_no, count),
+                )
+                .detail("pageNo", input.page_no)
+                .detail("pageCount", count));
+            }
+            Some(_) => {}
+        }
+        if input.quote.chars().count() > 20_000 {
+            return Err(AppError::new(
+                ErrorCode::LimitExceeded,
+                "引用文本过长（上限 20000 字符）",
+            ));
+        }
+        if let Some(note_id) = &input.note_id {
+            self.validate_link(project_id, "note", note_id)?;
+        }
+        if let Some(evidence_id) = &input.evidence_id {
+            self.validate_link(project_id, "evidence", evidence_id)?;
+        }
+        let id = new_id();
+        let now = super::now_iso();
+        let rects = serde_json::to_value(&input.rects).unwrap_or(Value::Array(Vec::new()));
+        let mut locator = match &input.locator {
+            Some(Value::Object(map)) => map.clone(),
+            _ => Map::new(),
+        };
+        locator.insert("pageNo".into(), json!(input.page_no));
+        locator.insert("rects".into(), rects.clone());
+        let locator_value = Value::Object(locator);
+        handle.with_app(|conn| {
+            conn.execute(
+                "INSERT INTO paper_annotations(id, paper_id, project_id, note_id, evidence_id,
+                    page_no, rects, quote, color, locator, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id,
+                    paper_id,
+                    project_id,
+                    input.note_id,
+                    input.evidence_id,
+                    input.page_no,
+                    rects.to_string(),
+                    input.quote,
+                    input.color,
+                    locator_value.to_string(),
+                    now,
+                    now
+                ],
+            )
+            .map_err(internal)?;
+            conn.query_row(
+                "SELECT id, paper_id, project_id, note_id, evidence_id, page_no, rects,
+                        quote, color, locator, created_at, updated_at
+                   FROM paper_annotations WHERE id = ? AND project_id = ?",
+                params![id, project_id],
+                annotation_row,
+            )
+            .map_err(internal)
+        })
+    }
+
+    fn validate_link(&self, project_id: &str, kind: &str, id: &str) -> StorageResult<()> {
+        let handle = self.project_handle(project_id)?;
+        handle.with_app(|conn| {
+            let table = if kind == "note" { "notes" } else { "evidence" };
+            let row = conn
+                .query_row(
+                    &format!("SELECT deleted_at FROM {table} WHERE id = ?"),
+                    params![id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map_err(internal)?;
+            match row {
+                None => Err(AppError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "{} {id} 不存在",
+                        if kind == "note" { "笔记" } else { "证据" }
+                    ),
+                )
+                .detail(
+                    if kind == "note" {
+                        "note_id"
+                    } else {
+                        "evidence_id"
+                    },
+                    id,
+                )),
+                Some(Some(_)) => Err(AppError::new(
+                    ErrorCode::EntityDeleted,
+                    format!(
+                        "{} {id} 已删除",
+                        if kind == "note" { "笔记" } else { "证据" }
+                    ),
+                )
+                .detail(
+                    if kind == "note" {
+                        "note_id"
+                    } else {
+                        "evidence_id"
+                    },
+                    id,
+                )),
+                Some(None) => Ok(()),
+            }
+        })
+    }
+
+    /* ---------------------------------------------------- paper notes */
+
+    /// `null` when the paper has no live Paper Note.
+    pub fn paper_note(&self, project_id: &str, paper_id: &str) -> StorageResult<Value> {
+        self.project_info(project_id)?;
+        let handle = self.project_handle(project_id)?;
+        let root = self.root()?;
+        handle.with_app(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT id, title, file_path, kind, description, paper_id, meta_json,
+                            file_hash, file_mtime, file_state, created_at, updated_at, deleted_at
+                       FROM notes
+                      WHERE kind = 'paper_note' AND paper_id = ?
+                      ORDER BY created_at, id LIMIT 1",
+                    params![paper_id],
+                    note_row,
+                )
+                .optional()
+                .map_err(internal)?;
+            let Some(note) = row else {
+                return Ok(Value::Null);
+            };
+            let fields = decode_fields(&note.meta_json);
+            let (body_md, body_hash) = match read_note_body(&root, &note.file_path) {
+                Ok(file) => (
+                    split_note_file(&file).to_owned(),
+                    Some(super::chunk::hash_text(&file)),
+                ),
+                Err(_) => (String::new(), note.file_hash.clone()),
+            };
+            Ok(json!({
+                "note": note.to_json(),
+                "fields": fields,
+                "bodyMd": body_md,
+                "bodyHash": body_hash,
+            }))
+        })
+    }
+}
+
+/* ------------------------------------------------------------- paper rows */
+
+struct PaperRecord {
+    id: String,
+    zotero_library_id: String,
+    zotero_key: String,
+    attachment_key: Option<String>,
+    raw_metadata: String,
+    file_path: Option<String>,
+    file_hash: Option<String>,
+    file_size: Option<i64>,
+    file_state: String,
+    source_state: String,
+    last_synced_at: Option<String>,
+    imported_at: String,
+    updated_at: String,
+}
+
+impl PaperRecord {
+    fn from_value(value: &Value) -> Self {
+        let text = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let optional = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        Self {
+            id: text("id"),
+            zotero_library_id: text("zoteroLibraryId"),
+            zotero_key: text("zoteroKey"),
+            attachment_key: optional("attachmentKey"),
+            raw_metadata: text("metadata"),
+            file_path: optional("filePath"),
+            file_hash: optional("fileHash"),
+            file_size: value.get("fileSize").and_then(Value::as_i64),
+            file_state: text("fileState"),
+            source_state: text("sourceState"),
+            last_synced_at: optional("lastSyncedAt"),
+            imported_at: text("importedAt"),
+            updated_at: text("updatedAt"),
+        }
+    }
+
+    fn broken(&self, root: &Path) -> bool {
+        let Some(relative) = self.file_path.as_deref().filter(|v| !v.trim().is_empty()) else {
+            return true;
+        };
+        match workspace_path(root, relative) {
+            Ok(path) => !path.exists(),
+            Err(_) => true,
+        }
+    }
+
+    fn view(
+        &self,
+        metadata: &str,
+        meta: &ParsedMetadata,
+        note_id: Option<String>,
+        linked_at: Option<String>,
+        broken: bool,
+    ) -> Value {
+        let parsed: Value = serde_json::from_str::<Value>(metadata)
+            .ok()
+            .filter(|value: &Value| value.is_object())
+            .unwrap_or_else(|| json!({}));
+        json!({
+            "id": self.id,
+            "zoteroLibraryId": self.zotero_library_id,
+            "zoteroKey": self.zotero_key,
+            "attachmentKey": self.attachment_key,
+            "metadata": parsed,
+            "filePath": self.file_path,
+            "fileHash": self.file_hash,
+            "fileSize": self.file_size,
+            "fileState": if broken { "missing" } else { self.file_state.as_str() },
+            "sourceState": self.source_state,
+            "lastSyncedAt": self.last_synced_at,
+            "importedAt": self.imported_at,
+            "updatedAt": self.updated_at,
+            "title": meta.title,
+            "authors": meta.authors,
+            "year": if meta.year == 0 { Value::Null } else { json!(meta.year) },
+            "doi": if meta.doi.is_empty() { Value::Null } else { json!(meta.doi) },
+            "noteId": note_id,
+            "linkedAt": linked_at,
+            "broken": broken,
+        })
+    }
+}
+
+struct ParsedMetadata {
+    title: String,
+    authors: String,
+    year: i64,
+    doi: String,
+}
+
+fn parse_metadata(raw: &str) -> ParsedMetadata {
+    let value: Value = serde_json::from_str::<Value>(raw)
+        .ok()
+        .filter(|value: &Value| value.is_object())
+        .unwrap_or_else(|| json!({}));
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mut authors: Vec<String> = Vec::new();
+    if let Some(Value::Array(creators)) = value.get("creators") {
+        for creator in creators {
+            let last = creator
+                .get("lastName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let first = creator
+                .get("firstName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let joined = format!("{last} {first}");
+            let name = if joined.trim().is_empty() {
+                creator
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned()
+            } else {
+                joined.trim().to_owned()
+            };
+            if !name.is_empty() {
+                authors.push(name);
+            }
+        }
+    }
+    let date = text("date");
+    let year = date
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|field| field.len() == 4)
+        .and_then(|field| field.parse::<i64>().ok())
+        .unwrap_or(0);
+    let doi = if text("doi").is_empty() {
+        text("DOI")
+    } else {
+        text("doi")
+    };
+    ParsedMetadata {
+        title: text("title"),
+        authors: authors.join(", "),
+        year,
+        doi,
+    }
+}
+
+fn paper_row(conn: &Connection, paper_id: &str) -> rusqlite::Result<Option<PaperRecord>> {
+    conn.query_row(
+        "SELECT id, zotero_library_id, zotero_key, attachment_key, metadata, file_path,
+                file_hash, file_size, file_state, source_state, last_synced_at, imported_at,
+                updated_at
+           FROM papers WHERE id = ?",
+        params![paper_id],
+        |row| {
+            Ok(PaperRecord {
+                id: row.get(0)?,
+                zotero_library_id: row.get(1)?,
+                zotero_key: row.get(2)?,
+                attachment_key: row.get(3)?,
+                raw_metadata: row.get(4)?,
+                file_path: row.get(5)?,
+                file_hash: row.get(6)?,
+                file_size: row.get(7)?,
+                file_state: row.get(8)?,
+                source_state: row.get(9)?,
+                last_synced_at: row.get(10)?,
+                imported_at: row.get(11)?,
+                updated_at: row.get(12)?,
+            })
+        },
+    )
+    .optional()
+}
+
+fn internal(error: impl std::fmt::Display) -> AppError {
+    AppError::new(
+        ErrorCode::Internal,
+        format!("literature query failed: {error}"),
+    )
+}
+
+/* ----------------------------------------------------------- list filters */
+
+#[derive(Debug, Clone, Default)]
+pub struct PaperFilters {
+    pub tag: Option<String>,
+    pub author: Option<String>,
+    pub year: Option<i64>,
+    pub reading_status: Option<String>,
+    pub folder_id: Option<Value>,
+    pub q: Option<String>,
+    pub file_state: Option<String>,
+    pub source_state: Option<String>,
+    pub has_note: Option<bool>,
+}
+
+struct LinkRow {
+    paper_id: String,
+    linked_at: String,
+    reading_status: Option<String>,
+    tags: Option<String>,
+    metadata: Option<String>,
+}
+
+fn link_rows(
+    conn: &Connection,
+    project_id: &str,
+    filters: &PaperFilters,
+) -> Result<Vec<LinkRow>, AppError> {
+    let (folder_cte, folder_filter) = match &filters.folder_id {
+        None => (String::new(), String::new()),
+        Some(Value::Null) => (
+            String::new(),
+            "AND NOT EXISTS (SELECT 1 FROM paper_folder_items i WHERE i.paper_id = p.paper_id)"
+                .to_owned(),
+        ),
+        Some(Value::String(folder_id)) => {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM paper_folders WHERE id = ?",
+                    params![folder_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(internal)?;
+            if exists.is_none() {
+                return Err(AppError::new(ErrorCode::NotFound, "文献文件夹不存在"));
+            }
+            (
+                "WITH RECURSIVE subtree(id) AS (
+                   SELECT id FROM paper_folders WHERE id = ?
+                   UNION SELECT f.id FROM paper_folders f JOIN subtree s ON f.parent_id = s.id
+                 ), filed AS (
+                   SELECT f.folder_id, COALESCE(v.primary_id, f.paper_id) AS paper_id
+                     FROM paper_folder_items f
+                     LEFT JOIN paper_versions v ON f.paper_id = v.paper_id
+                 )"
+                .to_owned(),
+                "AND p.paper_id IN (SELECT paper_id FROM filed WHERE folder_id IN (SELECT id FROM subtree))"
+                    .to_owned(),
+            )
+        }
+        Some(_) => return Err(invalid("folderId must be a string or null", "folderId")),
+    };
+    let sql = format!(
+        "{folder_cte} SELECT p.paper_id, p.linked_at, l.reading_status, l.tags, l.metadata
+           FROM project_papers p
+           LEFT JOIN paper_library l ON p.paper_id = l.paper_id AND p.project_id = l.project_id
+          WHERE p.project_id = ?
+            AND p.paper_id NOT IN (SELECT paper_id FROM paper_versions)
+            {folder_filter}
+          ORDER BY p.linked_at DESC, p.paper_id"
+    );
+    let mut statement = conn.prepare(&sql).map_err(internal)?;
+    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<LinkRow> {
+        Ok(LinkRow {
+            paper_id: row.get(0)?,
+            linked_at: row.get(1)?,
+            reading_status: row.get(2)?,
+            tags: row.get(3)?,
+            metadata: row.get(4)?,
+        })
+    };
+    let mut out = Vec::new();
+    if let Some(Value::String(folder_id)) = &filters.folder_id {
+        let mut rows = statement
+            .query_map(params![folder_id, project_id], map_row)
+            .map_err(internal)?;
+        while let Some(row) = rows.next() {
+            out.push(row.map_err(internal)?);
+        }
+    } else {
+        let mut rows = statement
+            .query_map(params![project_id], map_row)
+            .map_err(internal)?;
+        while let Some(row) = rows.next() {
+            out.push(row.map_err(internal)?);
+        }
+    }
+    Ok(out)
+}
+
+fn note_ids(
+    conn: &Connection,
+    project_id: &str,
+) -> Result<std::collections::HashMap<String, String>, AppError> {
+    let _ = project_id;
+    let mut statement = conn
+        .prepare(
+            "SELECT r.dst_id AS paper_id, n.id AS note_id
+               FROM entity_relations r
+               JOIN notes n ON n.id = r.src_id
+              WHERE r.src_type = 'note' AND r.dst_type = 'paper' AND r.relation = 'references'
+                AND n.kind = 'paper_note' AND n.deleted_at IS NULL
+              ORDER BY r.dst_id, n.created_at, n.id",
+        )
+        .map_err(internal)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(internal)?;
+    let mut out = std::collections::HashMap::new();
+    for row in rows {
+        let (paper_id, note_id) = row.map_err(internal)?;
+        out.entry(paper_id).or_insert(note_id);
+    }
+    Ok(out)
+}
+
+fn folder_ids(conn: &Connection, paper_id: &str) -> Result<Vec<String>, AppError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT DISTINCT folder_id FROM paper_folder_items
+              WHERE paper_id = ? OR paper_id IN (SELECT paper_id FROM paper_versions WHERE primary_id = ?)",
+        )
+        .map_err(internal)?;
+    let rows = statement
+        .query_map(params![paper_id, paper_id], |row| row.get::<_, String>(0))
+        .map_err(internal)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(internal)?);
+    }
+    Ok(out)
+}
+
+fn version_ids(conn: &Connection, paper_id: &str) -> Result<Vec<String>, AppError> {
+    let mut statement = conn
+        .prepare("SELECT paper_id FROM paper_versions WHERE primary_id = ?")
+        .map_err(internal)?;
+    let rows = statement
+        .query_map(params![paper_id], |row| row.get::<_, String>(0))
+        .map_err(internal)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(internal)?);
+    }
+    Ok(out)
+}
+
+/* ------------------------------------------------------------ annotations */
+
+pub struct CreateAnnotation {
+    pub page_no: u32,
+    pub rects: Vec<super::model::Rect>,
+    pub quote: String,
+    pub color: Option<String>,
+    pub note_id: Option<String>,
+    pub evidence_id: Option<String>,
+    pub locator: Option<Value>,
+}
+
+fn rect_from_value(value: &Value) -> Option<super::model::Rect> {
+    let object = value.as_object()?;
+    let number = |key: &str| object.get(key).and_then(Value::as_f64);
+    let (x, y, width, height) = (
+        number("x")?,
+        number("y")?,
+        number("width")?,
+        number("height")?,
+    );
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return None;
+    }
+    if width < 0.0 || height < 0.0 {
+        return None;
+    }
+    Some(super::model::Rect {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+impl CreateAnnotation {
+    /// Validates the `annotation` object from the payload.
+    pub fn parse(value: &Value) -> Result<Self, AppError> {
+        let Some(object) = value.as_object() else {
+            return Err(invalid("annotation must be an object", "annotation"));
+        };
+        let page_no = object
+            .get("pageNo")
+            .and_then(Value::as_i64)
+            .filter(|page| (1..=u32::MAX as i64).contains(page))
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::InvalidArgument, "page_no 必须是从 1 开始的整数")
+                    .detail("field", "page_no")
+            })? as u32;
+        let rects_value = object
+            .get("rects")
+            .and_then(Value::as_array)
+            .ok_or_else(|| invalid("annotation.rects must be an array", "rects"))?;
+        let mut rects = Vec::with_capacity(rects_value.len());
+        for entry in rects_value {
+            let rect = rect_from_value(entry)
+                .ok_or_else(|| invalid("annotation rects need finite x/y/width/height", "rects"))?;
+            rects.push(rect);
+        }
+        let quote = object
+            .get("quote")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("annotation.quote must be a string", "quote"))?
+            .to_owned();
+        let optional_text = |key: &str| -> Result<Option<String>, AppError> {
+            match object.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(text)) => Ok(Some(text.clone())),
+                Some(_) => Err(invalid(format!("annotation.{key} must be a string"), key)),
+            }
+        };
+        Ok(Self {
+            page_no,
+            rects,
+            quote,
+            color: optional_text("color")?,
+            note_id: optional_text("noteId")?,
+            evidence_id: optional_text("evidenceId")?,
+            locator: object.get("locator").filter(|v| v.is_object()).cloned(),
+        })
+    }
+}
+
+fn annotation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let rects: String = row.get(6)?;
+    let locator: Option<String> = row.get(9)?;
+    let rects: Value = serde_json::from_str(&rects).unwrap_or_else(|_| json!([]));
+    let locator: Value = locator
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .filter(|value: &Value| value.is_object())
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "id": row.get::<_, String>(0)?,
+        "paperId": row.get::<_, String>(1)?,
+        "projectId": row.get::<_, String>(2)?,
+        "noteId": row.get::<_, Option<String>>(3)?,
+        "evidenceId": row.get::<_, Option<String>>(4)?,
+        "pageNo": row.get::<_, i64>(5)?,
+        "rects": rects,
+        "quote": row.get::<_, String>(7)?,
+        "color": row.get::<_, Option<String>>(8)?,
+        "locator": locator,
+        "createdAt": row.get::<_, String>(10)?,
+        "updatedAt": row.get::<_, String>(11)?,
+    }))
+}
+
+/* -------------------------------------------------------------- notes */
+
+struct NoteRow {
+    id: String,
+    title: String,
+    file_path: String,
+    kind: String,
+    description: String,
+    paper_id: Option<String>,
+    meta_json: String,
+    file_hash: Option<String>,
+    file_mtime: Option<String>,
+    file_state: String,
+    created_at: String,
+    updated_at: String,
+    deleted_at: Option<String>,
+}
+
+impl NoteRow {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "title": self.title,
+            "filePath": self.file_path,
+            "kind": self.kind,
+            "description": self.description,
+            "paperId": self.paper_id,
+            "metaJson": serde_json::from_str::<Value>(&self.meta_json).ok().filter(Value::is_object),
+            "fileHash": self.file_hash,
+            "fileMtime": self.file_mtime,
+            "fileState": if self.file_state == "missing" { "missing" } else { "ok" },
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+            "deletedAt": self.deleted_at,
+        })
+    }
+}
+
+fn note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
+    Ok(NoteRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        file_path: row.get(2)?,
+        kind: row.get(3)?,
+        description: row.get(4)?,
+        paper_id: row.get(5)?,
+        meta_json: row.get(6)?,
+        file_hash: row.get(7)?,
+        file_mtime: row.get(8)?,
+        file_state: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+        deleted_at: row.get(12)?,
+    })
+}
+
+fn decode_fields(raw: &str) -> Value {
+    let value: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
+    let candidate = value
+        .get("paper_note")
+        .filter(|nested| nested.is_object())
+        .unwrap_or(&value);
+    let field = |key: &str| {
+        candidate
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    json!({
+        "summary": field("summary"),
+        "problem": field("problem"),
+        "method": field("method"),
+        "contribution": field("contribution"),
+        "limitations": field("limitations"),
+        "understanding": field("understanding"),
+    })
+}
+
+fn read_note_body(root: &Path, relative: &str) -> Result<String, String> {
+    let path = workspace_path(root, relative)?;
+    std::fs::read_to_string(&path)
+        .map_err(|error| format!("note file is missing: {relative} ({error})"))
+}
+
+/// Strips the leading YAML frontmatter block; a body may legitimately start
+/// with `---`, so only a closed block is removed.
+pub fn split_note_file(data: &str) -> &str {
+    let Some(rest) = data
+        .strip_prefix("---\n")
+        .or_else(|| data.strip_prefix("---\r\n"))
+    else {
+        return data;
+    };
+    let mut offset = 0usize;
+    for line in rest.split_inclusive('\n') {
+        offset += line.len();
+        if line.trim_end_matches(['\r', '\n']).trim_end() == "---" {
+            return &rest[offset..];
+        }
+    }
+    data
+}
