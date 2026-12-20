@@ -841,21 +841,28 @@ function LiteratureCard({ ctx }: { readonly ctx: BoardCtx }): JSX.Element | null
       ) : (
         <div className={styles.list}>
           {snapshot.literature.map((paper) => {
-            const meta = paperMeta(paper.authors, paper.year)
+            const title = paper.title.trim() || t('shell.overview.untitled')
+            const authors = paper.authors.trim()
+            const meta = paperMeta(authors, paper.year)
             return (
-              <Row
+              <button
                 key={paper.id}
-                title={paper.title}
-                meta={
-                  <>
-                    {meta !== '' && <span className={styles.metaText}>{meta}</span>}
+                type="button"
+                className={`${styles.row} ${styles.paperRow}`}
+                title={meta ? `${title}\n${meta}` : title}
+                onClick={() => go(paper.missing ? 'paper' : 'pdf', { entityId: paper.id })}
+              >
+                <span className={styles.rowTitle}>{title}</span>
+                {(meta || paper.missing) && (
+                  <span className={`${styles.rowMeta} ${styles.metaText}`}>
+                    {authors && <span className={styles.paperAuthors}>{authors}</span>}
                     {paper.missing && (
                       <Badge tone="warning">{t('shell.overview.paper_missing')}</Badge>
                     )}
-                  </>
-                }
-                onClick={() => go('paper', { entityId: paper.id })}
-              />
+                    {paper.year > 0 && <span className={styles.paperYear}>{paper.year}</span>}
+                  </span>
+                )}
+              </button>
             )
           })}
         </div>

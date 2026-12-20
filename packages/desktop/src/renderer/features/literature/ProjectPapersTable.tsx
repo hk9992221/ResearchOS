@@ -142,6 +142,7 @@ export function ProjectPapersTable({
             const checked = selected.has(paper.id)
             const paths = paper.folderIds?.map((id) => folderPaths.get(id)).filter(Boolean).join(' · ')
             const missing = paper.fileState === 'missing' || paper.broken
+            const canRead = !missing && !!paper.filePath
             const entryOnly = !paper.filePath && paper.zoteroLibraryId === 'local' && paper.zoteroKey.startsWith('ref_')
             return (
               <tr key={paper.id} className={styles.row}
@@ -167,7 +168,7 @@ export function ProjectPapersTable({
                       type="button"
                       className={styles.titleButton}
                       title={title}
-                      onClick={() => onOpenPaper(paper)}
+                      onClick={() => canRead ? onOpenPdf(paper) : onOpenPaper(paper)}
                     >
                       {title}
                     </button>
@@ -190,7 +191,7 @@ export function ProjectPapersTable({
                         </span>}
                       </button>
                       {page && (
-                        <button type="button" disabled={missing || paper.filePath === null}
+                        <button type="button" disabled={!canRead}
                           title={t('pages.literature.btn_open_pdf')} onClick={() => onOpenPdf(paper)}>
                           {t('pages.literature.last_page', { page })}
                         </button>
@@ -255,7 +256,7 @@ export function ProjectPapersTable({
                       icon={iconFor('fileText')}
                       label={t('pages.literature.btn_open_pdf')}
                       size="sm"
-                      disabled={missing || paper.filePath === null}
+                      disabled={!canRead}
                       onClick={() => onOpenPdf(paper)}
                     />
                     <IconButton icon={iconFor('paperclip')} size="sm"

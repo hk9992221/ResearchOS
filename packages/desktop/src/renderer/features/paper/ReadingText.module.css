@@ -6,7 +6,7 @@
   padding: clamp(24px, 4%, 52px) clamp(18px, 4%, 72px) 20vh;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font: 17px/1.85 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'Times New Roman', SimSun, serif;
+  font: 17px/1.85 var(--font-sans);
   font-variant-numeric: lining-nums;
   user-select: text;
   overflow-wrap: break-word;
@@ -28,7 +28,7 @@
 .scroll sup { vertical-align: super; }
 .scroll sub { vertical-align: sub; }
 .scroll section[data-kind="heading"] {
-  font: 650 1.26em/1.5 var(--font-sans, sans-serif);
+  font: 600 1.26em/1.5 var(--font-sans);
   margin-top: 1.9em;
   text-wrap: balance;
 }
@@ -36,7 +36,18 @@
 .scroll section[data-kind="heading"][data-level="3"] { font-size: 1.1em; }
 .scroll section[data-kind="heading"] + section { margin-top: .55rem; }
 .scroll section[data-kind="reference"] { font-size: .91em; line-height: 1.65; margin-top: .6em; }
-.scroll [data-language] + [data-language] { color: var(--text-secondary); margin-top: .42em; }
+.scroll section[data-kind="text"]:not([data-caption]) [data-language="source"] {
+  font-family: Georgia, Cambria, var(--font-sans);
+  line-height: 1.75;
+}
+.scroll [data-language] + [data-language] {
+  color: var(--text-secondary);
+  margin-top: .6em;
+}
+.scroll section[data-kind="heading"] [data-language] + [data-language] {
+  margin-top: .15em;
+  font-size: .86em;
+}
 .scroll section[data-kind="figure"] { margin-block: 1.65rem; break-inside: avoid; }
 .scroll [data-caption] p, .scroll caption, .preview div {
   color: var(--text-secondary);

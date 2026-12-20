@@ -831,7 +831,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
           >
             {edition.doc && <div className={styles.toolbar}>
               {(['pdf','original','zh','parallel'] as const).map(mode => (
-                <Button key={mode} variant={mode === edition.mode ? 'primary' : 'ghost'} size="sm"
+                <Button key={mode} variant="ghost" className={styles.readingMode}
                   aria-pressed={mode === edition.mode} onClick={() => changeMode(mode)}
                   disabled={(mode === 'zh' || mode === 'parallel') && !edition.translation}>
                   {mode === 'pdf' ? 'PDF' : t(mode === 'original' ? 'pages.pdf.original' :

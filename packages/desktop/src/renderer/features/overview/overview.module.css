@@ -220,6 +220,28 @@
   flex: none;
 }
 
+.paperRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.paperRow .rowTitle {
+  font-weight: 500;
+}
+
+.paperYear {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.paperAuthors {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .taskRow {
   display: flex;
   align-items: center;

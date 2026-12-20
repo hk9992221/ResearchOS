@@ -154,6 +154,20 @@
   flex-wrap: wrap;
 }
 
+.toolbar .readingMode {
+  min-width: var(--space-12);
+  font-family: var(--font-sans);
+  font-size: var(--text-body-size);
+  line-height: var(--line-height-body);
+  letter-spacing: var(--tracking-wide);
+}
+
+.toolbar .readingMode[aria-pressed='true'] {
+  color: var(--accent-hover);
+  background: var(--accent-subtle);
+  font-weight: var(--text-card-title-weight);
+}
+
 .renderStatus {
   position: absolute;
   right: var(--space-3);
