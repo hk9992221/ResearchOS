@@ -16,7 +16,16 @@ export function mebibytes(bytes: number): string {
   return (bytes / 1024 / 1024).toFixed(1)
 }
 
-/** Short calendar form for registry fetch and release timestamps. */
+export function localRefreshTime(value: string | null): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
+  return day + ' ' + [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':')
+}
+
+/** Short calendar form for release timestamps. */
 export function shortDate(value: string | null): string {
   return value === null ? '—' : value.slice(0, 10)
 }

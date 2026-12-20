@@ -232,14 +232,25 @@ export const PLUGIN_MARKET_STARTUP_DELAY_MS = 15_000
 /** Default poll period. */
 export const PLUGIN_MARKET_DEFAULT_INTERVAL = '24h'
 
-export const PLUGIN_MARKET_INTERVALS = ['off', '6h', '12h', '24h'] as const
-export type PluginMarketInterval = (typeof PLUGIN_MARKET_INTERVALS)[number]
+/** Common choices. A custom interval is persisted in the same whole-hour format. */
+export const PLUGIN_MARKET_INTERVALS = ['off', '1h', '6h', '12h', '24h'] as const
+export const PLUGIN_MARKET_MAX_INTERVAL_HOURS = 8760
+export type PluginMarketInterval = 'off' | `${number}h`
 
-export const PLUGIN_MARKET_INTERVAL_MS: Readonly<Record<Exclude<PluginMarketInterval, 'off'>, number>> = {
+export function isPluginMarketInterval(value: unknown): value is PluginMarketInterval {
+  return value === 'off' || (
+    typeof value === 'string' &&
+    /^[1-9]\d{0,3}h$/.test(value) &&
+    Number(value.slice(0, -1)) <= PLUGIN_MARKET_MAX_INTERVAL_HOURS
+  )
+}
+
+export const PLUGIN_MARKET_INTERVAL_MS = {
+  '1h': 60 * 60 * 1000,
   '6h': 6 * 60 * 60 * 1000,
   '12h': 12 * 60 * 60 * 1000,
   '24h': 24 * 60 * 60 * 1000
-}
+} as const
 
 export const PLUGIN_MARKET_OFFICIAL_REGISTRY_ID = 'official'
 export const PLUGIN_MARKET_OFFICIAL_REGISTRY_URL =

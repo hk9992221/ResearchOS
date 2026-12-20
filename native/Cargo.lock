@@ -3201,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "researchos-native"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -3237,6 +3237,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "winreg",
  "zip",
 ]
 

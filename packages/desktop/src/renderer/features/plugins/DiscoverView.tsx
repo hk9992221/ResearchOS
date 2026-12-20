@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Search, ShieldCheck } from 'lucide-react'
 
 import { PLUGIN_MARKET_TAG_LABELS, type MarketPluginDetail, type MarketPluginSummary } from '@researchos/shared'
-import { Banner, EmptyState, ErrorState, Skeleton, SwitchField } from '../../design/components'
+import { EmptyState, ErrorState, Skeleton, SwitchField } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
@@ -12,7 +12,6 @@ import styles from './Marketplace.module.css'
 
 export interface DiscoverViewProps {
   readonly busy: string | null
-  readonly refreshFailed: boolean
   readonly onInstall: (plugin: MarketPluginSummary, detail?: MarketPluginDetail) => void
   readonly onUpdate: (plugin: MarketPluginSummary) => void
 }
@@ -22,7 +21,7 @@ const groupOf = (plugin: MarketPluginSummary) =>
   plugin.tags.find(tag => categories.includes(tag)) ?? 'other'
 const keyOf = (plugin: MarketPluginSummary) => plugin.registryId + ':' + plugin.pluginId
 
-export function DiscoverView({ busy, refreshFailed, onInstall, onUpdate }: DiscoverViewProps): JSX.Element {
+export function DiscoverView({ busy, onInstall, onUpdate }: DiscoverViewProps): JSX.Element {
   const t = useT()
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('all')
@@ -59,7 +58,6 @@ export function DiscoverView({ busy, refreshFailed, onInstall, onUpdate }: Disco
   const label = (tag: string) => t('pages.plugins.tag_' + tag)
 
   return <div className={styles.market}>
-    {refreshFailed && <Banner tone="warning" title={t('pages.plugins.market_offline')} />}
     <div className={styles.toolbar}>
       <label className={styles.search}>
         <Search size={16} aria-hidden />

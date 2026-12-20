@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-import type { PluginCommands } from '@researchos/shared'
-import { PLUGIN_MARKET_INTERVALS, PLUGIN_PERMISSIONS } from '@researchos/shared'
+import type { PluginCommands, PluginMarketInterval } from '@researchos/shared'
+import { isPluginMarketInterval, PLUGIN_PERMISSIONS } from '@researchos/shared'
 
 /**
  * Zod schemas for the plugin IPC channels. The router validates before
@@ -109,7 +109,7 @@ const marketSettingsUpdateSchema = z
   .object({
     registryUrl: optionalRemoteUrl,
     mirrorPrefix: optionalRemoteUrl,
-    interval: z.enum(PLUGIN_MARKET_INTERVALS).optional()
+    interval: z.custom<PluginMarketInterval>(isPluginMarketInterval).optional()
   })
   .strict()
 

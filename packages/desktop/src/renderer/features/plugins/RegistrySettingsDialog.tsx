@@ -4,8 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AppError,
   AppErrorCode,
+  isPluginMarketInterval,
+  PLUGIN_MARKET_DEFAULT_INTERVAL,
   PLUGIN_MARKET_INTERVALS,
-  type PluginMarketInterval
+  PLUGIN_MARKET_MAX_INTERVAL_HOURS,
+  type MarketSettings
 } from '@researchos/shared'
 
 import {
@@ -22,11 +25,12 @@ import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import { pushToast } from '../../state/toasts'
-import { shortDate } from './marketFormat'
+import { localRefreshTime } from './marketFormat'
 import styles from './PluginManagerPage.module.css'
 
-const INTERVAL_KEYS: Readonly<Record<PluginMarketInterval, string>> = {
+const INTERVAL_KEYS: Readonly<Record<(typeof PLUGIN_MARKET_INTERVALS)[number], string>> = {
   off: 'pages.plugins.interval_off',
+  '1h': 'pages.plugins.interval_1h',
   '6h': 'pages.plugins.interval_6h',
   '12h': 'pages.plugins.interval_12h',
   '24h': 'pages.plugins.interval_24h'
@@ -35,12 +39,16 @@ const INTERVAL_KEYS: Readonly<Record<PluginMarketInterval, string>> = {
 export interface RegistrySettingsDialogProps {
   readonly open: boolean
   readonly onClose: () => void
+  readonly onRefresh: () => Promise<void>
+  readonly refreshing: boolean
 }
 
 /** Plugin sources plus the market client settings, in one dialog. */
 export function RegistrySettingsDialog({
   open,
-  onClose
+  onClose,
+  onRefresh,
+  refreshing
 }: RegistrySettingsDialogProps): JSX.Element {
   const t = useT()
   const queryClient = useQueryClient()
@@ -50,12 +58,15 @@ export function RegistrySettingsDialog({
   const [working, setWorking] = useState<string | null>(null)
   const [registryUrl, setRegistryUrl] = useState('')
   const [mirrorPrefix, setMirrorPrefix] = useState('')
-  const [interval, setInterval] = useState<PluginMarketInterval>('24h')
+  const [choice, setChoice] = useState<string>(PLUGIN_MARKET_DEFAULT_INTERVAL)
+  const [hours, setHours] = useState('')
+  const interval = choice === 'custom' ? hours + 'h' : choice
+  const valid = isPluginMarketInterval(interval)
+  const busy = working !== null || refreshing
 
   const registries = useQuery({
     queryKey: queryKeys.plugins.registries,
-    queryFn: () => ipc.invoke('plugins.registries.list'),
-    enabled: open
+    queryFn: () => ipc.invoke('plugins.registries.list')
   })
 
   const settings = useQuery({
@@ -65,15 +76,13 @@ export function RegistrySettingsDialog({
   })
 
   useEffect(() => {
-    if (settings.data === undefined) return
+    if (!open || settings.data === undefined) return
     setRegistryUrl(settings.data.registryUrl)
     setMirrorPrefix(settings.data.mirrorPrefix)
-    setInterval(settings.data.interval)
-  }, [settings.data])
-
-  const refreshMarket = (): void => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.plugins.all })
-  }
+    const saved = settings.data.interval
+    setChoice(PLUGIN_MARKET_INTERVALS.some(option => option === saved) ? saved : 'custom')
+    setHours(saved === 'off' ? '' : saved.slice(0, -1))
+  }, [open, settings.data])
 
   const addRegistry = async (): Promise<void> => {
     setWorking('add')
@@ -82,8 +91,7 @@ export function RegistrySettingsDialog({
       await ipc.invoke('plugins.registries.add', { name: name.trim(), url: url.trim() })
       setName('')
       setUrl('')
-      await queryClient.invalidateQueries({ queryKey: queryKeys.plugins.registries })
-      refreshMarket()
+      await queryClient.invalidateQueries({ queryKey: queryKeys.plugins.all })
     } catch (cause) {
       const code = cause instanceof AppError ? cause.code : null
       setAddError(
@@ -103,8 +111,7 @@ export function RegistrySettingsDialog({
     setAddError(null)
     try {
       await ipc.invoke('plugins.registries.remove', { id })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.plugins.registries })
-      refreshMarket()
+      await queryClient.invalidateQueries({ queryKey: queryKeys.plugins.all })
     } catch {
       setAddError(t('pages.plugins.registry_remove_failed'))
     } finally {
@@ -113,16 +120,18 @@ export function RegistrySettingsDialog({
   }
 
   const saveSettings = async (): Promise<void> => {
+    const current = settings.data
+    if (!current || !valid || busy) return
+    const patch: Partial<MarketSettings> = {}
+    if (registryUrl.trim() !== current.registryUrl) patch.registryUrl = registryUrl.trim()
+    if (mirrorPrefix.trim() !== current.mirrorPrefix) patch.mirrorPrefix = mirrorPrefix.trim()
+    if (interval !== current.interval) patch.interval = interval
     setWorking('save')
     try {
-      const next = await ipc.invoke('plugins.market.settings.update', {
-        registryUrl: registryUrl.trim(),
-        mirrorPrefix: mirrorPrefix.trim(),
-        interval
-      })
+      const next = await ipc.invoke('plugins.market.settings.update', patch)
       queryClient.setQueryData(queryKeys.plugins.settings, next)
-      refreshMarket()
       pushToast({ tone: 'success', title: t('pages.plugins.settings_saved') })
+      if (patch.registryUrl !== undefined || patch.mirrorPrefix !== undefined) await onRefresh()
     } catch {
       pushToast({ tone: 'error', title: t('pages.plugins.action_failed') })
     } finally {
@@ -137,9 +146,14 @@ export function RegistrySettingsDialog({
       onClose={onClose}
       width={760}
       footer={
-        <Button variant="secondary" onClick={onClose} disabled={working !== null}>
-          {t('pages.plugins.close')}
-        </Button>
+        <>
+          <Button variant="secondary" onClick={() => void onRefresh()} loading={refreshing} disabled={busy}>
+            {t('pages.plugins.refresh_now')}
+          </Button>
+          <Button variant="secondary" onClick={onClose} disabled={working !== null}>
+            {t('pages.plugins.close')}
+          </Button>
+        </>
       }
     >
       {registries.isError ? (
@@ -165,18 +179,20 @@ export function RegistrySettingsDialog({
           {(registries.data ?? []).map((registry) => (
             <tr key={registry.id}>
               <td>{registry.name}</td>
-              <td>
+              <td className={styles.sourceUrl}>
                 <Mono>{registry.url}</Mono>
               </td>
               <td>{registry.pluginCount}</td>
-              <td>{shortDate(registry.fetchedAt)}</td>
+              <td className={styles.fetchedAt}>
+                <time dateTime={registry.fetchedAt ?? undefined}>{localRefreshTime(registry.fetchedAt)}</time>
+              </td>
               <td>
                 {!registry.official && (
                   <Button
                     variant="danger"
                     size="sm"
                     loading={working === `remove:${registry.id}`}
-                    disabled={working !== null}
+                    disabled={busy}
                     onClick={() => void removeRegistry(registry.id)}
                   >
                     {t('pages.plugins.sources_remove')}
@@ -202,7 +218,7 @@ export function RegistrySettingsDialog({
         <Button
           variant="secondary"
           loading={working === 'add'}
-          disabled={working !== null || name.trim() === '' || url.trim() === ''}
+          disabled={busy || name.trim() === '' || url.trim() === ''}
           onClick={() => void addRegistry()}
         >
           {t('pages.plugins.sources_add')}
@@ -228,17 +244,32 @@ export function RegistrySettingsDialog({
         <div className={styles.intervalRow}>
           <SelectField
             label={t('pages.plugins.market_interval')}
-            value={interval}
-            options={PLUGIN_MARKET_INTERVALS.map((value) => ({
-              value,
-              label: t(INTERVAL_KEYS[value])
-            }))}
-            onChange={(value) => setInterval(value as PluginMarketInterval)}
+            value={choice}
+            options={[
+              ...PLUGIN_MARKET_INTERVALS.map(value => ({ value, label: t(INTERVAL_KEYS[value]) })),
+              { value: 'custom', label: t('pages.plugins.interval_custom') }
+            ]}
+            onChange={setChoice}
           />
+          {choice === 'custom' && (
+            <TextInput
+              type="number"
+              inputMode="numeric"
+              label={t('pages.plugins.interval_hours')}
+              min={1}
+              max={PLUGIN_MARKET_MAX_INTERVAL_HOURS}
+              step={1}
+              value={hours}
+              onChange={setHours}
+              error={valid ? undefined : t('pages.plugins.interval_invalid', {
+                max: PLUGIN_MARKET_MAX_INTERVAL_HOURS
+              })}
+            />
+          )}
           <Button
             variant="primary"
             loading={working === 'save'}
-            disabled={working !== null || settings.isPending || settings.isError}
+            disabled={busy || !valid || settings.isPending || settings.isError}
             onClick={() => void saveSettings()}
           >
             {t('pages.plugins.settings_save')}

@@ -147,6 +147,13 @@ export class PluginRegistryStore {
       .run(documentJson, etag === '' ? null : etag, formatTimestamp(now), id)
   }
 
+  /** A 304 confirms that the cached document is still current. */
+  markChecked(id: string, now: Date): void {
+    this.global.db
+      .prepare('UPDATE plugin_registries SET fetched_at = ? WHERE id = ?')
+      .run(formatTimestamp(now), id)
+  }
+
   /** Forces the next refresh to fetch again (after a URL or source change). */
   invalidate(id: string): void {
     this.global.db

@@ -7,6 +7,7 @@ import type {
   MarketPluginDetail,
   MarketPluginSummary,
   MarketSettings,
+  PluginCommands,
   PluginInfo,
   PluginManifest,
   PluginMarketInterval,
@@ -18,9 +19,9 @@ import type {
   SilentUpdateInfo
 } from '@researchos/shared'
 import {
+  isPluginMarketInterval,
   PLUGIN_API_VERSION,
   PLUGIN_MARKET_DEFAULT_INTERVAL,
-  PLUGIN_MARKET_INTERVALS,
   PLUGIN_MARKET_INTERVAL_MS,
   PLUGIN_MARKET_MAX_DOWNLOAD_BYTES,
   PLUGIN_MARKET_MAX_README_BYTES,
@@ -159,6 +160,7 @@ export class PluginMarketService {
   private readonly onSilentUpdate: ((update: SilentUpdateInfo) => void) | undefined
   /** Parsed index documents by registry id; the search path never hits the network. */
   private readonly documents = new Map<string, RegistryDocument>()
+  private readonly intervalListeners = new Set<() => void>()
 
   constructor(options: PluginMarketServiceOptions) {
     this.service = options.service
@@ -181,22 +183,27 @@ export class PluginMarketService {
    * cached document and costs no parse; a failed source keeps its previous
    * cache so browsing continues offline.
    */
-  async refresh(input: { force?: boolean } = {}): Promise<{
-    updatedRegistries: number
-    totalPlugins: number
-  }> {
+  async refresh(input: { force?: boolean } = {}): Promise<PluginCommands['plugins.market.refresh']['res']> {
     const rows = this.ensureCacheLoaded()
     const force = input.force === true
     let updated = 0
+    let failed = 0
     for (const row of rows) {
       const url = this.effectiveUrl(row)
       try {
         const resource = await this.http.get(assertRemoteUrl(url, 'registryUrl'), {
           maxBytes: PLUGIN_MARKET_MAX_REGISTRY_BYTES,
           etag: force ? '' : (row.etag ?? ''),
+          revalidate: force,
           accept: 'application/json'
         })
-        if (resource.notModified) continue
+        // Do not restore an old index if the user changed its URL during the request.
+        if (url !== this.effectiveUrl(row)) continue
+        if (resource.notModified) {
+          if (!this.documents.has(row.id)) marketError('registry returned 304 without a cached document')
+          this.registryStore.markChecked(row.id, this.clock.now())
+          continue
+        }
         const parsed = parseRegistryDocument(JSON.parse(resource.body.toString('utf8')) as unknown)
         this.registryStore.setCache(
           row.id,
@@ -211,13 +218,14 @@ export class PluginMarketService {
         }
       } catch (error) {
         // One unreachable source must not break the others.
+        failed += 1
         this.logger?.warn('registry refresh failed', {
           registryId: row.id,
           error: messageOf(error)
         })
       }
     }
-    return { updatedRegistries: updated, totalPlugins: this.cachedPluginCount() }
+    return { updatedRegistries: updated, failedRegistries: failed, totalPlugins: this.cachedPluginCount() }
   }
 
   /**
@@ -362,8 +370,8 @@ export class PluginMarketService {
    */
   async checkUpdates(pluginId?: string): Promise<PluginUpdateCheckResult[]> {
     const targets = this.service.list().filter((info) => info.sourceType !== 'local' && (pluginId === undefined ? info.enabled : info.id === pluginId))
-    if (targets.length === 0) return []
-    if (targets.some((info) => info.sourceType === 'registry')) {
+    // A scheduled check also refreshes Discover in a workspace with no plugins.
+    if (pluginId === undefined || targets.some((info) => info.sourceType === 'registry')) {
       await this.refresh()
     }
     const results: PluginUpdateCheckResult[] = []
@@ -521,7 +529,12 @@ export class PluginMarketService {
   /** Poll delay for the scheduler; `null` when background updates are off. */
   pollIntervalMs(): number | null {
     const interval = this.interval()
-    return interval === 'off' ? null : PLUGIN_MARKET_INTERVAL_MS[interval]
+    return interval === 'off' ? null : Number(interval.slice(0, -1)) * PLUGIN_MARKET_INTERVAL_MS['1h']
+  }
+
+  onIntervalChange(listener: () => void): () => void {
+    this.intervalListeners.add(listener)
+    return () => this.intervalListeners.delete(listener)
   }
 
   marketSettings(): MarketSettings {
@@ -537,7 +550,13 @@ export class PluginMarketService {
    * otherwise the stale document would keep answering searches.
    */
   updateMarketSettings(input: Partial<MarketSettings>): MarketSettings {
+    if (input.interval !== undefined && !isPluginMarketInterval(input.interval)) {
+      marketError(`unknown update interval ${input.interval}`, AppErrorCode.InvalidArgument, {
+        field: 'interval'
+      })
+    }
     if (input.registryUrl !== undefined) {
+      const previousUrl = this.effectiveOfficialUrl()
       const url = input.registryUrl.trim()
       const value = url === '' ? '' : assertRemoteUrl(url, 'registryUrl')
       if (value === '') {
@@ -545,8 +564,10 @@ export class PluginMarketService {
       } else {
         this.settings.set(PLUGIN_MARKET_SETTING_KEYS.registryUrl, value)
       }
-      this.registryStore.invalidate(PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)
-      this.documents.delete(PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)
+      if (previousUrl !== this.effectiveOfficialUrl()) {
+        this.registryStore.invalidate(PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)
+        this.documents.delete(PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)
+      }
     }
     if (input.mirrorPrefix !== undefined) {
       const prefix = input.mirrorPrefix.trim()
@@ -557,12 +578,11 @@ export class PluginMarketService {
       }
     }
     if (input.interval !== undefined) {
-      if (!(PLUGIN_MARKET_INTERVALS as readonly string[]).includes(input.interval)) {
-        marketError(`unknown update interval ${input.interval}`, AppErrorCode.InvalidArgument, {
-          field: 'interval'
-        })
-      }
+      const changed = this.interval() !== input.interval
       this.settings.set(PLUGIN_MARKET_SETTING_KEYS.interval, input.interval)
+      if (changed) {
+        for (const listener of this.intervalListeners) listener()
+      }
     }
     return this.marketSettings()
   }
@@ -575,9 +595,7 @@ export class PluginMarketService {
 
   private interval(): PluginMarketInterval {
     const raw = this.settings.get(PLUGIN_MARKET_SETTING_KEYS.interval)
-    return (PLUGIN_MARKET_INTERVALS as readonly string[]).includes(raw ?? '')
-      ? (raw as PluginMarketInterval)
-      : PLUGIN_MARKET_DEFAULT_INTERVAL
+    return isPluginMarketInterval(raw) ? raw : PLUGIN_MARKET_DEFAULT_INTERVAL
   }
 
   private effectiveOfficialUrl(fallback?: string): string {

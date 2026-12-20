@@ -95,7 +95,12 @@ export interface PluginCommands {
   }
   'plugins.market.refresh': {
     req: { force?: boolean }
-    res: { updatedRegistries: number; totalPlugins: number }
+    res: {
+      updatedRegistries: number
+      failedRegistries: number
+      totalPlugins: number
+      failure?: 'rateLimited' | 'timeout'
+    }
   }
   'plugins.market.detail': {
     req: { pluginId: string; registryId?: string }

@@ -139,11 +139,9 @@ impl PluginHandler {
         if !reschedule && current.as_ref().is_some_and(|(previous, _)| previous == &w) {
             return;
         }
-        let interval = |v: &Value| match v["interval"].as_str() {
-            Some("6h") => Some(Duration::from_secs(6 * 3600)),
-            Some("12h") => Some(Duration::from_secs(12 * 3600)),
-            Some("24h") => Some(Duration::from_secs(24 * 3600)),
-            _ => None,
+        let interval = |v: &Value| {
+            registry::interval_hours(v["interval"].as_str()?)
+                .map(|hours| Duration::from_secs(hours * 3600))
         };
         let (stop, rx) = mpsc::channel();
         *current = Some((w.clone(), stop));

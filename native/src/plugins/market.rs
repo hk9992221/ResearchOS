@@ -392,7 +392,7 @@ impl PluginHandler {
             .into_iter()
             .filter(|r| r.source_type != "local" && target.map_or(r.enabled, |id| id == r.id))
             .collect::<Vec<_>>();
-        if rows.iter().any(|r| r.source_type == "registry") {
+        if target.is_none() || rows.iter().any(|r| r.source_type == "registry") {
             self.refresh(ctx, false, mirror)?;
         }
         let mut results = Vec::new();

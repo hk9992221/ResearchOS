@@ -6,15 +6,18 @@ import type { Logger } from '../../../logger'
 /**
  * Background update polling. One chained timer, never a
  * standing interval: the first check waits out the cold-start delay, each
- * following check is scheduled from the interval setting read at that moment,
- * so changing 6h/12h/24h/off needs no restart and two checks can never
- * overlap. `off` stops the chain; manual checks keep working.
+ * following check uses the current interval. Settings changes replace the
+ * pending timer. `off` stops the chain; manual checks keep working.
  */
+
+// Node shortens delays above the signed 32-bit limit to one millisecond.
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 /** What the scheduler needs from the market, kept narrow for tests. */
 export interface UpdateChecker {
   checkUpdates(): Promise<PluginUpdateCheckResult[]>
   pollIntervalMs(): number | null
+  onIntervalChange?(listener: () => void): () => void
 }
 
 export interface SchedulerTimers {
@@ -43,6 +46,7 @@ export class PluginUpdateScheduler {
   private readonly logger: Logger | undefined
   private handle: unknown = null
   private running = false
+  private unsubscribe: (() => void) | undefined
   private checking: Promise<PluginUpdateCheckResult[]> | null = null
 
   constructor(options: PluginUpdateSchedulerOptions) {
@@ -56,11 +60,14 @@ export class PluginUpdateScheduler {
   start(): void {
     if (this.running) return
     this.running = true
+    this.unsubscribe = this.market.onIntervalChange?.(() => this.reschedule())
     if (this.market.pollIntervalMs() !== null) this.arm(this.startupDelayMs)
   }
 
   stop(): void {
     this.running = false
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
     if (this.handle !== null) {
       this.timers.clearTimeout(this.handle)
       this.handle = null
@@ -88,10 +95,15 @@ export class PluginUpdateScheduler {
 
   private arm(delayMs: number): void {
     if (!this.running) return
+    const step = Math.min(delayMs, MAX_TIMER_DELAY_MS)
     this.handle = this.timers.setTimeout(() => {
       this.handle = null
+      if (delayMs > step) {
+        this.arm(delayMs - step)
+        return
+      }
       void this.check().then(() => this.armNext())
-    }, delayMs)
+    }, step)
   }
 
   /** One chained timer: the next delay is read after every check settles. */

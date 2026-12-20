@@ -49,7 +49,7 @@ export type AppEvent =
     }
   | { type: 'mcp.confirmations.changed' }
   | { type: 'mcp.status.changed'; status: McpStatus }
-  | { type: 'plugins.changed' }
+  | { type: 'plugins.changed'; marketRefreshed?: boolean }
   /** A background silent update replaced a plugin. */
   | ({ type: 'plugins.updated' } & SilentUpdateInfo)
   /** Host → mounted plugin panel event relay. */

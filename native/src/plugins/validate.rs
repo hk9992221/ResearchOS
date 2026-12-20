@@ -101,7 +101,7 @@ pub(super) fn request(channel: &str, payload: &Payload) -> Result<(), AppError> 
             "name" | "tag" => text(120, false),
             "query" => text(200, true),
             "repo" => text(200, false),
-            "interval" => matches!(item.as_str(), Some("off" | "6h" | "12h" | "24h")),
+            "interval" => item.as_str().is_some_and(registry::valid_interval),
             "registryUrl" | "mirrorPrefix" => text(2048, true),
             "url" => text(2048, false),
             _ => false,

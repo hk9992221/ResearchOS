@@ -228,6 +228,15 @@
   font-size: var(--text-body-size);
 }
 
+.sourceUrl {
+  overflow-wrap: anywhere;
+}
+
+.fetchedAt {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .addRow {
   display: flex;
   flex-wrap: wrap;

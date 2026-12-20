@@ -2,7 +2,7 @@
 use super::lifecycle::stamp;
 use super::*;
 use crate::plugins::{
-    http::{fetch, remote},
+    http::{fetch, remote, OFFICIAL_URL},
     store::{sql_error, storage_error},
 };
 use rusqlite::params;
@@ -12,8 +12,6 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
 const OFFICIAL: &str = "official";
-const OFFICIAL_URL: &str =
-    "https://raw.githubusercontent.com/hk9992221/researchos-plugin-registrmain/main/registry.json";
 const INDEX_CAP: u64 = 4 * 1024 * 1024;
 const SETTINGS: [(&str, &str); 3] = [
     ("registryUrl", "plugins.market.registry_url"),
@@ -200,47 +198,61 @@ fn registry_id(name: &str, url: &str, rows: &[Registry]) -> Result<String, AppEr
         .find(|p| !rows.iter().any(|r| r.id == *p))
         .ok_or_else(|| AppError::new(ErrorCode::Conflict, "duplicate registry name"))
 }
+pub(super) fn interval_hours(interval: &str) -> Option<u64> {
+    let digits = interval.strip_suffix('h')?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse()
+        .ok()
+        .filter(|hours| (1..=8760).contains(hours))
+}
+
+pub(super) fn valid_interval(interval: &str) -> bool {
+    interval == "off" || interval_hours(interval).is_some()
+}
+
+fn read_settings(c: &rusqlite::Connection) -> Result<Value, crate::storage::StorageError> {
+    let mut stmt = c
+        .prepare("SELECT key,value FROM settings WHERE key LIKE 'plugins.market.%'")
+        .map_err(sql_error)?;
+    let fields = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(sql_error)?
+        .collect::<Result<HashMap<_, _>, _>>()
+        .map_err(sql_error)?;
+    let field = |idx: usize| fields.get(SETTINGS[idx].1).map(|s| s.trim()).unwrap_or("");
+    let url = if field(0).is_empty() {
+        c.query_row(
+            "SELECT url FROM plugin_registries WHERE id='official'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap_or_else(|_| OFFICIAL_URL.into())
+    } else {
+        field(0).to_owned()
+    };
+    // Older workspaces can store the shipped URL in either the registry or settings.
+    let registry = match url.as_str() {
+        "https://raw.githubusercontent.com/ResearchOS/plugin-registry/main/registry.json"
+        | "https://raw.githubusercontent.com/ResearchOS/researchos-plugin-registry/main/registry.json" => OFFICIAL_URL,
+        other => other,
+    };
+    let interval = if valid_interval(field(2)) {
+        field(2)
+    } else {
+        "24h"
+    };
+    Ok(json!({"registryUrl":registry,"mirrorPrefix":field(1),"interval":interval}))
+}
+
 impl PluginHandler {
     pub(super) fn market_settings(&self, w: &WorkspaceId) -> Result<Value, AppError> {
-        let (fields, url) = self
-            .store
+        self.store
             .global(w)?
-            .with(|c| {
-                let mut stmt = c
-                    .prepare("SELECT key,value FROM settings WHERE key LIKE 'plugins.market.%'")
-                    .map_err(sql_error)?;
-                let fields = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                    .map_err(sql_error)?
-                    .collect::<Result<HashMap<_, _>, _>>()
-                    .map_err(sql_error)?;
-                let url = c
-                    .query_row(
-                        "SELECT url FROM plugin_registries WHERE id='official'",
-                        [],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .unwrap_or_else(|_| OFFICIAL_URL.into());
-                Ok((fields, url))
-            })
-            .map_err(storage_error)?;
-        let field = |idx: usize| fields.get(SETTINGS[idx].1).map(|s| s.trim()).unwrap_or("");
-        let registry = if field(0).is_empty() {
-            url.as_str()
-        } else {
-            field(0)
-        };
-        // Older workspaces can store the shipped URL in either the registry or settings.
-        let registry = match registry {
-            "https://raw.githubusercontent.com/ResearchOS/plugin-registry/main/registry.json"
-            | "https://raw.githubusercontent.com/ResearchOS/researchos-plugin-registry/main/registry.json" => OFFICIAL_URL,
-            other => other,
-        };
-        let interval = match field(2) {
-            "6h" | "12h" | "24h" | "off" => field(2),
-            _ => "24h",
-        };
-        Ok(json!({"registryUrl":registry,"mirrorPrefix":field(1),"interval":interval}))
+            .with(read_settings)
+            .map_err(storage_error)
     }
     pub(super) fn update_settings(
         &self,
@@ -255,7 +267,7 @@ impl PluginHandler {
                     .ok_or_else(|| invalid("expected string", field))?
                     .trim();
                 let checked = if field == "interval" {
-                    if !matches!(text, "off" | "6h" | "12h" | "24h") {
+                    if !valid_interval(text) {
                         return Err(invalid("invalid update interval", field));
                     }
                     text.to_string()
@@ -267,21 +279,36 @@ impl PluginHandler {
                 edits.push((key, checked))
             }
         }
-        self.store.global(w)?.with(|c|{
-       let tx=c.unchecked_transaction().map_err(sql_error)?;
-       for (key,value) in edits{
-          if value.is_empty(){
-             tx.execute("DELETE FROM settings WHERE key=?",[key]).map_err(sql_error)?;
-          }else{
-             tx.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![key,value,stamp()]).map_err(sql_error)?;
-          }
-          if key==SETTINGS[0].1{
-             tx.execute("UPDATE plugin_registries SET cached_json=NULL,etag=NULL,fetched_at=NULL WHERE id='official'",[]).map_err(sql_error)?;
-          }
-       }
-       tx.commit().map_err(sql_error)
-    }).map_err(storage_error)?;
-        self.market_settings(w)
+        self.store
+            .global(w)?
+            .with(|c| {
+                let tx = c.unchecked_transaction().map_err(sql_error)?;
+                let before = read_settings(&tx)?;
+                for (key, value) in edits {
+                    if value.is_empty() {
+                        tx.execute("DELETE FROM settings WHERE key=?", [key])
+                            .map_err(sql_error)?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+                             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                            params![key, value, stamp()],
+                        )
+                        .map_err(sql_error)?;
+                    }
+                }
+                let after = read_settings(&tx)?;
+                if before["registryUrl"] != after["registryUrl"] {
+                    tx.execute(
+                        "UPDATE plugin_registries SET cached_json=NULL,etag=NULL,fetched_at=NULL WHERE id='official'",
+                        [],
+                    )
+                    .map_err(sql_error)?;
+                }
+                tx.commit().map_err(sql_error)?;
+                Ok(after)
+            })
+            .map_err(storage_error)
     }
     pub(super) fn registries(&self, w: &WorkspaceId) -> Result<Vec<Registry>, AppError> {
         let settings = self.market_settings(w)?;
@@ -355,33 +382,73 @@ impl PluginHandler {
     ) -> Result<Value, AppError> {
         let w = self.workspace(ctx)?;
         let mut updated = 0;
+        let mut unchanged = 0;
+        let mut failed = 0;
+        let mut failure = None;
         let mut total = 0;
         for mut row in self.registries(w)?.into_iter().filter(|r| r.enabled) {
             ctx.check_cancelled()?;
-            let reply = fetch(
-                self.market.as_ref(),
-                &row.url,
-                row.etag.as_deref().filter(|_| !force),
-                INDEX_CAP,
-                mirror,
-            );
-            // A failed source keeps its previous validated document for offline search.
-            if let Ok(reply) = reply {
-                if let Some(entries) = reply.bytes.and_then(|b| parse(&b).ok()) {
-                    ctx.check_cancelled()?;
+            let etag = row.etag.as_deref().filter(|tag| !force && !tag.is_empty());
+            let reply =
+                fetch(self.market.as_ref(), &row.url, etag, INDEX_CAP, mirror).and_then(|reply| {
+                    match reply.bytes {
+                        Some(bytes) => parse(&bytes).map(|entries| Some((entries, reply.etag))),
+                        None if etag.is_some() => Ok(None),
+                        None => Err(invalid("missing registry document", "registry")),
+                    }
+                });
+            ctx.check_cancelled()?;
+            match reply {
+                Ok(Some((entries, tag))) => {
                     let doc = json!({"schemaVersion":1,"plugins":entries}).to_string();
                     self.store.execute(
                         w,
                         "UPDATE plugin_registries SET cached_json=?,etag=?,fetched_at=? WHERE id=?",
-                        params![doc, reply.etag, stamp(), row.id],
+                        params![doc, tag, stamp(), row.id],
                     )?;
                     row.entries = entries;
                     updated += 1;
                 }
+                Ok(None) => {
+                    // A conditional 304 confirms the cache is still current.
+                    self.store.execute(
+                        w,
+                        "UPDATE plugin_registries SET fetched_at=? WHERE id=?",
+                        params![stamp(), row.id],
+                    )?;
+                    unchanged += 1;
+                }
+                // Failures leave the last validated document and its timestamp intact.
+                Err(error) => {
+                    failed += 1;
+                    // Report actionable failures without exposing request URLs or headers.
+                    if let Some(details) = error.details() {
+                        if details.get("rateLimited") == Some(&Value::Bool(true)) {
+                            failure = Some("rateLimited");
+                        } else if failure.is_none()
+                            && details.get("timedOut") == Some(&Value::Bool(true))
+                        {
+                            failure = Some("timeout");
+                        }
+                    }
+                }
             }
             total += row.entries.len();
         }
-        Ok(json!({"updatedRegistries":updated,"totalPlugins":total}))
+        if !force && updated + unchanged > 0 {
+            let mut payload = Map::new();
+            payload.insert("marketRefreshed".into(), Value::Bool(failed == 0));
+            self.events.emit(&AppEvent::new(CHANGED, payload)?);
+        }
+        let mut result = json!({
+            "updatedRegistries": updated,
+            "failedRegistries": failed,
+            "totalPlugins": total,
+        });
+        if let Some(reason) = failure {
+            result["failure"] = json!(reason);
+        }
+        Ok(result)
     }
     pub(super) fn locate(
         &self,

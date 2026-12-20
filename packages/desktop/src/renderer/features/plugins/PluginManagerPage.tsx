@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type {
@@ -6,6 +6,7 @@ import type {
   MarketPluginSummary,
   OpenPathResult,
   PluginInfo,
+  PluginRegistryInfo,
   PluginPermission
 } from '@researchos/shared'
 import { isPluginWritePermission } from '@researchos/shared'
@@ -24,13 +25,13 @@ import {
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
-import { pushToast } from '../../state/toasts'
+import { dismissToast, pushToast } from '../../state/toasts'
 import { DiscoverView } from './DiscoverView'
 import { GithubInstallDialog } from './GithubInstallDialog'
 import { InstalledPluginsView } from './InstalledPluginsView'
 import { PermissionDialog, type GrantTarget } from './PermissionDialog'
 import { RegistrySettingsDialog } from './RegistrySettingsDialog'
-import { requiresGrant } from './marketFormat'
+import { localRefreshTime, requiresGrant } from './marketFormat'
 import styles from './PluginManagerPage.module.css'
 
 interface GrantState extends GrantTarget {
@@ -62,7 +63,25 @@ export function PluginManagerPage(): JSX.Element {
   const [githubOpen, setGithubOpen] = useState(false)
   const [githubError, setGithubError] = useState<string | null>(null)
   const [sourcesOpen, setSourcesOpen] = useState(false)
-  const [refreshFailed, setRefreshFailed] = useState(false)
+  const refreshNotice = useRef<string | null>(null)
+  const refreshing = useRef(false)
+
+  // A warning stays in the global toast host until explicitly dismissed.
+  const clearRefreshNotice = (): void => {
+    if (refreshNotice.current !== null) dismissToast(refreshNotice.current)
+    refreshNotice.current = null
+  }
+
+  useEffect(() => {
+    const off = ipc.on('plugins.changed', event => {
+      if (event.marketRefreshed) clearRefreshNotice()
+    })
+    return () => {
+      off()
+      refreshing.current = false
+      clearRefreshNotice()
+    }
+  }, [])
 
   const list = useQuery({
     queryKey: queryKeys.plugins.list,
@@ -89,16 +108,39 @@ export function PluginManagerPage(): JSX.Element {
   }
 
   const refreshMarket = async (): Promise<void> => {
+    if (refreshing.current) return
+    refreshing.current = true
+    clearRefreshNotice()
     setBusy('market-refresh')
-    setRefreshFailed(false)
+    setError(null)
     try {
-      await ipc.invoke('plugins.market.refresh', { force: true })
+      const { updatedRegistries, failedRegistries, totalPlugins, failure } =
+        await ipc.invoke('plugins.market.refresh', { force: true })
       await refreshQueries()
+      if (!refreshing.current) return
+      if (failedRegistries > 0 || (updatedRegistries === 0 && failedRegistries === undefined)) {
+        const title = updatedRegistries > 0
+          ? t('pages.plugins.refresh_partial', { updated: updatedRegistries, failed: failedRegistries })
+          : t('pages.plugins.market_offline')
+        const message = failure === 'rateLimited' ? t('pages.plugins.refresh_limited')
+          : failure === 'timeout' ? t('pages.plugins.refresh_timeout')
+          : t('pages.plugins.refresh_check_source')
+        refreshNotice.current = pushToast({ tone: 'warning', title, message })
+      } else {
+        const sources = queryClient.getQueryData<PluginRegistryInfo[]>(queryKeys.plugins.registries)
+        const checked = sources?.length === 1 && sources[0]?.fetchedAt
+        refreshNotice.current = pushToast({
+          tone: 'success',
+          title: t('pages.plugins.refresh_done', { total: totalPlugins }),
+          message: checked ? localRefreshTime(checked) : undefined
+        })
+      }
     } catch {
-      // The cached index stays browsable; the discover view shows the single
-      // offline banner only when nothing is cached at all.
-      setRefreshFailed(true)
+      if (refreshing.current) {
+        refreshNotice.current = pushToast({ tone: 'error', title: t('pages.plugins.refresh_error') })
+      }
     } finally {
+      refreshing.current = false
       setBusy(null)
     }
   }
@@ -362,9 +404,9 @@ export function PluginManagerPage(): JSX.Element {
               variant="secondary"
               loading={busy === 'market-refresh'}
               onClick={() => void refreshMarket()}
-              disabled={busy !== null}
+              disabled={busy !== null || sourcesOpen}
             >
-              {t('pages.plugins.refresh')}
+              {t('pages.plugins.refresh_now')}
             </Button>
             <Button variant="secondary" onClick={() => void installLocal('folder')} disabled={busy !== null}>
               {t('pages.plugins.install_folder')}
@@ -454,7 +496,6 @@ export function PluginManagerPage(): JSX.Element {
       ) : (
         <DiscoverView
           busy={busy}
-          refreshFailed={refreshFailed}
           onInstall={(plugin, detail) => void installMarket(plugin, detail)}
           onUpdate={(plugin) =>
             void updateMarket({
@@ -492,7 +533,12 @@ export function PluginManagerPage(): JSX.Element {
         }
       />
 
-      <RegistrySettingsDialog open={sourcesOpen} onClose={() => setSourcesOpen(false)} />
+      <RegistrySettingsDialog
+        open={sourcesOpen}
+        onClose={() => setSourcesOpen(false)}
+        onRefresh={refreshMarket}
+        refreshing={busy === 'market-refresh'}
+      />
 
       <ConfirmDialog
         open={uninstallTarget !== null}

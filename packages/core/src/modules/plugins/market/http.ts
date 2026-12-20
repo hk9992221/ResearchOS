@@ -183,7 +183,7 @@ export class MarketHttp {
    */
   async get(
     url: string,
-    init: { maxBytes: number; etag?: string; accept?: string }
+    init: { maxBytes: number; etag?: string; accept?: string; revalidate?: boolean }
   ): Promise<FetchedResource> {
     assertRemoteUrl(url, 'url')
     const prefix = this.mirrorOf()
@@ -193,6 +193,7 @@ export class MarketHttp {
       if (mirror !== '' && mirror !== url) candidates.push(mirror)
     }
     const headers: Record<string, string> = { accept: init.accept ?? '*/*' }
+    if (init.revalidate) headers['cache-control'] = 'no-cache'
     if (init.etag !== undefined && init.etag !== '') headers['if-none-match'] = init.etag
 
     let lastError: unknown = null
