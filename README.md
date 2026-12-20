@@ -1,96 +1,96 @@
-# ResearchOS
+<p align="center">
+  <img src="resources/appicon.png" width="100" height="100" alt="">
+</p>
 
-**A focused desktop workspace for research, from literature and ideas to experiments and weekly reviews.**
+<h1 align="center">ResearchOS</h1>
 
-[简体中文](README.zh-CN.md) · [Releases](https://github.com/hk9992221/ResearchOS/releases) · [License](LICENSE)
+<p align="center">
+  Read papers, track experiments, and write weekly reports in one local workspace.
+</p>
 
-ResearchOS brings the scattered parts of a research project into one workspace. Organize papers, develop ideas, write notes, track experiments and decisions, and review your work over time without forcing research into separate project types.
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/hk9992221/ResearchOS/releases">Download</a> ·
+  <a href="LICENSE">Apache 2.0</a>
+</p>
 
-> **Release status:** 1.0.0 is the planned first distribution. Windows, macOS, and Linux packages are subject to release-build and installation checks. Screenshots and verified platform-specific requirements will be added after validation.
+ResearchOS is a desktop app that organizes research by project. Compare the methods and findings of several papers side by side, jump back to the source PDF to check a claim, and turn open questions into tasks. After running an experiment, review the project's activity over a date range and use it to write your weekly report.
 
-## What you can do
+Your workspace lives in a local folder you choose. Reading PDFs, taking notes, managing tasks, and searching by keyword all work without an AI provider.
 
-| Area | Capability |
-| --- | --- |
-| **Projects & workspaces** | Manage projects within a unified workspace and navigate their related research materials. |
-| **Literature** | Work with a literature collection, Zotero integration, paper details, and an in-app PDF reader. |
-| **Research notes** | Write and organize research notes with Markdown and mathematical notation. |
-| **Ideas** | Capture ideas and connect them to ongoing project work. |
-| **Experiments** | Track experiments and runs, their metadata and results, with Git-related provenance features. |
-| **Kanban** | Organize research tasks and follow their progress. |
-| **Weekly review** | Generate and revise periodic research reports based on recorded activity. |
-| **Plugins & AI** | Manage plugins and use optional AI-backed workflows where a provider is configured. |
+## Download and install
 
-Features may require configuration or external services. The presence of a module does not imply that every integration has been tested across all supported operating systems.
+Choose a file from [GitHub Releases](https://github.com/hk9992221/ResearchOS/releases) that matches your operating system and processor. Look for the following filename endings.
 
-## Downloads
-
-Release packages will be available from **[GitHub Releases](https://github.com/hk9992221/ResearchOS/releases)** after the draft release has been reviewed and published.
-
-| Platform | Architecture | Installer | Installer-free package |
+| System | Processor | Installer | Standalone |
 | --- | --- | --- | --- |
-| Windows | x64 | NSIS `.exe` | Portable `.exe` |
-| macOS | Intel x64 | `.dmg` | `.zip` containing `.app` |
-| macOS | Apple Silicon arm64 | `.dmg` | `.zip` containing `.app` |
-| Linux | x64 | `.deb` / `.rpm` | `.AppImage` |
+| Windows | x64 | `win-x64-setup.exe` | `win-x64-portable.exe` |
+| macOS | Apple silicon | `mac-arm64.dmg` | `mac-arm64.zip` |
+| macOS | Intel | `mac-x64.dmg` | `mac-x64.zip` |
+| Linux | x64 | `linux-amd64.deb` or `linux-x86_64.rpm` | `linux-x86_64.AppImage` |
 
-Each published release will include `SHA256SUMS.txt` for file integrity checks. On macOS and Windows, initial builds may not be signed or notarized, and operating-system security warnings may appear. **Portable / installer-free does not mean that settings or workspaces are stored beside the application binary.** Keep a backup of your research workspace when upgrading.
+You can verify a download against the matching `SHA256SUMS.txt`. If you already use ResearchOS, check for updates on the welcome screen or under **Settings → Updates**. The app verifies the file size and SHA-256 checksum of each update it downloads. Install the verified package manually.
 
-## Getting started
+**Back up your workspace before upgrading.** Copying a standalone executable leaves your workspace and settings behind.
 
-1. Download the package appropriate for your platform and CPU architecture.
-2. Install it or run the installer-free build.
-3. Open ResearchOS and choose or create a research workspace.
-4. Add a project, then start with literature, notes, ideas, or experiments.
-5. Optionally configure AI services, Zotero integration, or plugins as needed.
+## Start with a paper
 
-## Development
+1. **Create a project.** On first launch, choose an empty folder for a new workspace or open an existing ResearchOS workspace. Create a project for your research question.
+2. **Import papers.** Open **Literature** in the project. Import a local folder of PDFs or select items from Zotero. Pin the papers you return to most often.
+3. **Compare findings.** Select a few papers and choose **Compare selected papers**. Try adding columns for the study population, method, and limitations. Follow a page reference back to the PDF to check the evidence.
+4. **Plan a test.** Write down your interpretation in a research note and add open questions to the Kanban board. Record the parameters and results of each experiment run so you can compare them later.
+5. **Review the week.** Open **Project Weekly**, choose a date range, and select **Write or paste** to enter Markdown. Leave the text blank to start from a template. You can also generate a draft with the built-in AI or ask an external assistant to gather material for the same dates.
 
-Development requires Node.js 22+, pnpm 10.11.0, stable Rust and the Tauri 2 build prerequisites for your OS. ResearchOS uses the system WebView. Script plugins and the command-line client require a local Node.js runtime.
+## Everyday tools
+
+| Task | What you can do |
+| --- | --- |
+| Organize a library | Import BibTeX, RIS, and EndNote XML. Organize papers with tags and smart folders, then export selected entries as BibTeX. |
+| Read and annotate | Turn PDF highlights into paper notes or evidence for an idea. Skip previously parsed files in MinerU batches. For bilingual reading, retry missing translation segments without starting over. |
+| Take notes and search | Write Markdown with math notation. Search across papers, notes, ideas, and experiments. Keyword search stays available if the embedding service fails. |
+| Trace experiments | Compare results across runs and check changes in a linked Git repository to see how the code evolved. |
+| Manage plugins | Browse **Plugins → Discover** and open a plugin's details to read its README. Use **Installed** to enable plugins and adjust their settings. |
+
+## Optional services and your data
+
+- **PDF parsing** uploads selected PDFs to MinerU after you confirm. Lite mode works without a token. For precision mode, get a token from [MinerU API management](https://mineru.net/apiManage/token). You can view or edit its expiry date in settings.
+- **AI and search** send relevant text or queries to your chosen provider for translation, generation, or semantic search. Select **Local keywords** to keep searches on your device.
+- **Batch processing** requires a provider with Files and Batch endpoints. Choose OpenAI Batch under **AI request mode** to upload JSONL requests and retrieve results automatically. A batch can take up to 24 hours. Use instant mode for interactive work.
+- **Backup and restore** uses AWS CLI v2 to back up projects, notes, managed attachments, and shared PDFs to S3 with encryption. External folders, device authorizations, running jobs, and private plugin data are excluded. **Keep the recovery key separately. You need it to restore a backup.**
+
+### Connect an external assistant
+
+Enable the local MCP server under **Settings → MCP & CLI**. Choose read-only access for research queries. To let an assistant save a weekly draft or replace a passage in it, enable read-write access.
+
+The same panel can install the ResearchOS CLI and companion skill for Codex or Claude Code. The CLI and script plugins require a local Node.js runtime. After connecting, try a read-only request.
+
+> List the experiments completed this week and the tasks still blocked in this project. Include sources. Show me an outline first and leave the weekly report unchanged.
+
+See the command examples for [projects and tasks](resources/skills/researchos/references/projects.md), [literature](resources/skills/researchos/references/literature.md), and [weekly reports](resources/skills/researchos/references/weekly.md).
+
+## Local development
+
+The desktop app uses Tauri 2, Rust, React, TypeScript, and SQLite. Install Node.js 22+, pnpm 10.11.0, stable Rust, and the [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
 git clone https://github.com/hk9992221/ResearchOS.git
 cd ResearchOS
 pnpm install --frozen-lockfile
+pnpm rebuild
 pnpm dev
 ```
 
-Other scripts:
+| Command | Purpose |
+| --- | --- |
+| `pnpm typecheck` | Check TypeScript types |
+| `pnpm test` | Run Vitest in a checkout that contains test files |
+| `pnpm test:native` | Run Rust tests |
+| `pnpm build` | Build the UI and optimized desktop executable |
+| `pnpm dist` | Package the app for the current platform in `release/` |
+| `pnpm generate:mcp` | Regenerate the MCP catalog after editing tool definitions. The build checks that it is current. |
 
-```bash
-pnpm build        # Build the Tauri app and React UI
-pnpm dist         # Package for this OS in release/
-pnpm test:native  # Run Rust tests
-pnpm typecheck    # TypeScript verification
-pnpm test         # Run tests, when test files are present
-```
-
-### Repository layout
-
-```text
-packages/
-  shared/        Shared contracts, entities, IPC and plugin API
-  core/          Workspace, data, research modules and services
-  desktop/       React UI and Tauri bridge
-native/          Rust desktop services, workspace storage, MCP and plugin host
-resources/       Application artwork
-scripts/         Development and verification tools
-```
-
-The app and MCP server share one workspace and SQLite databases. Run `pnpm generate:mcp` after changing tool definitions. The build verifies that the catalog is current.
-
-## Releases
-
-Release packaging is manually triggered through GitHub Actions. **Build Only** validates and stores artifacts without creating a GitHub Release. **Draft Release** requires the platform builds to pass, then creates an unpublished release with the download packages, checksums and release notes. The maintainer reviews the draft before publishing.
-
-For the initial `1.0.0` release, the existing tag is authoritative. The workflow builds the tagged source with its matching version metadata; it does **not** move, overwrite, or rewrite the tag.
-
-## Project status and contributions
-
-ResearchOS is an actively developed project. Platform support, integrations, and packaging should be assessed against the published release notes and known issues. Issues and contributions can be discussed through this repository when the maintainer enables public collaboration.
+The UI and desktop bridge live in [packages/desktop](packages/desktop/), shared types and the plugin API in [packages/shared](packages/shared/), and core modules and the CLI in [packages/core](packages/core/). The [native](native/) directory contains the Rust desktop services, workspace storage, MCP server, and plugin host.
 
 ## License
 
-Copyright © 2026 **hk9992221**.
-
-ResearchOS is distributed under the [Apache License, Version 2.0](LICENSE). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses/](licenses/) for bundled dependency notices and license terms.
+Copyright © 2026 hk9992221. ResearchOS is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for project notices and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses](licenses/) for third-party terms.

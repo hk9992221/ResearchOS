@@ -1,96 +1,96 @@
-# ResearchOS
+<p align="center">
+  <img src="resources/appicon.png" width="100" height="100" alt="">
+</p>
 
-**面向科研全过程的桌面工作台：从文献、想法，到实验与每周回顾。**
+<h1 align="center">ResearchOS</h1>
 
-[English](README.md) · [版本发布](https://github.com/hk9992221/ResearchOS/releases) · [许可证](LICENSE)
+<p align="center">
+  在一个本地工作区里读论文、记实验、写周报。
+</p>
 
-ResearchOS 希望把分散在多个工具中的科研活动组织进统一的工作空间。你可以在同一个项目中管理文献、记录想法、撰写笔记、追踪实验与决策，并定期回顾研究进展，而不需要预先把项目划分为“理论型”或“实验型”。
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong> ·
+  <a href="https://github.com/hk9992221/ResearchOS/releases">下载</a> ·
+  <a href="LICENSE">Apache 2.0</a>
+</p>
 
-> **发布状态：** 1.0.0 是计划中的首次发行版本。Windows、macOS 和 Linux 安装包仍需经过实际 CI 构建与安装验证。界面截图及经验证的系统要求将在测试后补充。
+ResearchOS 是一款以项目为单位的桌面科研工具。读文献时，你可以把几篇论文的方法和结论放在一起比较，回到 PDF 核对原文，再把待验证的想法记成任务。做完实验后，可以按日期回顾项目活动，整理成周报。
 
-## 核心功能
-
-| 模块 | 主要能力 |
-| --- | --- |
-| **Project / Workspace** | 在统一工作空间中组织项目及其相关科研资料。 |
-| **Literature** | 管理文献资料，使用 Zotero 集成、论文详情及应用内 PDF 阅读器。 |
-| **Research Notes** | 使用 Markdown 和数学公式记录研究内容。 |
-| **Ideas** | 捕捉研究思路，并与项目工作关联。 |
-| **Experiments** | 管理实验与 Run，记录元数据、结果及 Git 相关追溯信息。 |
-| **Kanban** | 组织科研任务，追踪工作进度。 |
-| **Weekly Review** | 根据已有活动记录生成、修订周期性科研周报。 |
-| **Plugins / AI** | 管理插件，并在配置了模型服务时使用相关 AI 功能。 |
-
-部分功能需要额外配置或第三方服务；仓库中存在相应模块，不代表所有平台上的集成能力都已经通过测试。
+工作区保存在你选择的本地文件夹中。阅读 PDF、写笔记、管理任务和使用关键词搜索都无需配置 AI 服务。
 
 ## 下载安装
 
-审核并发布 Draft Release 后，可从 **[GitHub Releases](https://github.com/hk9992221/ResearchOS/releases)** 下载对应文件。
+从 [GitHub Releases](https://github.com/hk9992221/ResearchOS/releases) 下载与你的系统和处理器匹配的文件。下表列出文件名末尾的标识。
 
-| 平台 | 架构 | 安装包 | 免安装包 |
+| 系统 | 处理器 | 安装包 | 免安装包 |
 | --- | --- | --- | --- |
-| Windows | x64 | NSIS `.exe` | Portable `.exe` |
-| macOS | Intel x64 | `.dmg` | 含 `.app` 的 `.zip` |
-| macOS | Apple Silicon arm64 | `.dmg` | 含 `.app` 的 `.zip` |
-| Linux | x64 | `.deb` / `.rpm` | `.AppImage` |
+| Windows | x64 | `win-x64-setup.exe` | `win-x64-portable.exe` |
+| macOS | Apple 芯片 | `mac-arm64.dmg` | `mac-arm64.zip` |
+| macOS | Intel | `mac-x64.dmg` | `mac-x64.zip` |
+| Linux | x64 | `linux-amd64.deb` 或 `linux-x86_64.rpm` | `linux-x86_64.AppImage` |
 
-每个正式发布版本附有 `SHA256SUMS.txt`，用于校验下载文件完整性。首次构建可能尚未完成 Windows 代码签名、macOS 签名与公证，因此系统可能提示安全警告。**“免安装”不等于“配置和科研数据随可执行文件移动”。** 升级前建议备份科研工作空间。
+可用同一版本的 `SHA256SUMS.txt` 核对下载文件。已安装的用户可在欢迎页或「设置 → 软件更新」检查更新。应用会校验下载文件的大小和 SHA-256，校验通过后请手动安装。
 
-## 快速开始
+**升级前请备份工作区。** 使用免安装版时，单独复制程序文件不会带走工作区和设置。
 
-1. 根据操作系统和处理器架构下载合适的发行包。
-2. 完成安装，或直接运行免安装版。
-3. 启动 ResearchOS，选择或创建科研工作空间。
-4. 创建 Project，从文献、笔记、Ideas 或 Experiments 开始记录。
-5. 根据需要配置 AI 服务、Zotero 集成及插件。
+## 从第一篇论文开始
+
+1. **创建项目。** 首次启动时选择一个空文件夹创建工作区，或打开已有的 ResearchOS 工作区。为当前课题新建一个项目。
+2. **导入文献。** 打开项目中的「文献」，选择本地 PDF 文件夹，或从 Zotero 选择要导入的条目。可以把近期反复阅读的论文置顶。
+3. **比较论文。** 勾选几篇论文，点击「对比所选文献」。试着添加「研究对象」「方法」「局限」三列，记录每篇论文的差异。带页码的证据可以跳回 PDF 核对。
+4. **安排验证。** 在研究笔记里写下判断，把待验证的问题放到看板上。实验时记录每次运行的参数和结果，方便之后比较。
+5. **整理周报。** 在「项目周报」里选择起止日期和撰写方式。选择「手写或粘贴」即可输入 Markdown，留空则从模板开始。也可以用内置 AI 起草，或让外部助手按相同日期范围取材。
+
+## 常用功能
+
+| 工作 | 可以做什么 |
+| --- | --- |
+| 文献整理 | 导入 BibTeX、RIS 和 EndNote XML，按标签或智能文件夹整理文献，导出所选条目的 BibTeX。 |
+| 阅读与批注 | 把 PDF 高亮段落摘录到论文笔记，或用作想法的证据。使用 MinerU 批量转写时可跳过已完成的文献。双语阅读支持分段翻译，失败后可重试缺失的段落。 |
+| 笔记与检索 | 用 Markdown 和数学公式记笔记，跨文献、笔记、想法和实验搜索。向量服务不可用时仍可用关键词查找。 |
+| 实验与追溯 | 比较多次运行的结果，查看关联 Git 仓库的代码差异，追溯实验条件的变化。 |
+| 插件 | 在「插件 → 发现」浏览插件，点开详情阅读 README。在「已安装」中管理启用状态和插件设置。 |
+
+## 可选服务与数据
+
+- **PDF 解析**　确认转写后，选中的 PDF 会上传到 MinerU。轻量解析免令牌，精准解析需要在 [MinerU API 管理](https://mineru.net/apiManage/token) 获取令牌。设置里可以查看和修改令牌到期日。
+- **AI 与搜索**　翻译、生成和语义检索会按任务向所选服务商发送相关文本或查询。只想在本地搜索时，选择「本地关键词」。
+- **批量处理**　如果服务商支持 Files 和 Batch 接口，可在「AI 请求模式」中选择 OpenAI Batch，自动上传 JSONL 并取回结果。每批可能需要 24 小时，交互操作建议使用即时模式。
+- **备份与恢复**　配置 AWS CLI v2 后，可将项目、笔记、受管附件和共享 PDF 加密备份到 S3。外部目录、设备授权、运行中的作业和插件私有数据不在备份内。**请单独保存恢复密钥。丢失密钥后无法恢复备份。**
+
+### 连接外部助手
+
+在「设置 → MCP 与命令行」中启用本地 MCP 服务，选择只读或读写权限。只需检索资料时选只读。要让助手保存周报草稿或局部替换其中一段，需开启读写权限。
+
+这里也可以为 Codex 或 Claude Code 安装 ResearchOS 命令行工具和 Skill。命令行工具和脚本插件需要本机安装 Node.js。连接后，可以先试试这个只读请求。
+
+> 列出当前项目本周完成的实验和仍受阻的任务，附上来源。先给我看提纲，不要写入周报。
+
+更多示例见[项目与任务](resources/skills/researchos/references/projects.md)、[文献](resources/skills/researchos/references/literature.md)和[周报](resources/skills/researchos/references/weekly.md)。
 
 ## 本地开发
 
-开发环境需要 Node.js 22+、pnpm 10.11.0、稳定版 Rust 和系统对应的 Tauri 2 构建依赖。桌面程序使用系统 WebView。仅脚本插件和命令行客户端需要本机 Node.js。
+桌面端使用 Tauri 2、Rust、React 和 TypeScript，数据存储使用 SQLite。请准备 Node.js 22+、pnpm 10.11.0、稳定版 Rust 和对应平台的 [Tauri 构建依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
 git clone https://github.com/hk9992221/ResearchOS.git
 cd ResearchOS
 pnpm install --frozen-lockfile
+pnpm rebuild
 pnpm dev
 ```
 
-常用命令：
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm typecheck` | 检查 TypeScript 类型 |
+| `pnpm test` | 运行 Vitest 测试，适用于包含测试文件的工作树 |
+| `pnpm test:native` | 运行 Rust 测试 |
+| `pnpm build` | 构建前端和优化后的桌面程序 |
+| `pnpm dist` | 为当前平台打包，输出到 `release/` |
+| `pnpm generate:mcp` | 修改工具定义后重新生成 MCP 工具清单，构建时会检查清单是否同步 |
 
-```bash
-pnpm build        # 构建 Tauri 应用和 React 界面
-pnpm dist         # 为当前系统打包到 release/
-pnpm test:native  # 运行 Rust 测试
-pnpm typecheck    # TypeScript 类型检查
-pnpm test         # 存在测试文件时执行测试
-```
-
-### 仓库结构
-
-```text
-packages/
-  shared/        公共契约、实体、IPC 与插件 API
-  core/          工作空间、数据层、科研模块与服务
-  desktop/       React 界面和 Tauri 通信层
-native/          Rust 桌面服务、工作区、MCP 和插件宿主
-resources/       应用图标等资源
-scripts/         开发与校验工具
-```
-
-应用和 MCP 服务共用同一个工作区及 SQLite 数据库。修改工具定义后运行 `pnpm generate:mcp`，构建时会检查工具清单与当前定义是否一致。
-
-## 版本发布
-
-GitHub Actions 仅手动触发发行构建。**Build Only** 只检查并保存构建产物，不创建 GitHub Release；**Draft Release** 要求全部平台构建成功后创建未公开发布的草稿，上传安装包、校验文件和 Release Notes，由维护者审核后手动发布。
-
-首次 `1.0.0` 以现有 Tag 为准。发布 Workflow 使用该 Tag 对应的应用源码和版本声明，**不移动、覆盖或改写原 Tag**。
-
-## 项目状态与贡献
-
-ResearchOS 仍在持续开发中。具体平台支持情况、集成限制和已知问题，请以实际 Release Notes 为准。仓库开放协作后，可通过 Issues 和 Pull Requests 参与讨论及贡献。
+界面和桌面通信层在 [packages/desktop](packages/desktop/)，共享类型和插件 API 在 [packages/shared](packages/shared/)，核心模块和命令行工具在 [packages/core](packages/core/)。[native](native/) 包含 Rust 桌面服务、工作区存储、MCP 服务和插件宿主。
 
 ## 许可证
 
-Copyright © 2026 **hk9992221**。
-
-ResearchOS 基于 [Apache License 2.0](LICENSE) 发布。第三方依赖的许可证及声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [licenses/](licenses/) 目录。
+Copyright © 2026 hk9992221。ResearchOS 采用 [Apache License 2.0](LICENSE)。项目声明见 [NOTICE](NOTICE)，第三方依赖的声明和许可条款见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 和 [licenses](licenses/)。
