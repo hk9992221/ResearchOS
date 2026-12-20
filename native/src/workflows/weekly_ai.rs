@@ -119,13 +119,29 @@ pub(super) fn generate(h: &WorkflowHandler, ctx: &RequestContext, pid: &str, v: 
                 gen["skill_id"] = skill["id"].clone();
                 gen["skill_name"] = skill["name"].clone();
                 gen["prompt_version"] = json!(VERSION);
-                for (i, (_, title)) in digest::SECTIONS.iter().enumerate() {
+                let sections = (0..digest::SECTIONS.len())
+                    .filter(|&i| i == 0 || !digest::facts(&d, i).is_empty())
+                    .collect::<Vec<_>>();
+                let requests = sections
+                    .iter()
+                    .map(|&i| messages(&d, &skill, i, &project))
+                    .collect::<Vec<_>>();
+                h.stage(ctx, job, 10., "生成周报章节")?;
+                let replies = h
+                    .ask_many(ctx, &requests, || {
+                        h.workspace(ctx)?;
+                        if let Some(jobs) = &h.jobs {
+                            if jobs.snapshot(job)?.state == crate::contracts::JobState::Cancelled {
+                                return Err(AppError::new(ErrorCode::Interrupted, "任务已取消"));
+                            }
+                        }
+                        Ok(())
+                    })
+                    .unwrap_or_else(|e| vec![Err(e); sections.len()]);
+                for (i, reply) in sections.into_iter().zip(replies) {
+                    let title = digest::SECTIONS[i].1;
                     h.stage(ctx, job, 10. + i as f32 * 11., title)?;
-                    if i != 0 && digest::facts(&d, i).is_empty() {
-                        continue;
-                    }
-                    let (rules, input) = messages(&d, &skill, i, &project);
-                    match h.ask(ctx, &rules, input).and_then(clean) {
+                    match reply.and_then(clean) {
                         Ok(response) => {
                             replace(&mut body, i, req(&response, "content")?)?;
                             responses.push((i, response))

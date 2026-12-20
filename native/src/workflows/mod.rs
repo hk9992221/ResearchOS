@@ -126,7 +126,7 @@ pub const CHANNELS: &[&str] = &[
 
 #[derive(Clone)]
 pub struct WorkflowHandler {
-    chat: model::Chat,
+    chat: Option<model::Chat>,
     series: experiments::ActiveSeries,
     session: Arc<WorkspaceSession>,
     events: Arc<dyn EventPort>,
@@ -137,7 +137,7 @@ impl WorkflowHandler {
     pub fn new(session: Arc<WorkspaceSession>) -> Self {
         Self {
             series: Default::default(),
-            chat: Arc::new(crate::services::ai::chat),
+            chat: None,
             session,
             events: Arc::new(NoopEventPort),
             jobs: None,

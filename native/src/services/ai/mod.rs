@@ -12,9 +12,11 @@ use crate::{
 use rusqlite::{params, Row};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
+mod batch;
 mod gateway;
-pub(crate) use gateway::ChatModel;
+pub(crate) use batch::resume;
 pub use gateway::{chat, embed, rerank};
+pub(crate) use gateway::{chat_now, index_embeddings, ChatModel};
 fn ai_error(message: &str) -> AppError {
     AppError::new(ErrorCode::AiUnavailable, message)
 }
@@ -64,6 +66,35 @@ fn provider(s: &WorkspaceSession, id: &str) -> Result {
         c.query_row(&format!("{PROVIDER_SQL} WHERE id=?1"), [id], provider_row)
     })
 }
+fn openai(protocol: &str) -> bool {
+    matches!(protocol, "openai_chat" | "openai_responses")
+}
+
+// A pasted operation URL identifies the same API root. Never strip a tenant
+// prefix or allow credentials to follow a different host, port or scheme.
+fn provider_base(value: &str, protocol: &str) -> Result<String> {
+    local(value)?;
+    let mut url = url::Url::parse(value).map_err(|_| invalid("Invalid provider URL"))?;
+    if openai(protocol) {
+        let path = url.path().trim_end_matches('/');
+        for suffix in [
+            "/chat/completions",
+            "/responses",
+            "/embeddings",
+            "/embedding",
+            "/rerank",
+            "/models",
+        ] {
+            if let Some(base) = path.strip_suffix(suffix).filter(|b| b.ends_with("/v1")) {
+                let base = base.to_owned();
+                url.set_path(&base);
+                break;
+            }
+        }
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
 fn save_provider(s: &WorkspaceSession, req: &Value, create: bool) -> Result {
     let provider_id = if create {
         id()
@@ -88,18 +119,28 @@ fn save_provider(s: &WorkspaceSession, req: &Value, create: bool) -> Result {
     } else {
         provider(s, &provider_id)?
     };
-    let mut origin_changed = false;
+    let previous_url = data["baseUrl"].as_str().unwrap_or_default().to_owned();
+    let previous_protocol = data["protocol"].as_str().unwrap_or_default().to_owned();
     for key in ["name", "protocol", "baseUrl", "enabled"] {
         if let Some(v) = patch.get(key) {
-            origin_changed |= !create && matches!(key, "baseUrl" | "protocol") && *v != data[key];
             data[key] = v.clone()
         }
     }
     let name = required(&data, "name")?;
     let protocol = required(&data, "protocol")?;
-    capabilities(protocol)?;
-    let base = required(&data, "baseUrl")?.trim_end_matches('/');
-    let is_local = local(base)?;
+    let caps = capabilities(protocol)?;
+    let base = provider_base(required(&data, "baseUrl")?, protocol)?;
+    let changed = !create && (previous_url != base || previous_protocol != protocol);
+    let reauthorize = changed
+        && (provider_base(&previous_url, &previous_protocol)
+            .ok()
+            .as_ref()
+            != Some(&base)
+            || previous_protocol != protocol && !(openai(&previous_protocol) && openai(protocol)));
+    if changed {
+        batch::check_provider_edit(&db, &provider_id)?;
+    }
+    let is_local = local(&base)?;
     let enabled = data["enabled"]
         .as_bool()
         .ok_or_else(|| invalid("Expected enabled flag"))?;
@@ -109,8 +150,10 @@ fn save_provider(s: &WorkspaceSession, req: &Value, create: bool) -> Result {
         .filter(|k| !k.is_empty());
     let clear = patch["clearKey"] == true;
     let prior = data["hasKey"] == true;
-    if prior && origin_changed && !clear && new.is_none() {
-        return Err(invalid("Reauthorize the key for the changed endpoint"));
+    if prior && reauthorize && !clear && new.is_none() {
+        return Err(
+            invalid("服务地址或鉴权方式已变更，请重新输入 API Key").detail("field", "apiKey")
+        );
     }
     if clear && new.is_some() {
         return Err(invalid("Cannot set and clear a key together"));
@@ -138,7 +181,13 @@ fn save_provider(s: &WorkspaceSession, req: &Value, create: bool) -> Result {
             tx.execute("INSERT INTO providers(id,name,protocol,base_url,api_key_ref,enabled,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",params![provider_id,name,protocol,base,reference,enabled,stamp])?;
         } else {
             tx.execute("UPDATE providers SET name=?2,protocol=?3,base_url=?4,api_key_ref=?5,enabled=?6,updated_at=?7,last_test_ok=NULL,last_test_error=NULL WHERE id=?1",params![provider_id,name,protocol,base,reference,enabled,stamp])?;
-            if origin_changed {
+            if changed && !reauthorize {
+                tx.execute(
+                    "UPDATE provider_models SET capabilities=?2 WHERE provider_id=?1",
+                    params![provider_id, caps.to_string()],
+                )?;
+            }
+            if reauthorize {
                 tx.execute(
                     "DELETE FROM provider_models WHERE provider_id=?1",
                     [&provider_id],
@@ -273,7 +322,7 @@ fn probe(s: &WorkspaceSession, role: &str) -> Result {
         match role {
             "embedding" => embed(s, &["ok".into()]).map(|_| ()),
             "rerank" => rerank(s, "ok", &["ok".into()]).map(|_| ()),
-            _ => chat(
+            _ => chat_now(
                 s,
                 &json!({"messages":[{"role":"user","content":"Reply OK"}],"maxOutputTokens":16}),
             )
@@ -369,6 +418,9 @@ pub(super) fn command(s: &WorkspaceSession, cmd: &str, r: &Value) -> Result<Comm
     let data = CommandOutcome::Data;
     let allowed: &[&str] = match cmd {
         "ai.availability" => &["refresh"],
+        "ai.batch.status" => &[],
+        "ai.batch.set" => &["providerId", "enabled", "includeSearch"],
+        "ai.batch.dismiss" => &["id"],
         "ai.chat" => &["role", "messages", "temperature", "maxOutputTokens"],
         "ai.probe" | "ai.roles.clear" => &["role"],
         "ai.providers.create" => &["provider"],
@@ -404,7 +456,7 @@ pub(super) fn command(s: &WorkspaceSession, cmd: &str, r: &Value) -> Result<Comm
     {
         return Err(invalid("Unexpected AI arguments"));
     }
-    for k in ["includeUnavailable", "refresh"] {
+    for k in ["includeUnavailable", "refresh", "includeSearch"] {
         if r.get(k).is_some_and(|v| !v.is_boolean()) {
             return Err(invalid("Expected boolean"));
         }
@@ -421,6 +473,16 @@ pub(super) fn command(s: &WorkspaceSession, cmd: &str, r: &Value) -> Result<Comm
     let model = || required(r, "modelId");
     let role = || required(r, "role");
     let result = match cmd {
+        "ai.batch.status" => batch::status(&db)?,
+        "ai.batch.set" => batch::set(
+            &db,
+            &provider(s, pid()?)?,
+            r["enabled"]
+                .as_bool()
+                .ok_or_else(|| invalid("Expected enabled flag"))?,
+            r["includeSearch"] == true,
+        )?,
+        "ai.batch.dismiss" => batch::dismiss(&db, required(r, "id")?)?,
         "ai.providers.create" | "ai.providers.update" => {
             save_provider(s, r, cmd.ends_with("create"))?
         }
@@ -433,6 +495,7 @@ pub(super) fn command(s: &WorkspaceSession, cmd: &str, r: &Value) -> Result<Comm
         "ai.providers.delete" => {
             let id = pid()?;
             let p = provider(s, id)?;
+            batch::check_provider_edit(&db, id)?;
             let removed = with(&db, |c| {
                 c.execute("DELETE FROM providers WHERE id=?1", [id])
             })?;

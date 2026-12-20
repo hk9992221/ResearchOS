@@ -16,6 +16,9 @@ use crate::storage::{DatabaseKind, StorageCode, StorageError, WorkspaceSession};
 /// Channels this handler answers. A0 passes this to `Dispatcher::build`.
 pub const SERVICES_CHANNELS: &'static [&'static str] = &[
     "ai.availability",
+    "ai.batch.dismiss",
+    "ai.batch.set",
+    "ai.batch.status",
     "ai.chat",
     "ai.models.addManual",
     "ai.models.list",
@@ -283,9 +286,11 @@ impl ServicesHandlers {
 impl DomainHandler for ServicesHandlers {
     fn attach_registry(&self, registry: std::sync::Weak<crate::dispatch::DomainRegistry>) {
         self.mcp.attach(registry);
+        super::ai::resume(&self.session);
     }
     fn workspace_changed(&self) {
         self.mcp.reconcile();
+        super::ai::resume(&self.session);
     }
     fn name(&self) -> &'static str {
         "services"

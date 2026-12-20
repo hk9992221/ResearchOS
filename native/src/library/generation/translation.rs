@@ -87,58 +87,92 @@ struct Block<'a> {
     hash: String,
 }
 
-impl Task<'_> {
-    fn request(&self, s: &Saved, group: &[Passage]) -> Result<Vec<Item>> {
-        let model = self.chat_model(s)?;
-        let body =
-            json!({"glossary":s.params.glossary.as_deref().unwrap_or_default(),"passages":group});
-        self.check(s)?;
-        let response=model.chat(&json!({"role":"chat_main","maxOutputTokens":8192,
-            "messages":[{"role":"system","content":PROMPT},{"role":"user","content":body.to_string()}]}));
-        self.check(s)?;
-        let response = match response {
-            Ok(v) => v,
-            Err(e) if e.code() == ErrorCode::AiOutputInvalid => return Ok(vec![]),
-            Err(e) => return Err(e),
-        };
-        if matches!(
-            text(&response, "finishReason"),
-            "length" | "max_tokens" | "MAX_TOKENS" | "incomplete"
-        ) {
-            return Ok(vec![]);
-        }
-        Ok(decode(text(&response, "content"), group))
+fn passages<'a>(group: &[&Block<'a>]) -> Vec<Vec<Passage<'a>>> {
+    let first = group[0];
+    if first.units <= MAX_PASSAGE {
+        vec![group
+            .iter()
+            .map(|b| Passage {
+                id: b.id,
+                text: b.text,
+            })
+            .collect()]
+    } else {
+        sections(first.text)
+            .map(|text| vec![Passage { id: first.id, text }])
+            .collect()
     }
+}
 
-    fn translate_group(&self, s: &Saved, group: &[&Block]) -> Result<Vec<Item>> {
-        let first = group[0];
-        if first.units <= MAX_PASSAGE {
-            let request = group
-                .iter()
-                .map(|b| Passage {
-                    id: b.id,
-                    text: b.text,
-                })
-                .collect::<Vec<_>>();
-            return self.request(s, &request);
+fn request(s: &Saved, group: &[Passage]) -> Value {
+    let body =
+        json!({"glossary":s.params.glossary.as_deref().unwrap_or_default(),"passages":group});
+    json!({"role":"chat_main","maxOutputTokens":8192,
+            "messages":[{"role":"system","content":PROMPT},{"role":"user","content":body.to_string()}]})
+}
+
+fn translated(response: Result, group: &[Passage]) -> Result<Vec<Item>> {
+    match response {
+        Err(e) if e.code() == ErrorCode::AiOutputInvalid => Ok(vec![]),
+        Err(e) => Err(e),
+        Ok(v)
+            if matches!(
+                text(&v, "finishReason"),
+                "length" | "max_tokens" | "MAX_TOKENS" | "incomplete"
+            ) =>
+        {
+            Ok(vec![])
         }
+        Ok(v) => Ok(decode(text(&v, "content"), group)),
+    }
+}
+
+impl Task<'_> {
+    fn translate_group(
+        &self,
+        s: &Saved,
+        group: &[&Block],
+        batch: &mut Option<std::vec::IntoIter<Result>>,
+    ) -> Result<Vec<Item>> {
+        let first = group[0];
         let mut output = String::new();
         let mut units = 0;
-        for text in sections(first.text) {
-            if text.trim().is_empty() {
-                output.push_str(text);
-                units += text.encode_utf16().count();
+        let mut failed = false;
+        for part in passages(group) {
+            if part[0].text.trim().is_empty() {
+                output.push_str(part[0].text);
+                units += part[0].text.encode_utf16().count();
                 continue;
             }
-            let chunk = self.request(s, &[Passage { id: first.id, text }])?;
+            let response = if let Some(replies) = batch {
+                replies.next().ok_or_else(|| bad("Batch 缺少翻译结果"))?
+            } else {
+                self.check(s)?;
+                let reply = self.chat_model(s)?.chat(&request(s, &part));
+                self.check(s)?;
+                reply
+            };
+            let chunk = translated(response, &part)?;
+            if first.units <= MAX_PASSAGE {
+                return Ok(chunk);
+            }
             if chunk.len() != 1 || chunk[0].text.trim().is_empty() {
-                return Ok(vec![]);
+                if batch.is_none() {
+                    return Ok(vec![]);
+                }
+                failed = true;
+                continue;
             }
             units += chunk[0].text.encode_utf16().count();
             if units > MAX_OUTPUT {
-                return Ok(vec![]);
+                failed = true;
             }
-            output.push_str(&chunk[0].text);
+            if !failed {
+                output.push_str(&chunk[0].text);
+            }
+        }
+        if failed || units > MAX_OUTPUT {
+            return Ok(vec![]);
         }
         Ok(vec![Item {
             id: first.id.to_owned(),
@@ -204,6 +238,7 @@ impl Task<'_> {
         s.job.percent = s.job.percent.max(50);
         s.completed = done.values().cloned().collect();
         self.checkpoint(s, false)?;
+        let mut groups = vec![];
         let mut cursor = 0;
         while cursor < pending.len() {
             let start = cursor;
@@ -216,8 +251,22 @@ impl Task<'_> {
                 units += pending[cursor].units;
                 cursor += 1;
             }
-            let group = &pending[start..cursor];
-            let returned = self.translate_group(s, group)?;
+            groups.push((cursor, &pending[start..cursor]));
+        }
+        let chat = self.chat_model(s)?;
+        let mut batch = if chat.is_batch() {
+            let requests = groups
+                .iter()
+                .flat_map(|(_, group)| passages(group))
+                .filter(|part| !part[0].text.trim().is_empty())
+                .map(|part| request(s, &part))
+                .collect::<Vec<_>>();
+            Some(chat.many(&requests, || self.check(s))?.into_iter())
+        } else {
+            None
+        };
+        for (cursor, group) in groups {
+            let returned = self.translate_group(s, group, &mut batch)?;
             for block in group {
                 let mut candidates = returned.iter().filter(|v| v.id == block.id);
                 let text = candidates

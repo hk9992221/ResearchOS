@@ -6,7 +6,26 @@ fn net_error(_: ureq::Error) -> AppError {
     )
     .detail("kind", "network")
 }
-fn request(p: &Value, path: &str, payload: Option<Value>) -> Result {
+pub(super) fn request(p: &Value, path: &str, payload: Option<Value>) -> Result {
+    let data = payload.map(|body| body.to_string());
+    let bytes = send(
+        p,
+        path,
+        data.as_deref().map(str::as_bytes),
+        "application/json",
+        32 * 1024 * 1024,
+    )?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| AppError::new(ErrorCode::AiOutputInvalid, "Model response was not JSON"))
+}
+
+pub(super) fn send(
+    p: &Value,
+    path: &str,
+    payload: Option<&[u8]>,
+    content_type: &str,
+    limit: u64,
+) -> Result<Vec<u8>> {
     let protocol = required(p, "protocol")?;
     let url = required(p, "baseUrl")?;
     let loopback = local(url)?;
@@ -27,8 +46,8 @@ fn request(p: &Value, path: &str, payload: Option<Value>) -> Result {
         ));
     }
     let mut headers = vec![
-        ("Accept", "application/json".to_owned()),
-        ("Content-Type", "application/json".to_owned()),
+        ("Accept", "*/*".to_owned()),
+        ("Content-Type", content_type.to_owned()),
     ];
     if protocol == "anthropic" {
         headers.push(("anthropic-version", "2023-06-01".to_owned()))
@@ -54,7 +73,7 @@ fn request(p: &Value, path: &str, payload: Option<Value>) -> Result {
         for (key, value) in headers {
             post = post.header(key, value)
         }
-        post.send(body.to_string().as_bytes())
+        post.send(body)
     } else {
         let mut get = agent.get(&endpoint);
         for (key, value) in headers {
@@ -72,16 +91,16 @@ fn request(p: &Value, path: &str, payload: Option<Value>) -> Result {
             400..=499 => "invalid_request",
             _ => "server_error",
         };
-        return Err(ai_error(&format!("Model server returned HTTP {n}")).detail("kind", kind));
+        return Err(ai_error(&format!("Model server returned HTTP {n}"))
+            .detail("kind", kind)
+            .detail("httpStatus", n));
     }
-    let bytes = response
+    response
         .body_mut()
         .with_config()
-        .limit(32 * 1024 * 1024)
+        .limit(limit)
         .read_to_vec()
-        .map_err(net_error)?;
-    serde_json::from_slice(&bytes)
-        .map_err(|_| AppError::new(ErrorCode::AiOutputInvalid, "Model response was not JSON"))
+        .map_err(net_error)
 }
 pub(super) fn list(p: &Value) -> Result<Vec<(String, String)>> {
     let data = request(p, "models", None)?;
@@ -122,20 +141,48 @@ pub fn chat(s: &WorkspaceSession, args: &Value) -> Result {
     if role != "chat_main" {
         return Err(invalid("Expected a chat model"));
     }
-    ChatModel::current(s)?.chat(args)
+    let workspace = current(s)?;
+    ChatModel::current(s)?
+        .many(std::slice::from_ref(args), || {
+            s.ensure_generation(&workspace)
+                .map_err(|e| crate::storage::session::to_app_error(&e))
+        })?
+        .remove(0)
 }
 
-/// Background requests must use the exact provider checked before dispatch,
-/// even if a workspace or role is switched between resolution and sending.
+pub(crate) fn chat_now(s: &WorkspaceSession, args: &Value) -> Result {
+    let mut model = ChatModel::current(s)?;
+    model.batch = None;
+    model.chat(args)
+}
+
+/// Pin the provider, model and delivery mode before dispatch.
 pub(crate) struct ChatModel {
+    batch: Option<std::sync::Arc<crate::storage::DbHandle>>,
     provider: Value,
     model: String,
 }
 
 impl ChatModel {
     pub(crate) fn current(s: &WorkspaceSession) -> Result<Self> {
+        let db = global(s)?;
         let (provider, model) = resolve(s, "chat_main")?;
-        Ok(Self { provider, model })
+        let batch = batch::enabled(&db, &provider, false)?.then_some(db);
+        Ok(Self {
+            provider,
+            model,
+            batch,
+        })
+    }
+
+    pub(crate) fn for_search(s: &WorkspaceSession) -> Result<Self> {
+        let mut model = Self::current(s)?;
+        if let Some(db) = &model.batch {
+            if !batch::enabled(db, &model.provider, true)? {
+                model.batch = None;
+            }
+        }
+        Ok(model)
     }
 
     pub(crate) fn label(&self) -> String {
@@ -155,11 +202,49 @@ impl ChatModel {
     }
 
     pub(crate) fn chat(self, args: &Value) -> Result {
-        chat_resolved(self.provider, self.model, args)
+        self.many(std::slice::from_ref(args), || Ok(()))?.remove(0)
+    }
+
+    pub(crate) fn is_batch(&self) -> bool {
+        self.batch.is_some()
+    }
+
+    pub(crate) fn many(
+        &self,
+        requests: &[Value],
+        check: impl Fn() -> Result<()>,
+    ) -> Result<Vec<Result>> {
+        let p = &self.provider;
+        let m = &self.model;
+        if requests.is_empty() {
+            return Ok(vec![]);
+        }
+        let Some(db) = &self.batch else {
+            return Ok(requests
+                .iter()
+                .map(|args| {
+                    check()?;
+                    let (path, body) = chat_body(p, m, args)?;
+                    chat_reply(p, m, request(p, &path, Some(body))?)
+                })
+                .collect());
+        };
+        let mut bodies = Vec::with_capacity(requests.len());
+        let mut path = String::new();
+        for args in requests {
+            let (endpoint, body) = chat_body(p, m, args)?;
+            path = endpoint;
+            bodies.push(body);
+        }
+        let replies = batch::run(db, p, &path, &bodies, check)?;
+        Ok(replies
+            .into_iter()
+            .map(|item| item.and_then(|raw| chat_reply(p, m, raw)))
+            .collect())
     }
 }
 
-fn chat_resolved(p: Value, m: String, args: &Value) -> Result {
+fn chat_body(p: &Value, m: &str, args: &Value) -> Result<(String, Value)> {
     let messages = args["messages"]
         .as_array()
         .filter(|a| !a.is_empty())
@@ -177,7 +262,7 @@ fn chat_resolved(p: Value, m: String, args: &Value) -> Result {
         .collect::<Vec<_>>()
         .join("\n");
     let actual: Vec<_> = messages.iter().filter(|v| v["role"] != "system").collect();
-    let protocol = required(&p, "protocol")?;
+    let protocol = required(p, "protocol")?;
     let (path, mut body) = match protocol {
         "anthropic" => (
             "messages".into(),
@@ -190,7 +275,7 @@ fn chat_resolved(p: Value, m: String, args: &Value) -> Result {
             if !system.is_empty() {
                 data["systemInstruction"] = json!({"parts":[{"text":system}]})
             }
-            (model_path(&m, "generateContent")?, data)
+            (model_path(m, "generateContent")?, data)
         }
         _ => (
             "chat/completions".into(),
@@ -211,7 +296,10 @@ fn chat_resolved(p: Value, m: String, args: &Value) -> Result {
             _ => body["max_tokens"] = json!(n),
         }
     }
-    let raw = request(&p, &path, Some(body))?;
+    Ok((path, body))
+}
+fn chat_reply(p: &Value, m: &str, raw: Value) -> Result {
+    let protocol = required(p, "protocol")?;
     let choice = &raw["choices"][0];
     let gem = &raw["candidates"][0];
     let join_text = |v: &Value| -> String {
@@ -255,7 +343,7 @@ fn chat_resolved(p: Value, m: String, args: &Value) -> Result {
     }
     let usage = &raw["usage"];
     let tokens = &raw["usageMetadata"];
-    let mut answer = profile(&p, &m);
+    let mut answer = profile(p, m);
     answer["content"] = json!(text);
     answer["finishReason"] = reason.clone();
     answer["attempts"] = json!(1);
@@ -283,11 +371,50 @@ pub fn embed(s: &WorkspaceSession, input: &[String]) -> Result<Vec<Vec<f32>>> {
     } else {
         request(&p, "embeddings", Some(json!({"model":m,"input":input})))?
     };
+    embedding_reply(result, gem, input.len())
+}
+
+pub(crate) fn index_embeddings(
+    s: &WorkspaceSession,
+    inputs: &[String],
+    search: bool,
+    check: impl Fn() -> Result<()>,
+) -> Result<Vec<Vec<f32>>> {
+    if inputs.is_empty() {
+        return Ok(vec![]);
+    }
+    let db = global(s)?;
+    let (p, m) = resolve(s, "embedding")?;
+    let mut vectors = Vec::with_capacity(inputs.len());
+    if batch::enabled(&db, &p, search)? {
+        // Limit each output file as embedding replies can be much larger than their input.
+        for segment in inputs.chunks(1024) {
+            let bodies = segment
+                .chunks(32)
+                .map(|group| json!({"model":m,"input":group}))
+                .collect::<Vec<_>>();
+            for (reply, group) in batch::run(&db, &p, "embeddings", &bodies, &check)?
+                .into_iter()
+                .zip(segment.chunks(32))
+            {
+                vectors.extend(embedding_reply(reply?, false, group.len())?);
+            }
+        }
+    } else {
+        for group in inputs.chunks(32) {
+            check()?;
+            vectors.extend(embed(s, group)?);
+        }
+    }
+    Ok(vectors)
+}
+
+fn embedding_reply(result: Value, gem: bool, count: usize) -> Result<Vec<Vec<f32>>> {
     let array = result[if gem { "embeddings" } else { "data" }]
         .as_array()
-        .filter(|a| a.len() == input.len())
+        .filter(|a| a.len() == count)
         .ok_or_else(|| ai_error("Unexpected embedding count"))?;
-    let mut values = vec![Vec::new(); input.len()];
+    let mut values = vec![Vec::new(); count];
     for (i, row) in array.iter().enumerate() {
         let idx = row["index"].as_u64().unwrap_or(i as u64) as usize;
         let slot = values

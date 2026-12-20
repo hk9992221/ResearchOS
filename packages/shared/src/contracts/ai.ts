@@ -48,6 +48,25 @@ export interface AiChatCommandRequest {
  * rows live in `projects/<id>/project.db`.
  */
 export interface AiCommands {
+  'ai.batch.status': {
+    req: void
+    res: {
+      enabled: string[]
+      search: string[]
+      jobs: Array<{
+        id: string
+        providerId: string
+        model: string
+        count: number
+        state: 'submitting' | 'running' | 'ready' | 'unknown' | 'failed'
+        createdAt: string
+        remoteId: string | null
+        error: string | null
+      }>
+    }
+  }
+  'ai.batch.set': { req: { providerId: string; enabled: boolean; includeSearch?: boolean }; res: { enabled: boolean } }
+  'ai.batch.dismiss': { req: { id: string }; res: { dismissed: boolean } }
   'ai.providers.list': { req: void; res: ProviderView[] }
   'ai.providers.create': { req: { provider: CreateProviderInput }; res: ProviderView }
   'ai.providers.update': { req: { providerId: string; patch: UpdateProviderInput }; res: ProviderView }

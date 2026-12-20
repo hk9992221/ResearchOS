@@ -15,6 +15,8 @@ import {
   AI_PROTOCOLS,
   hasErrors,
   isAiProtocol,
+  needsKey,
+  providerBaseUrl,
   validateProviderForm,
   type ProviderFormErrors,
   type ProviderFormValues
@@ -49,15 +51,22 @@ export function ProviderForm({
   const [errors, setErrors] = useState<ProviderFormErrors>({})
   const [enabled, setEnabled] = useState(provider?.enabled ?? true)
 
+  const reauthorize = needsKey(provider, values)
+  const validBase = !validateProviderForm(values).baseUrl
+  const base = validBase ? providerBaseUrl(values.baseUrl, values.protocol) : ''
   const submit = (): void => {
     const found = validateProviderForm(values)
+    if (reauthorize && !values.apiKey.trim()) {
+      setErrors({...found, apiKey:'pages.settings.ai.key_needed'})
+      return
+    }
     setErrors(found)
     if (hasErrors(found)) return
     onSubmit(
       {
         name: values.name.trim(),
         protocol: values.protocol,
-        baseUrl: values.baseUrl.trim(),
+        baseUrl: base,
         apiKey: values.apiKey
       },
       enabled
@@ -106,7 +115,7 @@ export function ProviderForm({
           label={t('pages.settings.ai.field_base_url')}
           value={values.baseUrl}
           onChange={(baseUrl) => setValues((current) => ({ ...current, baseUrl }))}
-          hint={t('pages.settings.ai.field_base_url_hint')}
+          hint={base && base !== values.baseUrl.trim() ? t('pages.settings.ai.normalized_url', { url: base }) : t('pages.settings.ai.field_base_url_hint')}
           error={errors.baseUrl === undefined ? undefined : t(errors.baseUrl)}
         />
         <TextInput
@@ -114,8 +123,9 @@ export function ProviderForm({
           type="password"
           value={values.apiKey}
           onChange={(apiKey) => setValues((current) => ({ ...current, apiKey }))}
+          error={errors.apiKey && reauthorize && !values.apiKey.trim() ? t(errors.apiKey) : undefined}
           hint={
-            provider === null
+            reauthorize ? (errors.apiKey && !values.apiKey.trim() ? undefined : t('pages.settings.ai.key_needed')) : !provider?.hasKey
               ? t('pages.settings.ai.api_key_create_hint')
               : t('pages.settings.ai.api_key_edit_hint')
           }

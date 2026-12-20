@@ -181,6 +181,9 @@ fn parse_group(group: &mut [&mut Work<'_>], mode: Mode, prior: Option<String>) -
 }
 
 fn run(mut work: Vec<Work<'_>>, resume: bool) {
+    // Keep parsing PDFs serially, but avoid waiting for a whole Batch window
+    // before submitting the next document's translation.
+    let mut translations = Vec::new();
     let mut groups: Vec<Vec<&mut Work<'_>>> = Vec::new();
     for w in &mut work {
         if let Err(e) = w.task.begin(&w.saved, resume) {
@@ -188,7 +191,11 @@ fn run(mut work: Vec<Work<'_>>, resume: bool) {
             continue;
         }
         if w.saved.job.document_id.is_some() {
-            w.finish_document();
+            if w.saved.params.translate && w.task.chat_model(&w.saved).is_ok_and(|m| m.is_batch()) {
+                translations.push(w);
+            } else {
+                w.finish_document();
+            }
             continue;
         }
         let mode = w.saved.params.mode;
@@ -214,11 +221,21 @@ fn run(mut work: Vec<Work<'_>>, resume: bool) {
                 }
             }
         }
-        // Finish this group before moving on. In lite mode the first
-        // translation is available while the remaining PDFs are queued.
+        // Immediate translations still finish before parsing the next group.
         for w in group {
-            w.finish_document();
+            if w.saved.params.translate && w.task.chat_model(&w.saved).is_ok_and(|m| m.is_batch()) {
+                translations.push(w);
+            } else {
+                w.finish_document();
+            }
         }
+    }
+    for chunk in translations.chunks_mut(8) {
+        std::thread::scope(|scope| {
+            for w in chunk {
+                scope.spawn(move || w.finish_document());
+            }
+        });
     }
 }
 

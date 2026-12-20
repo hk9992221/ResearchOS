@@ -134,6 +134,9 @@ export const aiValidators: {
 
   'ai.probe': validator(z.object({ role: role.optional() }).strict()),
   'ai.chat': validator(chat),
+  'ai.batch.status': noPayload,
+  'ai.batch.set': validator(z.object({ providerId: id, enabled: z.boolean(), includeSearch: z.boolean().optional() }).strict()),
+  'ai.batch.dismiss': validator(z.object({ id }).strict()),
   'ai.availability': validator(
     z.object({ refresh: z.boolean().optional() }).strict().optional()
   ),

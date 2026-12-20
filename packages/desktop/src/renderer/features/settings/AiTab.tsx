@@ -18,6 +18,7 @@ import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import styles from './Settings.module.css'
 import ai from './AiTab.module.css'
+import { BatchSettings } from './BatchSettings'
 import { ModelCache } from './ModelCache'
 import { ProviderForm } from './ProviderForm'
 import type { ProviderFormValues } from './provider-form'
@@ -65,6 +66,7 @@ export function AiTab(): JSX.Element {
 
   const providers = providersQuery.data ?? []
   const roles = rolesQuery.data ?? []
+  const batchProviders = providers.filter(provider => provider.protocol === 'openai_chat' || provider.protocol === 'openai_responses')
   const providerOptions = providers.map((provider) => ({
     value: provider.id,
     label: provider.name
@@ -248,6 +250,7 @@ export function AiTab(): JSX.Element {
           </div>
         ))}
       </Card>
+      {batchProviders.length > 0 && <BatchSettings providers={batchProviders} />}
       {providers.length > 0 && (
         <>
           <Card

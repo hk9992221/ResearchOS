@@ -22,6 +22,7 @@ export interface ProviderFormErrors {
   readonly name?: string
   readonly protocol?: string
   readonly baseUrl?: string
+  readonly apiKey?: string
 }
 
 /**
@@ -38,13 +39,31 @@ export function validateProviderForm(values: ProviderFormValues): ProviderFormEr
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       errors.baseUrl = 'pages.settings.ai.error.base_url'
     }
-    if (url.username !== '' || url.password !== '') {
+    if (url.username || url.password || url.search || url.hash ||
+        (url.protocol === 'http:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname))) {
       errors.baseUrl = 'pages.settings.ai.error.base_url'
     }
   } catch {
     errors.baseUrl = 'pages.settings.ai.error.base_url'
   }
   return errors
+}
+
+export function providerBaseUrl(value: string, protocol: AiProtocol): string {
+  const url = new URL(value.trim())
+  if (protocol === 'openai_chat' || protocol === 'openai_responses') {
+    url.pathname = url.pathname.replace(/(\/v1)\/(?:chat\/completions|responses|embeddings?|rerank|models)\/*$/, '$1')
+  }
+  return url.href.replace(/\/+$/, '')
+}
+
+export function needsKey(provider: Pick<ProviderFormValues, 'baseUrl' | 'protocol'> & { hasKey: boolean } | null, values: ProviderFormValues): boolean {
+  if (!provider?.hasKey) return false
+  try {
+    const sameAuth = provider.protocol === values.protocol ||
+      (provider.protocol.startsWith('openai_') && values.protocol.startsWith('openai_'))
+    return !sameAuth || providerBaseUrl(provider.baseUrl, provider.protocol) !== providerBaseUrl(values.baseUrl, values.protocol)
+  } catch { return false }
 }
 
 export function hasErrors(errors: ProviderFormErrors): boolean {

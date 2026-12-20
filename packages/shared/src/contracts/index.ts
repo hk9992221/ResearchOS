@@ -69,6 +69,9 @@ export type CommandResponse<C extends CommandChannel> = CommandMap[C]['res']
  */
 export const COMMAND_CHANNELS = [
   'ai.availability',
+  'ai.batch.dismiss',
+  'ai.batch.set',
+  'ai.batch.status',
   'ai.chat',
   'ai.models.addManual',
   'ai.models.list',

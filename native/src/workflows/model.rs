@@ -9,17 +9,47 @@ pub(super) type Chat = Arc<ChatFn>;
 
 impl WorkflowHandler {
     pub fn with_chat(mut self, chat: Chat) -> Self {
-        self.chat = chat;
+        self.chat = Some(chat);
         self
     }
 
     pub(super) fn ask(&self, ctx: &RequestContext, system: &str, input: Value) -> Result {
         self.workspace(ctx)?;
-        let response = (self.chat)(
-            &self.session,
-            &json!({"role":"chat_main","temperature":0.2,"maxOutputTokens":4096,"messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}]}),
-        )?;
+        self.ask_many(ctx, &[(system.to_owned(), input)], || {
+            self.workspace(ctx).map(|_| ())
+        })?
+        .remove(0)
+    }
+
+    pub(super) fn ask_many(
+        &self,
+        ctx: &RequestContext,
+        requests: &[(String, Value)],
+        check: impl Fn() -> Result<()>,
+    ) -> Result<Vec<Result>> {
         self.workspace(ctx)?;
+        let args = requests.iter().map(|(system,input)| json!({
+            "role":"chat_main","temperature":0.2,"maxOutputTokens":4096,
+            "messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}]
+        })).collect::<Vec<_>>();
+        let replies = if let Some(chat) = &self.chat {
+            args.iter()
+                .map(|arg| {
+                    check()?;
+                    chat(&self.session, arg)
+                })
+                .collect()
+        } else {
+            crate::services::ai::ChatModel::current(&self.session)?.many(&args, check)?
+        };
+        self.workspace(ctx)?;
+        Ok(replies
+            .into_iter()
+            .map(|v| v.and_then(Self::checked_reply))
+            .collect())
+    }
+
+    fn checked_reply(response: Value) -> Result {
         if matches!(
             s(&response, "finishReason"),
             "length" | "max_tokens" | "MAX_TOKENS"

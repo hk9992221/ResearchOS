@@ -8,6 +8,9 @@
 /// NOT_FOUND before any window or handler check.
 pub const COMMAND_CHANNELS: &[&str] = &[
     "ai.availability",
+    "ai.batch.dismiss",
+    "ai.batch.set",
+    "ai.batch.status",
     "ai.chat",
     "ai.models.addManual",
     "ai.models.list",
@@ -387,7 +390,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
 ];
 
 /// Number of channels in the shared contract at generation time.
-pub const COMMAND_CHANNEL_COUNT: usize = 377;
+pub const COMMAND_CHANNEL_COUNT: usize = 380;
 
 /// Stable application error codes, transcribed from `AppErrorCode` in
 /// packages/shared/src/errors.ts. Codes are matched, never messages.
