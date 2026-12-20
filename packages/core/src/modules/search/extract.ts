@@ -1,3 +1,6 @@
+import { PaperReading } from '../literature/reading'
+import { LiteratureContext } from '../literature/context'
+import { PaperAttachments } from '../literature/library/attachments'
 import { readFileSync, statSync } from 'node:fs'
 
 import type { Clock } from '../../clock'
@@ -71,7 +74,7 @@ export class Extractor {
       case 'experiment':
         return this.experimentDocs(projectId, entityId)
       case 'paper':
-        return this.paperDocs(entityId, options)
+        return projectId ? this.projectPaperDocs(projectId, entityId, options) : this.paperDocs(entityId, options, true)
       default:
         throw new Error(`search: entity type ${JSON.stringify(entityType)} is not indexed`)
     }
@@ -81,6 +84,7 @@ export class Extractor {
   async allProjectDocs(projectId: string, options: ExtractOptions = {}): Promise<ExtractResult> {
     const db = this.workspace.project(projectId).db
     const lists: Array<{ sql: string; entityType: EntityType }> = [
+      { sql: 'SELECT paper_id AS id FROM project_papers ORDER BY id', entityType: 'paper' },
       {
         sql: `SELECT id FROM notes WHERE kind IN ('scratchpad','paper_note') AND deleted_at IS NULL ORDER BY id`,
         entityType: 'note'
@@ -111,7 +115,7 @@ export class Extractor {
     const docs: IndexDoc[] = []
     const problems: ExtractProblem[] = []
     for (const id of ids.map(String)) {
-      const result = await this.paperDocs(id, options)
+      const result = await this.paperDocs(id, options, true)
       docs.push(...result.docs)
       problems.push(...result.problems)
     }
@@ -340,7 +344,92 @@ export class Extractor {
   }
 
   /** Metadata projection plus PDF full text (global partition only). */
-  async paperDocs(paperId: string, options: ExtractOptions): Promise<ExtractResult> {
+  /** Coalesce only the local text-layer parse of identical legacy originals during migration.
+   * Project documents, translations, and index records never enter this cache. */
+  private readonly originals = new Map<string, Promise<PdfDocument>>()
+
+  private parseOriginal(path: string, paperId: string, hash: string | null, options: ExtractOptions) {
+    if (!hash || options.reparsePdf) return this.parser.parse(readFileSync(path))
+    const key = paperId + ':' + hash
+    const current = this.originals.get(key)
+    if (current) return current
+    const parsed = this.parser.parse(readFileSync(path))
+    if (this.originals.size >= 8) this.originals.delete(this.originals.keys().next().value!)
+    this.originals.set(key, parsed)
+    void parsed.catch(() => { if (this.originals.get(key) === parsed) this.originals.delete(key) })
+    return parsed
+  }
+
+  private indexedChunks(projectId: string, docId: string, hash: string): Chunk[] | undefined {
+    const db = this.workspace.project(projectId).db
+    const status = db.prepare(`SELECT index_status FROM index_docs WHERE project_id=? AND doc_id=?
+      AND content_hash=? AND parser_version=? AND index_status NOT IN ('failed','deleted')`)
+      .pluck().get(projectId, docId, hash, PARSER_VERSION_PDF)
+    if (!status) return
+    if (status === 'no_text') return []
+    const rows = db.prepare(`SELECT chunk_id chunkId, ordinal, text, locator_json locator, content_hash contentHash
+      FROM index_chunks WHERE doc_id=? ORDER BY ordinal`).all(docId) as (Omit<Chunk,'docId'|'locator'> & {locator:string})[]
+    if (rows.length) return rows.map(row => ({ ...row, docId, locator: parseLocatorJson(row.locator) }))
+  }
+
+  private async projectPaperDocs(projectId: string, paperId: string, options: ExtractOptions): Promise<ExtractResult> {
+    const db = this.workspace.project(projectId).db
+    if (!db.prepare('SELECT 1 FROM project_papers WHERE project_id=? AND paper_id=?').get(projectId, paperId)) {
+      return { docs: [], problems: [] }
+    }
+    if (!db.prepare('SELECT 1 FROM paper_sources WHERE paper_id=?').get(paperId)) {
+      const result = await this.paperDocs(paperId, options)
+      return { ...result, docs: result.docs.filter(d => d.source === 'paper_fulltext').map(d => ({ ...d, projectId })) }
+    }
+    const paper = this.workspace.global.db.prepare('SELECT metadata FROM papers WHERE id=?').pluck().get(paperId)
+    const title = (typeof paper === 'string' && JSON.parse(paper).title) || 'Untitled paper'
+    const ctx = new LiteratureContext({ workspace: this.workspace, notes: () => { throw Error('Unexpected note read') } })
+    const files = new PaperAttachments(ctx)
+    const reader = new PaperReading(ctx, files)
+    const docs: IndexDoc[] = [], problems: ExtractProblem[] = []
+    const items = files.list(projectId, paperId)
+    for (const item of items) {
+      if (item.kind === 'file' || item.missing) continue
+      const docId = paperFulltextDocId(paperId) + ':' + item.revisionId
+      const contentHash = hashText(JSON.stringify([title, item.name, item.hash, item.primary]))
+      let chunks: Chunk[] = []
+      try {
+        if (item.kind === 'pdf') {
+          const path = files.absolute(projectId, paperId, item.revisionId)
+          const stored = options.reparsePdf ? undefined : this.indexedChunks(projectId, docId, contentHash)
+          if (stored) chunks = stored
+          else {
+            const parsed = item.original ? await this.parseOriginal(path, paperId, item.hash, options)
+              : await this.parser.parse(readFileSync(path))
+            chunks = chunkPdfBlocks(docId, parsed.blocks)
+            for (const chunk of chunks) chunk.locator.revisionId = item.revisionId
+          }
+        } else {
+          const translationId = item.kind === 'translation' ? item.revisionId : undefined
+          const documentId = translationId ? item.parentRevision! : item.revisionId
+          const { document, translation } = reader.load(projectId, paperId, documentId, translationId)
+          const translated = new Map(translation?.entries.filter(e => e.status === 'done').map(e => [e.blockId, e.text]))
+          for (const block of document.blocks) {
+            const text = translation ? translated.get(block.id) : block.text
+            if (!text?.trim()) continue
+            const ordinal = chunks.length
+            chunks.push({ docId, chunkId: docId + ':' + ordinal, ordinal, text, contentHash: hashText(text),
+              locator: { documentId, translationId, revisionId: document.sourceRevision, blockId: block.id,
+                pageNo: block.regions[0]?.pageNo } })
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof PdfNoTextLayerError)) { problems.push({ docId, error: asError(error) }); continue }
+      }
+      docs.push({ docId, projectId, source:'paper_fulltext', entityType:'paper', entityId:paperId,
+        title: item.primary ? title : title + ' · ' + item.name, lang:detectLang(joinChunkText(chunks)),
+        updatedAt:this.parseTime(item.createdAt), parserVersion:PARSER_VERSION_PDF,
+        contentHash, chunks, noText: !chunks.length })
+    }
+    return { docs, problems }
+  }
+
+  async paperDocs(paperId: string, options: ExtractOptions, metadataOnly = false): Promise<ExtractResult> {
     const db = this.workspace.global.db
     const paper = db
       .prepare(
@@ -394,6 +483,7 @@ export class Extractor {
       }
     ]
 
+    if (metadataOnly) return { docs, problems: [] }
     const fullDocId = paperFulltextDocId(paper.id)
     if (paper.file_path === null || paper.file_path.trim() === '') return { docs, problems: [] }
 
@@ -419,7 +509,7 @@ export class Extractor {
 
     let parsed: PdfDocument
     try {
-      parsed = await this.parser.parse(readFileSync(absolute))
+      parsed = await this.parseOriginal(absolute, paper.id, paper.file_hash, options)
     } catch (error) {
       if (error instanceof PdfNoTextLayerError) {
         this.recordParseState(db, paper.id, paper.file_hash ?? '', 0)

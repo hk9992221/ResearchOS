@@ -126,8 +126,8 @@ export default function WorkspaceWizard(): JSX.Element {
       } else {
         await ipc.invoke('workspace.open', { root: root.trim() })
       }
-      // Gap #4 from phase 2: there is no workspace.changed event, so the
-      // wizard invalidates the workspace and project caches itself.
+      // Discard the previous workspace's panels, permissions and market data before remounting.
+      queryClient.removeQueries({ queryKey: queryKeys.plugins.all })
       await queryClient.invalidateQueries({ queryKey: queryKeys.workspace.all })
       await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
       setStep('done')

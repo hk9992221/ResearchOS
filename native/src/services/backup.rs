@@ -2,10 +2,12 @@
 //! All registered databases and managed files are verified before publication.
 //! Device settings, active jobs, plugin data and provider credentials are removed.
 //! Local snapshots retain the original on-disk format for existing users.
+mod attachments;
 mod engine;
 mod s3;
 mod schedule;
 mod vault;
+pub(super) use attachments::{verify_attachments, verify_paper_references};
 pub use s3::ObjectStore;
 
 use std::collections::BTreeMap;
@@ -56,7 +58,7 @@ const GLOBAL_PRIVATE_TABLES: &[&str] = &[
     "providers",
     "paper_index_jobs",
 ];
-const PROJECT_PRIVATE_TABLES: &[&str] = &["index_jobs"];
+const PROJECT_PRIVATE_TABLES: &[&str] = &["index_jobs", "paper_reading_jobs"];
 const EXCLUDED: &[&str] = &[
     "external-files",
     "exports",
@@ -1249,6 +1251,14 @@ pub(super) fn verify_database(path: &Path, kind: DatabaseKind) -> Result<(), App
     Ok(())
 }
 
+fn table_exists(conn: &rusqlite::Connection, table: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        [table],
+        |r| r.get(0),
+    )
+}
+
 /// The captured copy must still be a workspace: marker present, every
 /// referenced managed file present with its recorded hash, databases openable.
 ///
@@ -1330,6 +1340,7 @@ fn verify_workspace(
                 return Err(backup_error("Unresolved paper reference"));
             }
         }
+        verify_attachments(files_root, &id, &project, |_, path| sha256_file(path))?;
         let mut notes = project
             .prepare("SELECT id,file_path,file_hash FROM notes")
             .map_err(registry)?;

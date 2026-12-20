@@ -4,6 +4,7 @@ import type {
   MarketPluginSummary,
   MarketGrantInput,
   MarketSettings,
+  PluginActivationMode,
   PluginGrants,
   PluginInfo,
   PluginPermission,
@@ -51,6 +52,14 @@ export interface PluginCommands {
   'plugins.rpc.call': {
     req: { pluginId: string; method: string; params: unknown; confirmationToken?: string }
     res: unknown
+  }
+  'plugins.activate': {
+    req: { pluginId: string; kind: 'panel' | 'command'; id: string }
+    res: { activated: boolean }
+  }
+  'plugins.activation.set': {
+    req: { pluginId: string; mode: PluginActivationMode; confirmBackground?: boolean }
+    res: PluginInfo
   }
   'plugins.commands.list': { req: void; res: PluginCommandView[] }
 

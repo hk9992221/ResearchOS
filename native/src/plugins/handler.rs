@@ -5,9 +5,10 @@
 //! every failure is an [`ErrorCode`]. A panel window never supplies its own
 //! plugin id — it is read from the window label the native side assigned.
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::contracts::{
     AppError, AppEvent, CommandOutcome, ErrorCode, EventPort, Payload, RequestContext, WindowRole,
@@ -16,12 +17,13 @@ use crate::contracts::{
 use crate::dispatch::DomainHandler;
 use crate::storage::WorkspaceSession;
 
+use super::activation::Policy;
 use super::commands;
 use super::host::{CrashSink, HostConfig, PluginHost, ScriptRpc};
 use super::manifest::{self, InstalledPlugin};
 use super::panel;
 use super::permissions::{
-    newly_granted_write_scopes, normalize_granted, normalize_network_domains,
+    newly_granted_write_scopes, normalize_granted, normalize_network_domains, scopes_satisfied,
 };
 use super::ports::HostContextState;
 use super::prompt::{answer_from_params, EventPromptPresenter, PromptBroker};
@@ -64,6 +66,8 @@ pub const CHANNELS: &[&str] = &[
     "plugins.enable",
     "plugins.disable",
     "plugins.rpc.call",
+    "plugins.activate",
+    "plugins.activation.set",
     "plugins.commands.list",
     "plugins.prompt.respond",
 ];
@@ -120,6 +124,13 @@ fn event(kind: &str, plugin_id: &str, enabled: Option<bool>) -> Option<AppEvent>
     AppEvent::new(kind, payload).ok()
 }
 
+type StartSlot = Arc<OnceLock<Result<(), AppError>>>;
+
+fn lock_error() -> AppError {
+    AppError::new(ErrorCode::Internal, "plugin lifecycle lock is poisoned")
+}
+
+#[derive(Clone)]
 pub struct PluginHandler {
     core: Arc<PluginState>,
     market: Arc<dyn super::MarketTransport>,
@@ -134,6 +145,8 @@ impl std::ops::Deref for PluginHandler {
 pub struct PluginState {
     watching: Arc<Mutex<std::collections::BTreeMap<String, std::sync::mpsc::Sender<()>>>>,
     scheduler: Mutex<Option<(WorkspaceId, std::sync::mpsc::Sender<()>)>>,
+    lifecycle: RwLock<()>,
+    starting: Mutex<HashMap<String, StartSlot>>,
     session: Arc<WorkspaceSession>,
     events: Arc<dyn EventPort>,
     store: Arc<PluginStore>,
@@ -141,13 +154,11 @@ pub struct PluginState {
     context: HostContextState,
     router: Arc<RpcRouter>,
     host: Mutex<Option<Arc<PluginHost>>>,
-    operation: Mutex<()>,
     host_config: Mutex<Option<HostConfig>>,
 }
 
 impl PluginHandler {
-    /// Composition used by `lib.rs`: real A1 session, real event port, and the
-    /// honest `Unwired` stand-ins for domains whose ports have not landed yet.
+    /// Domain RPCs are resolved once the dispatcher attaches the registry.
     pub fn new(session: Arc<WorkspaceSession>, events: Arc<dyn EventPort>) -> Self {
         let mut deps = RpcDeps::unwired(Arc::clone(&session), Arc::clone(&events));
         deps.literature = Arc::new(super::ports::SessionLiterature(Arc::clone(&session)));
@@ -184,14 +195,15 @@ impl PluginHandler {
                 context,
                 router,
                 host: Mutex::new(None),
-                operation: Mutex::new(()),
+                lifecycle: RwLock::new(()),
+                starting: Mutex::new(HashMap::new()),
                 host_config: Mutex::new(None),
             }),
         }
     }
 
     /// Injected host configuration (tests use short timeouts and an explicit
-    /// Node path; production calls [`HostConfig::detect`] on first enable).
+    /// Node path; production calls [`HostConfig::detect`] on first activation).
     pub fn set_host_config(&mut self, config: HostConfig) {
         if let Ok(mut slot) = self.host_config.lock() {
             *slot = Some(config);
@@ -213,8 +225,7 @@ impl PluginHandler {
         Arc::clone(&self.prompts)
     }
 
-    /// Starts the script host, detecting the runtime on first use. A missing
-    /// Node is an `EXTERNAL_UNAVAILABLE` at enable time — never at startup.
+    /// Detect the runtime only when a script has to start.
     fn ensure_host(&self) -> Result<Arc<PluginHost>, AppError> {
         let mut guard = self
             .host
@@ -279,16 +290,330 @@ impl PluginHandler {
         let installed = manifest::load(&dir)?;
         if installed.manifest.id != plugin_id {
             return Err(invalid(
-                "installed plugin id differs from the folder",
+                "manifest id does not match the installed plugin",
                 "pluginId",
             ));
         }
+        self.session
+            .ensure_generation(workspace)
+            .map_err(super::store::storage_error)?;
         Ok((record, installed))
     }
 
     fn info(&self, workspace: &WorkspaceId, plugin_id: &str) -> Result<Value, AppError> {
         let record = self.store.get(workspace, plugin_id)?;
-        Ok(to_info(&record))
+        self.project(workspace, &record)
+    }
+
+    fn project(&self, workspace: &WorkspaceId, record: &PluginRecord) -> Result<Value, AppError> {
+        let policy = self.store.activation(workspace, record)?;
+        let mut info = to_info(record);
+        info["activationMode"] = json!(policy.mode);
+        info["backgroundApproved"] = json!(policy.background);
+        if let Some(events) = record.contributions.get("activationEvents") {
+            info["activationEvents"] = events.clone();
+        }
+        Ok(info)
+    }
+
+    fn register(
+        &self,
+        workspace: &WorkspaceId,
+        record: &PluginRecord,
+        installed: &InstalledPlugin,
+    ) -> Result<Policy, AppError> {
+        let manifest = &installed.manifest;
+        let snapshot = manifest.snapshot();
+        self.store
+            .preserve_activation(workspace, record, manifest)?;
+        if record.renderer != manifest.renderer {
+            self.store
+                .set_renderer(workspace, &record.id, manifest.renderer.as_deref())?;
+        }
+        if record.contributions != snapshot || !record.warnings.is_empty() && !record.enabled {
+            self.store.set_runtime_state(
+                workspace,
+                &record.id,
+                None,
+                Some(&snapshot),
+                (!record.enabled).then_some(&[]),
+            )?;
+        }
+        Policy::load(&self.session, workspace, &record.id, &snapshot)
+    }
+
+    /// The session generation has already changed. Even equal plugin ids must use new children.
+    pub fn workspace_changed(&self) {
+        let Ok(_guard) = self.lifecycle.write() else {
+            return;
+        };
+        if let Err(error) = self.clear_runtime() {
+            eprintln!("plugin cleanup failed: {}", error.message());
+            return;
+        }
+        self.context
+            .set_workspace_name(self.session.status().map(|s| s.name).unwrap_or_default());
+        let Some(workspace) = self.session.current() else {
+            return;
+        };
+        let Ok(records) = self.store.list(&workspace) else {
+            return;
+        };
+        let mut eager = Vec::new();
+        let began = std::time::Instant::now();
+        for record in records.iter().filter(|record| record.enabled) {
+            match self
+                .load(&workspace, &record.id)
+                .and_then(|(_, installed)| self.register(&workspace, record, &installed))
+            {
+                Ok(policy) if policy.workspace => eager.push(record.id.clone()),
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = self.store.set_enabled(
+                        &workspace,
+                        &record.id,
+                        false,
+                        Some(error.message()),
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "plugins workspace registration_ms={} eager={}",
+            began.elapsed().as_millis(),
+            eager.len()
+        );
+        if eager.is_empty() {
+            return;
+        }
+        let handler = self.clone();
+        std::thread::spawn(move || {
+            for id in eager {
+                let Ok(_guard) = handler.lifecycle.read() else {
+                    return;
+                };
+                if handler.router.check_workspace(&workspace).is_err()
+                    || handler.session.current().as_ref() != Some(&workspace)
+                {
+                    return;
+                }
+                let Ok((record, installed)) = handler.load(&workspace, &id) else {
+                    continue;
+                };
+                if record.enabled
+                    && handler
+                        .store
+                        .activation(&workspace, &record)
+                        .is_ok_and(|p| p.workspace)
+                {
+                    let _ = handler.start(&workspace, &installed, "onWorkspaceOpen");
+                }
+            }
+        });
+    }
+
+    /// Concurrent first callers share both a successful start and a failed attempt.
+    fn start(
+        &self,
+        workspace: &WorkspaceId,
+        installed: &InstalledPlugin,
+        trigger: &str,
+    ) -> Result<(), AppError> {
+        let id = &installed.manifest.id;
+        let slot = self
+            .starting
+            .lock()
+            .map_err(|_| lock_error())?
+            .entry(id.clone())
+            .or_default()
+            .clone();
+        let result = slot
+            .get_or_init(|| {
+                let start = || -> Result<(), AppError> {
+                    self.session
+                        .ensure_generation(workspace)
+                        .map_err(super::store::storage_error)?;
+                    let host = self.ensure_host()?;
+                    if host.is_running(id) {
+                        return Ok(());
+                    }
+                    let report = host.start(
+                        workspace,
+                        id,
+                        &installed.main_path,
+                        &installed.manifest.version,
+                    )?;
+                    self.watch(workspace, installed, report.pid);
+                    eprintln!(
+                        "plugin {id} trigger={trigger} startup_ms={} rss_bytes={:?} running={}",
+                        report.startup_ms,
+                        super::host::resident_bytes(report.pid),
+                        host.running_ids().len()
+                    );
+                    Ok(())
+                };
+                let outcome = start();
+                if outcome.is_err() {
+                    let _ = self.stop_runtime(id, "activation failed");
+                }
+                if outcome.is_err()
+                    || self
+                        .store
+                        .get(workspace, id)
+                        .is_ok_and(|r| r.last_error.is_some())
+                {
+                    let _ = self.store.set_runtime_state(
+                        workspace,
+                        id,
+                        outcome.as_ref().err().map(AppError::message),
+                        None,
+                        None,
+                    );
+                    self.changed(id, Some(true));
+                }
+                outcome
+            })
+            .clone();
+        let mut starting = self.starting.lock().map_err(|_| lock_error())?;
+        if starting
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, &slot))
+        {
+            starting.remove(id);
+        }
+        result
+    }
+
+    fn activate(
+        &self,
+        ctx: &RequestContext,
+        payload: &Payload,
+    ) -> Result<CommandOutcome, AppError> {
+        let workspace = self.workspace(ctx)?;
+        let map = payload.object()?;
+        let plugin_id = required_string(map, "pluginId")?;
+        let kind = required_string(map, "kind")?;
+        let id = required_string(map, "id")?;
+        let (record, installed) = self.load(workspace, &plugin_id)?;
+        let manifest = &installed.manifest;
+        let policy = self.store.activation(workspace, &record)?;
+        let available = match kind.as_str() {
+            "command" => commands::list(std::slice::from_ref(&record))?
+                .iter()
+                .any(|row| row["id"] == id),
+            "panel" => manifest
+                .sidebar()?
+                .iter()
+                .chain(manifest.inspector()?.iter())
+                .any(|slot| {
+                    slot.id == id
+                        && scopes_satisfied(
+                            slot.permissions.as_deref().unwrap_or_default(),
+                            &record.granted,
+                        )
+                }),
+            _ => return Err(invalid("unknown activation kind", "kind")),
+        };
+        let running = self
+            .host_instance()
+            .is_some_and(|host| host.is_running(&plugin_id));
+        if !record.enabled
+            || !available
+            || (!running
+                && !policy.matches_entry(manifest.activation_events.as_deref(), &kind, &id))
+        {
+            return Err(AppError::new(
+                ErrorCode::Forbidden,
+                "plugin entry is unavailable",
+            ));
+        }
+        self.start(workspace, &installed, &kind)?;
+        if kind == "command"
+            && !self.ensure_host()?.emit_event(
+                &plugin_id,
+                &json!({
+                    "type": "plugin.command", "payload": { "commandId": id }
+                }),
+            )
+        {
+            return Err(AppError::new(
+                ErrorCode::ExternalUnavailable,
+                "plugin command could not be delivered",
+            ));
+        }
+        Ok(CommandOutcome::data(json!({"activated": true})))
+    }
+
+    fn set_activation(
+        &self,
+        ctx: &RequestContext,
+        payload: &Payload,
+    ) -> Result<CommandOutcome, AppError> {
+        let workspace = self.workspace(ctx)?;
+        let map = payload.object()?;
+        let id = required_string(map, "pluginId")?;
+        let mode = required_string(map, "mode")?;
+        let confirmed = optional_bool(map, "confirmBackground")?.unwrap_or(false);
+        let (record, installed) = self.load(workspace, &id)?;
+        let setting = Policy::setting(
+            &mode,
+            installed.manifest.activation_events.as_deref(),
+            confirmed,
+        )?;
+        self.store.set_activation(workspace, &id, setting)?;
+        if record.enabled {
+            self.stop_runtime(&id, "activation changed")?;
+            if self.register(workspace, &record, &installed)?.workspace {
+                self.start(workspace, &installed, "onWorkspaceOpen")?;
+            }
+        }
+        self.changed(&id, Some(record.enabled));
+        Ok(CommandOutcome::data(self.info(workspace, &id)?))
+    }
+
+    fn broadcast(&self, workspace: &WorkspaceId, kind: &str, payload: Value) {
+        let Ok(records) = self.store.list(workspace) else {
+            return;
+        };
+        let target = format!("onEvent:{kind}");
+        let value = json!({"type": kind, "payload": payload});
+        for record in records.iter().filter(|record| record.enabled) {
+            let running = self
+                .host_instance()
+                .is_some_and(|host| host.is_running(&record.id));
+            if !running {
+                let approved = record
+                    .contributions
+                    .get("activationEvents")
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| list.iter().any(|event| event == &target))
+                    && self
+                        .store
+                        .activation(workspace, record)
+                        .is_ok_and(|policy| policy.background);
+                if !approved {
+                    continue;
+                }
+                let Ok((_, installed)) = self.load(workspace, &record.id) else {
+                    continue;
+                };
+                if self.start(workspace, &installed, &target).is_err() {
+                    continue;
+                }
+            }
+            if let Some(host) = self.host_instance() {
+                host.emit_event(&record.id, &value);
+            }
+            if let Ok(message) = AppEvent::new(
+                "plugins.event",
+                Map::from_iter([
+                    ("pluginId".into(), json!(record.id)),
+                    ("event".into(), value.clone()),
+                ]),
+            ) {
+                self.events.emit(&message);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- list
@@ -299,7 +624,10 @@ impl PluginHandler {
         if let Ok(status) = self.session.status() {
             self.context.set_workspace_name(status.name);
         }
-        let items: Vec<Value> = records.iter().map(to_info).collect();
+        let items = records
+            .iter()
+            .map(|record| self.project(workspace, record))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(CommandOutcome::data(Value::Array(items)))
     }
 
@@ -345,33 +673,18 @@ impl PluginHandler {
             }
             Some(_) => return Err(invalid("locale must be a short language tag", "locale")),
         };
-        let previous = self.context.snapshot();
-        self.context.set(project_id.clone(), theme, locale);
-        let next = self.context.snapshot();
-        let broadcast = |kind: &str, payload: Value| -> Result<(), AppError> {
-            let relay = serde_json::json!({"type":kind,"payload":payload});
-            if let Some(host) = self.host_instance() {
-                for id in host.running_ids() {
-                    host.emit_event(&id, &relay);
-                }
-            }
-            self.events.emit(&AppEvent::new(
-                "plugins.event",
-                Map::from_iter([
-                    ("pluginId".into(), Value::String(String::new())),
-                    ("event".into(), relay),
-                ]),
-            )?);
-            Ok(())
-        };
-        if next.active_project_id != previous.active_project_id {
-            broadcast(
+        let prior = self.context.snapshot();
+        self.router
+            .update_context(project_id.clone(), theme.clone(), locale)?;
+        if prior.active_project_id != project_id {
+            self.broadcast(
+                workspace,
                 "project.changed",
-                serde_json::json!({"projectId":next.active_project_id}),
-            )?;
+                json!({"projectId":project_id}),
+            );
         }
-        if next.theme != previous.theme {
-            broadcast("theme.changed", serde_json::json!({"theme":next.theme}))?;
+        if let Some(theme) = theme.filter(|value| value != &prior.theme) {
+            self.broadcast(workspace, "theme.changed", json!({"theme":theme}));
         }
         let mut out = Map::new();
         out.insert(
@@ -383,54 +696,45 @@ impl PluginHandler {
 
     // -------------------------------------------------------------- enable
 
-    fn enable(&self, ctx: &RequestContext, payload: &Payload) -> Result<CommandOutcome, AppError> {
-        let workspace = self.workspace(ctx)?;
+    fn enable(
+        &self,
+        workspace: &WorkspaceId,
+        payload: &Payload,
+    ) -> Result<CommandOutcome, AppError> {
         let map = payload.object()?;
         let plugin_id = required_string(map, "pluginId")?;
         if !manifest::validate_plugin_id(&plugin_id) {
             return Err(invalid("pluginId must be a safe plugin id", "pluginId"));
         }
         let (record, installed) = self.load(workspace, &plugin_id)?;
-        if record.enabled
-            && self
-                .host_instance()
-                .is_some_and(|host| host.is_running(&plugin_id))
-        {
-            return Ok(CommandOutcome::data(to_info(&record)));
+        if record.enabled {
+            let policy = self.register(workspace, &record, &installed)?;
+            if policy.workspace {
+                self.start(workspace, &installed, "onWorkspaceOpen")?;
+            }
+            return Ok(CommandOutcome::data(self.info(workspace, &plugin_id)?));
         }
-        let manifest = installed.manifest.clone();
-        if record.renderer.as_deref() != manifest.renderer.as_deref() {
-            self.store
-                .set_renderer(workspace, &plugin_id, manifest.renderer.as_deref())?;
-        }
+        let manifest = &installed.manifest;
 
         let (granted, network_domains) =
             lifecycle::grants(&record, &manifest.permissions, map, true)?;
-        let host = self.ensure_host()?;
         self.store
             .set_grants(workspace, &plugin_id, &granted, &network_domains)?;
         // Enabled before start: the script's first RPC must not see a
         // half-enabled plugin (same ordering as `PluginService.enable`).
         self.store.set_enabled(workspace, &plugin_id, true, None)?;
-        let started = host.start(
-            workspace,
-            &plugin_id,
-            &installed.main_path,
-            &manifest.version,
-        );
-        match started {
-            Ok(report) => {
-                self.store.set_runtime_state(
-                    workspace,
-                    &plugin_id,
-                    None,
-                    Some(&manifest.contributes),
-                    Some(&[]),
-                )?;
-                self.watch(ctx, &installed, report.pid);
-                if let Some(event) = event(CHANGED, &plugin_id, Some(true)) {
-                    self.events.emit(&event);
+        let started = self
+            .register(workspace, &record, &installed)
+            .and_then(|policy| {
+                if policy.workspace {
+                    self.start(workspace, &installed, "onWorkspaceOpen")
+                } else {
+                    Ok(())
                 }
+            });
+        match started {
+            Ok(()) => {
+                self.changed(&plugin_id, Some(true));
                 Ok(CommandOutcome::data(self.info(workspace, &plugin_id)?))
             }
             Err(error) => {
@@ -445,9 +749,7 @@ impl PluginHandler {
                 let _ = self
                     .store
                     .set_enabled(workspace, &plugin_id, false, Some(error.message()));
-                if let Some(event) = event(CHANGED, &plugin_id, Some(false)) {
-                    self.events.emit(&event);
-                }
+                self.changed(&plugin_id, Some(false));
                 Err(error)
             }
         }
@@ -459,16 +761,8 @@ impl PluginHandler {
         let plugin_id = required_string(map, "pluginId")?;
         self.store.get(workspace, &plugin_id)?;
         self.store.set_enabled(workspace, &plugin_id, false, None)?;
-        self.unwatch(&plugin_id);
-        self.router.drain()?;
-        self.router.watches.release(Some(&plugin_id), None, None);
-        self.prompts.cancel_all(&plugin_id)?;
-        if let Some(host) = self.host_instance() {
-            host.stop(&plugin_id, "disabled")?;
-        }
-        if let Some(event) = event(CHANGED, &plugin_id, Some(false)) {
-            self.events.emit(&event);
-        }
+        self.stop_runtime(&plugin_id, "disabled")?;
+        self.changed(&plugin_id, Some(false));
         Ok(CommandOutcome::data(self.info(workspace, &plugin_id)?))
     }
 
@@ -560,7 +854,13 @@ impl DomainHandler for PluginHandler {
         if let Ok(mut slot) = self.router.registry.write() {
             *slot = r;
         }
+        self.workspace_changed();
     }
+
+    fn workspace_changed(&self) {
+        PluginHandler::workspace_changed(self);
+    }
+
     fn name(&self) -> &'static str {
         "plugins"
     }
@@ -577,13 +877,16 @@ impl DomainHandler for PluginHandler {
     ) -> Result<CommandOutcome, AppError> {
         ctx.check_cancelled()?;
         validate::request(channel, &payload)?;
-        let _operation = if matches!(channel, "plugins.rpc.call" | "plugins.prompt.respond") {
-            None
-        } else {
-            Some(self.operation.lock().map_err(|_| {
-                AppError::new(ErrorCode::Internal, "plugin lifecycle lock unavailable")
-            })?)
-        };
+        // Activations can share a pending launch. Changes to an installation or
+        // workspace wait for those launches, including the watcher registration.
+        // RPCs and prompt answers must remain available during script startup.
+        let _shared;
+        let _exclusive;
+        match channel {
+            "plugins.rpc.call" | "plugins.prompt.respond" => {}
+            "plugins.activate" => _shared = self.lifecycle.read().map_err(|_| lock_error())?,
+            _ => _exclusive = self.lifecycle.write().map_err(|_| lock_error())?,
+        }
         let workspace = self.workspace(ctx)?;
         self.session
             .ensure_generation(workspace)
@@ -638,7 +941,9 @@ impl DomainHandler for PluginHandler {
             | "plugins.grants.set"
             | "plugins.setAutoUpdate" => self.local(ctx, channel, &payload),
             "plugins.host.context.set" => self.set_host_context(ctx, &payload),
-            "plugins.enable" => self.enable(ctx, &payload),
+            "plugins.activate" => self.activate(ctx, &payload),
+            "plugins.activation.set" => self.set_activation(ctx, &payload),
+            "plugins.enable" => self.enable(workspace, &payload),
             "plugins.disable" => self.disable(ctx, &payload),
             "plugins.rpc.call" => self.rpc_call(ctx, &payload),
             "plugins.commands.list" => {
@@ -679,13 +984,14 @@ impl PluginHandler {
 
     /// Stop only after the renderer saved its edits. Keep enabled flags for reopen.
     pub fn shutdown(&self) -> Result<(), AppError> {
-        let _operation = self
-            .operation
-            .lock()
-            .map_err(|_| AppError::new(ErrorCode::Internal, "plugin lifecycle lock unavailable"))?;
+        let _guard = self.lifecycle.write().map_err(|_| lock_error())?;
         if let Some(workspace) = self.session.current() {
             self.router.suspend(&workspace)?;
         }
+        self.clear_runtime()
+    }
+
+    fn clear_runtime(&self) -> Result<(), AppError> {
         if let Ok(mut w) = self.watching.lock() {
             w.clear()
         }

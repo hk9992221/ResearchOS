@@ -182,7 +182,7 @@ fn import(l: &Literature, p: &str, m: &Args, actor: &str) -> Result {
         let (linked, _) = super::imports::attach(l, p, &id, &folders, fresh, actor)?;
         if linked {
             imported += 1;
-            super::transfer::index(l, &id, false)?;
+            super::transfer::index(l, &id)?;
         }
         if let Some(k) = entry["doi"].as_str() {
             known.insert(k.into(), id);

@@ -22,7 +22,8 @@ import type { LiteratureContext } from '../context'
 import { paperMetadataOf, type PaperRow, type ZoteroAttachmentRecord, type ZoteroReader } from '../types'
 import { metadataJson } from '../zotero/metadata'
 import { hashFile } from './files'
-import { getPaperRow } from './query'
+import { PaperAttachments } from './attachments'
+import { getPaperRow, projectRow } from './query'
 
 const REPORT_TTL_MS = 30 * 60 * 1000
 
@@ -58,7 +59,7 @@ function scopePapers(
 ): Array<{ row: PaperRow; linked: boolean }> {
   if (scope.paperIds !== undefined && scope.paperIds.length > 0) {
     return scope.paperIds.map((paperId) => {
-      const row = getPaperRow(ctx, paperId)
+      const row = scope.projectId ? projectRow(ctx, scope.projectId, paperId) : getPaperRow(ctx, paperId)
       if (scope.projectId !== undefined) {
         const link = ctx.workspace
           .project(scope.projectId)
@@ -82,7 +83,7 @@ function scopePapers(
     const out: Array<{ row: PaperRow; linked: boolean }> = []
     for (const link of links) {
       try {
-        out.push({ row: getPaperRow(ctx, link.paper_id), linked: true })
+        out.push({ row: projectRow(ctx, scope.projectId, link.paper_id), linked: true })
       } catch {
         // A corrupt association whose global row is gone is skipped.
       }
@@ -148,7 +149,7 @@ async function compareOne(
   }
 
   try {
-    const local = ctx.files.stat(row.id)
+    const local = ctx.files.stat(row.id, row.filePath)
     item.localSize = local.size
     item.localHash = hashFile(local.absolutePath)
   } catch {
@@ -275,7 +276,7 @@ export async function syncApply(
       result.failures.push({ paperId: decision.paperId, error: '同步报告中没有该文献' })
       continue
     }
-    if (item.missing || item.sourceHash === null) {
+    if (item.sourceHash === null) {
       result.failures.push({
         paperId: decision.paperId,
         error: item.error ?? '上游文件不可用'
@@ -288,7 +289,7 @@ export async function syncApply(
       continue
     }
     try {
-      const row = getPaperRow(ctx, decision.paperId)
+      const row = projectRow(ctx, projectId, decision.paperId)
       const attachments = await reader.listAttachments(
         row.zoteroLibraryId === '' ? '0' : row.zoteroLibraryId,
         row.zoteroKey
@@ -303,7 +304,7 @@ export async function syncApply(
       }
       if (item.localHash !== null) {
         try {
-          const local = ctx.files.stat(decision.paperId)
+          const local = ctx.files.stat(decision.paperId, row.filePath)
           if (hashFile(local.absolutePath) !== item.localHash) {
             result.conflicted.push(decision.paperId)
             continue
@@ -312,27 +313,16 @@ export async function syncApply(
           // A missing local copy is exactly what overwrite repairs.
         }
       }
-      const replaced = ctx.files.replace(decision.paperId, resolved.path)
-      const now = ctx.now()
-      ctx.inTx(ctx.global(), () => {
-        ctx
-          .global()
-          .db.prepare(
-            `UPDATE papers SET file_path = ?, file_hash = ?, file_size = ?, file_state = 'ok',
-                    source_state = 'ok', last_synced_at = ?, updated_at = ? WHERE id = ?`
-          )
-          .run(
-            replaced.relativePath,
-            replaced.hash,
-            replaced.size,
-            now,
-            now,
-            decision.paperId
-          )
-      })
-      const projectIds = linkedProjectIds(ctx, decision.paperId)
-      emitOverwrite(ctx, decision.paperId, projectIds, actor)
-      ctx.notifyIndex(decision.paperId, 'paper.overwrite_confirmed', '覆盖文献副本')
+      const versions = new PaperAttachments(ctx)
+      const selected = versions.list(projectId, decision.paperId).find(item => item.primary)
+      if (selected && selected.hash !== item.localHash && !selected.missing) {
+        result.conflicted.push(decision.paperId)
+        continue
+      }
+      versions.add(projectId, decision.paperId, resolved.path, selected?.id)
+      ctx.project(projectId).db.prepare('UPDATE paper_sources SET synced_at=? WHERE paper_id=?')
+        .run(ctx.now(), decision.paperId)
+      emitOverwrite(ctx, decision.paperId, [projectId], actor)
       result.applied += 1
     } catch (error) {
       result.failures.push({

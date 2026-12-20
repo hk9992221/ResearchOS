@@ -40,7 +40,7 @@ export class LiteratureContext {
   readonly events: EventBus
   readonly files: PaperFileStore
   private readonly indexer: LiteratureIndexHook | undefined
-  private readonly logger: Logger | undefined
+  readonly logger: Logger | undefined
 
   constructor(options: LiteratureContextOptions) {
     this.workspace = options.workspace

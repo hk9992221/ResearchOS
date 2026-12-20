@@ -177,12 +177,17 @@ export function EvidencePanel({ projectId, idea, archived, focusId }: EvidencePa
   const followSource = async (item: EvidenceView, destination: string): Promise<void> => {
     if (item.source.type === 'paper') {
       const paperId = item.source.id
+      if (item.source.locator?.anchorId) {
+        const url = routeHref('pdf', { projectId, entityId: paperId })
+        if (url) return void navigate(url + '?' + new URLSearchParams({ anchor: item.source.locator.anchorId }))
+      }
       try {
         const annotations = await ipc.invoke('literature.annotations.list', { projectId, paperId })
         const hit = annotations.find((entry) => entry.evidenceId === item.id)
         const pdf = routeHref('pdf', { projectId, entityId: paperId })
         if (hit && pdf) {
-          navigate(pdf + '?' + new URLSearchParams({ page: String(hit.pageNo), annotation: hit.id }))
+          navigate(pdf + '?' + new URLSearchParams({ page: String(hit.pageNo), annotation: hit.id,
+            ...(hit.locator?.revisionId ? {revision:hit.locator.revisionId} : {}) }))
           return
         }
       } catch {

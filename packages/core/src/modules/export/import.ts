@@ -4,6 +4,7 @@
  * `NOT_FOUND`, a changed one is `INTEGRITY`, and no failure leaves a project
  * directory, global row, activity or copied PDF behind.
  */
+import { verifyPaperReferences } from '../literature/library/integrity'
 import { createHash, type Hash } from 'node:crypto'
 import {
   closeSync,
@@ -12,6 +13,8 @@ import {
   mkdirSync,
   openSync,
   readSync,
+  readFileSync,
+  writeFileSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -401,6 +404,7 @@ function maxSchemaVersion(dbPath: string): number {
 function rewriteProjectIdentity(db: Db, oldId: string, newIdValue: string): void {
   const prefix = `projects/${oldId}/`
   db.transaction(() => {
+    db.prepare('UPDATE paper_annotations SET project_id = ? WHERE project_id = ?').run(newIdValue, oldId)
     db.prepare('UPDATE project_papers SET project_id = ? WHERE project_id = ?').run(newIdValue, oldId)
     db.prepare('UPDATE notes SET file_path = ? || substr(file_path, ?) WHERE file_path LIKE ?').run(
       `projects/${newIdValue}/`,
@@ -592,6 +596,9 @@ function remapPaperIds(db: Db, remap: Map<string, string>): void {
     for (const [oldId, newIdValue] of changed) {
       db.prepare('UPDATE OR IGNORE project_papers SET paper_id = ? WHERE paper_id = ?').run(newIdValue, oldId)
       db.prepare('DELETE FROM project_papers WHERE paper_id = ?').run(oldId)
+      for (const table of ['paper_sources', 'paper_attachments', 'paper_anchors', 'paper_annotations', 'paper_reading_jobs']) {
+        db.prepare('UPDATE ' + table + ' SET paper_id = ? WHERE paper_id = ?').run(newIdValue, oldId)
+      }
       db.prepare('UPDATE notes SET paper_id = ? WHERE paper_id = ?').run(newIdValue, oldId)
       db.prepare(`UPDATE entity_relations SET dst_id = ? WHERE dst_type = 'paper' AND dst_id = ?`).run(
         newIdValue,
@@ -747,6 +754,36 @@ export async function restoreBundle(
       const resolved = resolvePaperActions(deps, state, rawRoot)
       actions = resolved.actions
       remapPaperIds(rewriteDb.db, resolved.remap)
+      if ([...resolved.remap].some(([from,to])=>from!==to)) {
+        const notes = rewriteDb.db.prepare('SELECT id,file_path FROM notes').all() as {id:string;file_path:string}[]
+        for (const note of notes) {
+          const prefix = 'projects/' + finalId + '/'
+          if (!note.file_path.startsWith(prefix)) continue
+          const file = path.resolve(sourceDir,note.file_path.slice(prefix.length))
+          if (!sameOrInside(path.join(sourceDir,'notes'),file) || !file.endsWith('.md') ||
+              !existsSync(file) || !lstatSync(file).isFile()) continue
+          const body = readFileSync(file,'utf8')
+          const replaced = body.replace(/ros:\/\/paper\/([\w-]+)/gu,(url:string,id:string) =>
+            resolved.remap.has(id) ? 'ros://paper/' + resolved.remap.get(id) : url)
+          if (replaced !== body) {
+            writeFileSync(file,replaced)
+            rewriteDb.db.prepare('UPDATE notes SET file_hash=?,file_mtime=NULL WHERE id=?')
+              .run(sha256HexFile(file),note.id)
+          }
+        }
+      }
+      // A restored project must never resume an upload that was authorised in another workspace.
+      rewriteDb.db.prepare('DELETE FROM paper_reading_jobs').run()
+      verifyPaperReferences(rewriteDb.db)
+      const objects = rewriteDb.db.prepare('SELECT DISTINCT a.kind,r.file_hash FROM paper_attachments a JOIN paper_attachment_revisions r ON a.id=r.attachment_id JOIN project_papers p ON a.paper_id=p.paper_id')
+        .all() as { kind: string; file_hash: string }[]
+      for (const obj of objects) {
+        const filename = path.basename(deps.workspace.paths.paperObject(finalId, obj.file_hash, obj.kind))
+        const absolute = path.join(sourceDir, 'attachments', 'papers', filename)
+        if (!existsSync(absolute) || sha256HexFile(absolute) !== obj.file_hash) {
+          throw appError(AppErrorCode.Integrity, 'Invalid or missing attachment')
+        }
+      }
       brokenRefs = probeExternalRefs(rewriteDb.db, formatTimestamp(deps.clock.now()))
     } finally {
       rewriteDb.db.close()

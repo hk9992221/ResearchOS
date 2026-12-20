@@ -316,6 +316,75 @@ impl PluginStore {
         Ok(path)
     }
 
+    pub fn activation(
+        &self,
+        workspace: &WorkspaceId,
+        record: &PluginRecord,
+    ) -> Result<super::activation::Policy, AppError> {
+        super::activation::Policy::load(&self.session, workspace, &record.id, &record.contributions)
+    }
+
+    pub fn set_activation(
+        &self,
+        workspace: &WorkspaceId,
+        plugin_id: &str,
+        setting: &str,
+    ) -> Result<(), AppError> {
+        let key = super::activation::key(plugin_id);
+        let handle = self.global(workspace)?;
+        handle.with(|conn| {
+            conn.execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                rusqlite::params![key, setting, format_timestamp(now_ms())],
+            ).map_err(sql_error)?;
+            Ok(())
+        }).map_err(storage_error)
+    }
+
+    // Removing activationEvents must not convert an unapproved, on-demand
+    // installation into a legacy background plugin on update or hot reload.
+    pub(super) fn preserve_activation(
+        &self,
+        workspace: &WorkspaceId,
+        previous: &PluginRecord,
+        manifest: &super::manifest::Manifest,
+    ) -> Result<bool, AppError> {
+        if previous.contributions.get("activationEvents").is_some()
+            && manifest.activation_events.is_none()
+        {
+            let policy = self.activation(workspace, previous)?;
+            if policy.mode == "developer" && !policy.background {
+                self.set_activation(workspace, &previous.id, "onDemand")?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // Removing the package also removes its background consent. A new install
+    // with the same id must start with a fresh decision.
+    pub(super) fn remove(&self, workspace: &WorkspaceId, id: &str) -> Result<(), AppError> {
+        let key = super::activation::key(id);
+        self.global(workspace)?
+            .with(|db| {
+                let tx = db.unchecked_transaction().map_err(sql_error)?;
+                let deleted = tx
+                    .execute("DELETE FROM plugins WHERE id=?", [id])
+                    .map_err(sql_error)?;
+                if deleted != 1 {
+                    return Err(StorageError::new(
+                        crate::storage::StorageCode::Conflict,
+                        "plugin registration changed during uninstall",
+                    ));
+                }
+                tx.execute("DELETE FROM settings WHERE key=?", [key])
+                    .map_err(sql_error)?;
+                tx.commit().map_err(sql_error)
+            })
+            .map_err(storage_error)
+    }
+
     pub fn set_enabled(
         &self,
         workspace: &WorkspaceId,

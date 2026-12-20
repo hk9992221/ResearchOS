@@ -3,9 +3,8 @@
 //!
 //! Every call re-reads the persisted plugin row and its live grants, so
 //! revoking a scope takes effect on the next request. Method names, scopes and
-//! per-method budgets come from the shared table; a method whose dependency is
-//! not wired in P1 answers `EXTERNAL_UNAVAILABLE` naming that dependency —
-//! never a fabricated success.
+//! per-method budgets come from the shared table. A missing dependency
+//! reports its name so the renderer can distinguish it from a failed call.
 
 use std::sync::Arc;
 
@@ -47,9 +46,8 @@ const fn method(name: &'static str, scope: Option<&'static str>) -> MethodDefini
     }
 }
 
-/// `METHOD_DEFINITIONS` in `packages/core/src/modules/plugins/rpc.ts`, plus
-/// `reader.current` / `reader.open`, which the Electron renderer bridge serves
-/// locally and the native host must therefore own.
+/// The mounted reader handles its own frame methods. Calls from a script
+/// use the reader port with the same live literature grant.
 pub const METHODS: &[MethodDefinition] = &[
     method("projects.list", Some("projects.read")),
     method("projects.get", Some("projects.read")),
@@ -147,8 +145,7 @@ pub struct RpcDeps {
 }
 
 impl RpcDeps {
-    /// The honest P1 wiring: A1's session for projects, `Unwired` for every
-    /// domain that has not published a port yet.
+    /// Session-backed projects are available before the registry is attached.
     pub fn unwired(session: Arc<WorkspaceSession>, events: Arc<dyn EventPort>) -> Self {
         use super::ports::{SessionProjects, Unwired};
         Self {
@@ -228,6 +225,27 @@ impl RpcRouter {
             registry: Default::default(),
             shell: Default::default(),
         }
+    }
+
+    // Finish short project operations before exposing the next project. A watcher
+    // started by the old project cannot race the handoff and survive it.
+    pub(super) fn update_context(
+        &self,
+        project: Option<String>,
+        theme: Option<String>,
+        locale: Option<String>,
+    ) -> Result<(), AppError> {
+        let _guard = self
+            .active_calls
+            .write()
+            .map_err(|_| AppError::new(ErrorCode::Internal, "RPC unavailable"))?;
+        if let Some(prior) = self.context.snapshot().active_project_id {
+            if Some(prior.as_str()) != project.as_deref() {
+                self.watches.release_project(&prior);
+            }
+        }
+        self.context.set(project, theme, locale);
+        Ok(())
     }
 
     pub(super) fn drain(&self) -> Result<(), AppError> {
@@ -324,6 +342,14 @@ impl RpcRouter {
         }
         if let Some(scope) = definition.scope() {
             assert_permission(plugin_id, &record.granted, scope)?;
+            if method == "files.watch.start"
+                && !self.store.activation(workspace, &record)?.background
+            {
+                return Err(AppError::new(
+                    ErrorCode::Forbidden,
+                    "background activity requires permission",
+                ));
+            }
             if let Some(panel_scopes) = panel_scopes {
                 if !panel_scopes.iter().any(|item| item == scope) {
                     return Err(AppError::new(
@@ -345,36 +371,40 @@ impl RpcRouter {
             }
         }
         let params = self.validate_params(method, params)?;
-        if let Some(active) = self.context.snapshot().active_project_id {
-            if !matches!(method, "projects.list" | "projects.get")
-                && params
-                    .get("projectId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|p| p != active)
-            {
+        let domain = method.split('.').next().unwrap_or_default();
+        let project_domain = matches!(
+            domain,
+            "notes"
+                | "databases"
+                | "records"
+                | "ideas"
+                | "evidence"
+                | "relations"
+                | "experiments"
+                | "kanban"
+                | "weekly"
+                | "activity"
+        );
+        let needs_project = project_domain || domain == "literature" || method == "reader.open";
+        if needs_project || (domain != "projects" && params.contains_key("projectId")) {
+            let project = string_param(&params, "projectId")?;
+            if project.is_empty() || project.len() > 128 {
+                return Err(invalid("invalid project scope", "projectId"));
+            }
+            if self.context.snapshot().active_project_id.as_deref() != Some(project) {
                 return Err(AppError::new(
                     ErrorCode::Forbidden,
                     "plugin request is outside the active project",
                 ));
             }
+            if definition
+                .scope()
+                .is_some_and(super::permissions::is_write_permission)
+            {
+                self.storage.require_writable_project(workspace, project)?;
+            }
         }
-        if matches!(
-            method.split('.').next(),
-            Some(
-                "notes"
-                    | "databases"
-                    | "records"
-                    | "ideas"
-                    | "evidence"
-                    | "relations"
-                    | "experiments"
-                    | "kanban"
-                    | "weekly"
-                    | "search"
-                    | "activity"
-                    | "ai"
-            )
-        ) {
+        if project_domain || matches!(domain, "search" | "ai") {
             let available = self.registry.read().ok().and_then(|r| r.upgrade());
             if let Some(registry) = available {
                 return self.invoke_domain(&registry, workspace, method, &params);
@@ -424,7 +454,15 @@ impl RpcRouter {
         params: &Map<String, Value>,
     ) -> Result<Value, AppError> {
         match method {
-            "host.getContext" => Ok(self.context.as_json()),
+            "host.getContext" => {
+                let record = self.store.get(workspace, plugin_id)?;
+                let mut context = self.context.as_json();
+                context["fileAccessSupported"] = Value::Bool(true);
+                context["fileWatchSupported"] = Value::Bool(true);
+                context["backgroundApproved"] =
+                    Value::Bool(self.store.activation(workspace, &record)?.background);
+                Ok(context)
+            }
             name if name.starts_with("files.") || name.starts_with("blobs.") => {
                 self.files(workspace, plugin_id, method, params)
             }

@@ -6,15 +6,15 @@
 //! - [`permissions`] is the grant vocabulary, ported from core;
 //! - [`storage`] is the plugin private `plugin_kv` namespace;
 //! - [`prompt`] is the `ui.prompt`/`ui.confirm` broker;
-//! - [`host`] starts one isolated script process per enabled plugin;
+//! - [`host`] starts one isolated script process per active plugin;
 //! - [`rpc`] answers the script's host calls with a live permission check;
 //! - [`panel`] serves `plugin://` assets and the sandboxed frame bridge;
 //! - [`handler`] is the [`crate::dispatch::DomainHandler`] the registry mounts.
 //!
-//! The Node helper in `native/plugin-host/` is a temporary compatibility layer
-//! for P1: on-demand, per-plugin, measured, and never assumed to exist on a
-//! user's machine.
+//! Activation metadata is restored before any workspace scripts are launched.
+//! The Node helper is only needed when a plugin actually starts.
 
+mod activation;
 pub mod commands;
 pub mod handler;
 pub mod host;

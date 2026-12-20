@@ -31,6 +31,18 @@ fn valid(position: &Value) -> bool {
         && position
             .get("page")
             .map_or(true, |v| v.as_u64().is_some_and(|n| n > 0))
+        && position.get("reading").is_none_or(|v| {
+            kind == "pdf"
+                && v.as_object().is_some_and(|m| {
+                    m.iter().all(|(k, v)| match k.as_str() {
+                        "mode" => matches!(v.as_str(), Some("original" | "zh" | "parallel")),
+                        "revision" | "document" | "translation" | "block" => v
+                            .as_str()
+                            .is_some_and(|s| (1..=128).contains(&s.encode_utf16().count())),
+                        _ => false,
+                    })
+                })
+        })
         && position.get("cursor").map_or(true, |v| v.is_u64())
         && position.get("view").map_or(true, |v| {
             v.as_str().is_some_and(|s| {
@@ -42,7 +54,7 @@ fn valid(position: &Value) -> bool {
             m.keys().all(|k| {
                 matches!(
                     k.as_str(),
-                    "kind" | "at" | "entityId" | "page" | "cursor" | "view"
+                    "kind" | "at" | "entityId" | "page" | "cursor" | "view" | "reading"
                 )
             })
         })
@@ -150,7 +162,7 @@ fn materials(
             {
                 continue;
             }
-            let v = paper(g, d, id)?;
+            let v = paper(c, g, d, pid, id, &item["reading"])?;
             if v["missing"] == true {
                 continue;
             }

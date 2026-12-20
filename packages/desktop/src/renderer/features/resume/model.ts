@@ -21,11 +21,13 @@ export function changeText(change: ResearchChange): string {
   return change.actor === 'user' ? change.summary : change.actor.toUpperCase() + ' · ' + change.summary
 }
 
+import { readingParams } from '../../lib/work-resume'
+
 function materialRow(t: Translations, projectId: string, item: ResearchMaterial): Row {
   const { kind, entityId, page, cursor, view, experimentId } = item
   const path = routeHref(kind, { projectId, entityId })
-  const params = new URLSearchParams()
-  const label = kind === 'pdf' ? 'PDF' : t('shell.page.' + kind)
+  const params = kind === 'pdf' ? readingParams(item.reading,page) : new URLSearchParams()
+  const label = kind === 'pdf' ? (item.reading?.mode ? t(item.reading.mode === 'zh' ? 'pages.pdf.chinese' : item.reading.mode === 'parallel' ? 'pages.pdf.parallel' : 'pages.pdf.original') : 'PDF') : t('shell.page.' + kind)
   const parts = [label, item.title || t('shell.overview.untitled')]
   if (kind === 'pdf' && page) {
     parts.push(t('shell.home.pdf_page', { page }))

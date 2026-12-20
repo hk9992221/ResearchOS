@@ -100,7 +100,10 @@ export async function importDirectory(
 ): Promise<ImportReport> {
   const root = await realpath(directory)
   const managed = path.join(ctx.workspace.paths.root, 'library', 'papers')
-  if (inside(managed, root) || !(await lstat(root)).isDirectory() || !path.basename(root)) {
+  const projectStorage = path.join(ctx.workspace.paths.root,'projects')
+  const internal = (entry:string) => inside(managed,entry) || (inside(projectStorage,entry) &&
+    /^[^\\/]+[\\/]attachments[\\/]papers(?:[\\/]|$)/iu.test(path.relative(projectStorage,entry)))
+  if (internal(root) || !(await lstat(root)).isDirectory() || !path.basename(root)) {
     throw appError(AppErrorCode.InvalidArgument, '请选择独立的文献目录')
   }
   const outcomes: ImportOutcome[] = []
@@ -124,7 +127,7 @@ export async function importDirectory(
         if (entry.isSymbolicLink()) continue
         const file = path.join(dir, entry.name)
         if (entry.isDirectory()) {
-          if (!inside(managed, file)) queue.push({ dir: file, parentId: id })
+          if (!internal(file)) queue.push({ dir: file, parentId: id })
         } else if (entry.isFile() && /\.pdf$/iu.test(entry.name)) {
           files.push({ file, folderId: id })
         }

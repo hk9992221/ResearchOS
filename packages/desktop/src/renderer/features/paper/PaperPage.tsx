@@ -34,6 +34,7 @@ import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
 import { NoteHistory } from '../notes/NoteHistory'
+import { Attachments } from './Attachments'
 import { paperApi } from './api'
 import { paperDisplay } from '../literature/model'
 import { useMatrixNavigation } from '../literature/matrix/navigation'
@@ -342,7 +343,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
             </Button>
             <Button
               variant="primary"
-              disabled={paper.fileState === 'missing' || pdfHref === undefined}
+              disabled={!paper.filePath || paper.fileState === 'missing' || pdfHref === undefined}
               onClick={() => {
                 if (pdfHref !== undefined) navigate(pdfHref, { state: matrix.state })
               }}
@@ -488,9 +489,14 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
           )}
         </div>
 
-        <Card title={t('pages.paper.card_links')}>
+        <div className={styles.stack}>
+          <Card title={t('pages.paper.attachments')} collapsible>
+            <Attachments projectId={resolvedProjectId} paperId={paperId} archived={archived} />
+          </Card>
+          <Card title={t('pages.paper.card_links')}>
           <RelatedPanel projectId={resolvedProjectId} paperId={paperId} />
-        </Card>
+          </Card>
+        </div>
       </div>
     </Page>
   )

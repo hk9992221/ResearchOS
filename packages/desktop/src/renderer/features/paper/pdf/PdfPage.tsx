@@ -7,11 +7,11 @@
  * consumed once, for the paper it arrived with.
  */
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
-import type { EvidenceDirection, PaperAnnotation } from '@researchos/shared'
+import type { EvidenceDirection, PaperAnnotation, ReadingAnchor, ReadingMode } from '@researchos/shared'
 
 import {
   Badge,
@@ -36,6 +36,8 @@ import { readStorage, writeStorage } from '../../../lib/storage'
 import { rememberWork, useWorkspaceStatus } from '../../../lib/work-resume'
 import { routeHref } from '../../../routes'
 import { pushToast } from '../../../state/toasts'
+import { readerPayload, readerDestination, markFromReader } from '../readerBridge'
+import { GenerationPanel } from '../GenerationPanel'
 import { PluginFrame } from '../../../plugins'
 import { ipc } from '../../../lib/ipc'
 import { paperApi } from '../api'
@@ -45,10 +47,13 @@ import { useMatrixNavigation } from '../../literature/matrix/navigation'
 import type { PdfFit, PdfSelection } from './PdfCanvas'
 import type { PageSearch } from './PdfFind'
 import { PdfNote, usePdfNote } from './PdfNote'
+import { useEdition, type Edition } from '../useEdition'
+import type { TextSelection } from '../ReadingText'
 import { PdfSplit } from './PdfSplit'
 import styles from '../paper.module.css'
 
 const PdfCanvas = lazy(() => import('./PdfCanvas'))
+const ReadingText = lazy(() => import('../ReadingText').then(({ReadingText}) => ({default: ReadingText})))
 
 const ZOOM_STEP = 0.25
 const MIN_ZOOM = 0.5
@@ -93,12 +98,15 @@ export default function PdfPage({
   const resolvedProjectId = projectId ?? currentProjectId
   const paperId = entityId ?? ''
   const workspace = useWorkspaceStatus()
-  if (workspace.isPending) return <Page><Skeleton rows={8} /></Page>
+  const edition = useEdition(resolvedProjectId ?? '', paperId)
+  if (workspace.isPending || edition.pending) return <Page><Skeleton rows={8} /></Page>
   const root = workspace.data?.open ? workspace.data.root : null
-  const progressKey = 'researchos.pdf.v1:' + JSON.stringify([root, resolvedProjectId, paperId])
+  const progressKey = 'researchos.pdf.v1:' + JSON.stringify([root, resolvedProjectId, paperId,
+    ...(edition.revision && edition.revision !== edition.original?.revisionId ? [edition.revision] : [])])
   return (
     <PdfReader
       key={progressKey}
+      edition={edition}
       root={root}
       progressKey={progressKey}
       resolvedProjectId={resolvedProjectId}
@@ -108,7 +116,8 @@ export default function PdfPage({
   )
 }
 
-function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: {
+function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, edition }: {
+  edition: Edition
   root: string | null
   progressKey: string
   resolvedProjectId: string | null
@@ -122,6 +131,11 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
   const navigationState = useLocation().state as { searchQuery?: string } | null
   const matrix = useMatrixNavigation(resolvedProjectId)
 
+  const structured = edition.mode !== 'pdf'
+  const [textSelection, setTextSelection] = useState<TextSelection | null>(null)
+  const [block, setBlock] = useState('')
+  const [textEvidence, setTextEvidence] = useState<ReadingAnchor | null>(null)
+  const pendingText = useRef<{ anchor: ReadingAnchor; noteId: string } | null>(null)
   const [initial] = useState(() => readProgress(progressKey))
   const [pageNo, setPageNoState] = useState(() => pageHint(searchParams) ?? initial.page)
   const [pageInput, setPageInput] = useState<string | null>(null)
@@ -153,11 +167,11 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
   const readers = (plugins.data ?? []).flatMap(plugin => {
     const { renderer, granted } = plugin
     if (!plugin.enabled || !renderer || !granted.includes('literature.read')) return []
-    const slot = plugin.contributions.inspector?.find(entry =>
-      entry.id.startsWith('pdf.') && entry.entry === 'renderer' &&
-      (entry.permissions ?? []).every(scope => granted.includes(scope))
-    )
-    return slot ? [{ id: 'reader:' + plugin.id, label: slot.title, pluginId: plugin.id, renderer }] : []
+    const slots = plugin.contributions.inspector?.filter(entry => entry.entry === 'renderer' &&
+      (entry.permissions ?? []).every(scope => granted.includes(scope)))
+    const slot = slots?.find(entry => entry.id.startsWith('reader.')) ??
+      (!structured && slots?.find(entry => entry.id.startsWith('pdf.')))
+    return slot ? [{ writable:granted.includes('literature.write') && slot.id.startsWith('reader.'), id: 'reader:' + plugin.id, label: slot.title, panelId: slot.id, pluginId: plugin.id, renderer }] : []
   })
   const reader = readers.find(entry => entry.id === panel)
   const [expanded, setExpanded] = useState(true)
@@ -198,8 +212,14 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
 
   const clearSelection = useCallback(() => {
     setSelection(null)
+    setTextSelection(null)
     window.getSelection()?.removeAllRanges()
   }, [])
+
+  useLayoutEffect(() => {
+    setTextSelection(null)
+    setSelection(null)
+  }, [edition.mode, edition.doc?.revisionId, edition.translation?.revisionId, edition.anchor?.id, edition.block])
 
   const setPageNo = useCallback((next: number) => {
     if (next !== pageNo) clearSelection()
@@ -221,14 +241,35 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
 
   const openLocation = useCallback((location: PaperLocation): void => {
     if (pageCount === 0 || resolvedProjectId === null) return
-    const resolved = resolvePaperLocation(location, paperId, resolvedProjectId, annotationsQuery.data ?? [], pageCount, pageNo)
+    const resolved = resolvePaperLocation(location, paperId, resolvedProjectId, (annotationsQuery.data ?? []).filter(edition.belongs), pageCount, pageNo)
     setPageNo(resolved.page)
     setFocusAnnotation(resolved.annotation ? { id: resolved.annotation } : null)
     setSearch(resolved.query ? { query: resolved.query, offset: resolved.offset, scope: 'page' } : null)
     setLocationExpired(resolved.expired)
-  }, [pageCount, pageNo, paperId, resolvedProjectId, annotationsQuery.data, setPageNo])
+  }, [pageCount, pageNo, paperId, resolvedProjectId, annotationsQuery.data, setPageNo, edition.revision])
+
+  const changeMode = (mode: ReadingMode) => {
+    clearSelection()
+    const region = edition.reading.data?.document.blocks.find(b => b.id === block)?.regions[0]
+    const next = mode === 'pdf' ? (region?.pageNo ?? pageNo) : pageNo
+    const frame = viewerRef.current?.querySelector('[data-pdf-frame]')
+    const rect = frame?.getBoundingClientRect()
+    const container = frame?.closest('[data-pdf-scroll]')?.getBoundingClientRect()
+    const pdfPosition = rect?.height && container ? Math.max(0, Math.min(1,(container.top-rect.top)/rect.height)) : undefined
+    const vertical = mode === 'pdf' ? region?.rect?.y : !structured ? pdfPosition : undefined
+    if (mode === 'pdf') setPageNo(next)
+    edition.target(mode, { page: next, vertical, block: structured && mode !== 'pdf' ? block : undefined })
+  }
 
   const openReference = (page: number, id?: string, location?: PaperLocation): void => {
+    if (location?.document) return edition.target(location.translation ? 'zh' : 'original', {
+      document:location.document, block:location.block, translation:location.translation })
+    if (location?.anchor) return edition.target('original', { anchor: location.anchor })
+    const target = annotationsQuery.data?.find(a => a.id === id)
+    const revision = location?.revision || target?.locator?.revisionId || (location ? edition.original?.revisionId : undefined)
+    if (structured || (revision && revision !== edition.revision)) {
+      return edition.target('pdf', { revision, page, annotation: id })
+    }
     openLocation(location ?? { page, annotation: id })
   }
 
@@ -247,23 +288,38 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     const params = new URLSearchParams(searchParams)
     if (navigationState?.searchQuery) params.set('q', navigationState.searchQuery)
     const location = readPaperLocation(params)
-    if (!hasPaperLocation(location) || pageCount === 0 || (location.annotation && annotationsQuery.isPending)) return
-    openLocation(location)
-    setSearchParams(consumePaperLocation(searchParams), { replace: true, state: matrix.view ? matrix.state : null })
+    if (structured || (!location.page && !location.query && !location.annotation && location.offset === undefined) ||
+        !hasPaperLocation(location) || pageCount === 0 || (location.annotation && annotationsQuery.isPending)) return
+    const remaining = consumePaperLocation(searchParams)
+    if (edition.revision) remaining.set('revision', edition.revision)
+    startTransition(() => {
+      openLocation(location)
+      setSearchParams(remaining, { replace: true, state: matrix.view ? matrix.state : null })
+    })
   }, [pageCount, searchParams, annotationsQuery.isPending, openLocation, setSearchParams, navigationState?.searchQuery, matrix.view, matrix.state])
 
   useEffect(() => {
-    if (!root || !resolvedProjectId || !paperQuery.data || pageCount === 0 ||
+    if (structured || !root || !resolvedProjectId || !paperQuery.data || pageCount === 0 ||
         pageNo > pageCount || pageHint(searchParams) !== null || loadError !== null) return
     writeStorage(progressKey, JSON.stringify({ page: pageNo, zoom, fit, at: new Date().toISOString() }))
     rememberWork(root, {
       kind: 'pdf', projectId: resolvedProjectId, entityId: paperId,
-      title: paperQuery.data.title || t('pages.paper.untitled'), page: pageNo
+      title: paperQuery.data.title || t('pages.paper.untitled'), page: pageNo,
+      reading: edition.revision ? {revision:edition.revision} : undefined
     })
-  }, [root, resolvedProjectId, paperId, progressKey, pageCount, pageNo, zoom, fit, loadError, paperQuery.data, searchParams, t])
+  }, [root, resolvedProjectId, paperId, progressKey, pageCount, pageNo, zoom, fit, loadError, paperQuery.data,
+    searchParams, t, structured, edition.revision])
+  useEffect(() => {
+    if (!root || !resolvedProjectId || edition.mode === 'pdf' || !edition.doc || !paperQuery.data ||
+        !edition.reading.data?.document.blocks.some(item => item.id === block)) return
+    rememberWork(root,{kind:'pdf',projectId:resolvedProjectId,entityId:paperId,
+      title:paperQuery.data.title || t('pages.paper.untitled'),reading:{revision:edition.revision,
+        mode:edition.mode,document:edition.doc.revisionId,translation:edition.translation?.revisionId,block}})
+  },[root,resolvedProjectId,paperId,paperQuery.data,t,block,edition.mode,edition.revision,
+    edition.doc,edition.translation,edition.reading.data])
 
   useEffect(() => {
-    if (pageCount === 0 || loadError !== null || evidenceOpen) return
+    if (structured || pageCount === 0 || loadError !== null || evidenceOpen) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.altKey) return
       const target = event.target
@@ -314,7 +370,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [jumpToPage, pageNo, pageCount, loadError, evidenceOpen])
+  }, [jumpToPage, pageNo, pageCount, loadError, evidenceOpen, structured])
 
   const onPageCount = useCallback((count: number) => {
     setPageCount(count)
@@ -342,12 +398,13 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
       return previous.annotation
     }
     const matches = (item: PaperAnnotation): boolean =>
-      (!evidence || !item.evidenceId) && sameSelection(item, current)
+      edition.belongs(item) && (!evidence || !item.evidenceId) && sameSelection(item, current)
     const known = annotationsQuery.isPending ? (await annotationsQuery.refetch()).data : annotationsQuery.data
     let annotation = known?.find(matches)
     if (!annotation) {
       try {
-        annotation = await paperApi.createAnnotation(resolvedProjectId, paperId, current)
+        annotation = await paperApi.createAnnotation(resolvedProjectId, paperId, edition.revision ?
+          { ...current, locator: { revisionId: edition.revision } } : current)
       } catch (cause) {
         // A lost response is ambiguous. Check the persisted selection before asking for a retry.
         const refreshed = await annotationsQuery.refetch()
@@ -408,6 +465,35 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     }
   }
 
+  const saveText = async (action: 'highlight' | 'excerpt' | 'evidence') => {
+    if (!textSelection || !resolvedProjectId || archived || busyAction) return
+    setBusyAction(action)
+    setActionError(null)
+    try {
+      const anchor = await ipc.invoke('literature.reading.mark', {
+        projectId: resolvedProjectId, paperId, ...textSelection
+      })
+      void queryClient.invalidateQueries({ queryKey: edition.anchorsKey })
+      if (action === 'excerpt') {
+        showPanel('note')
+        const note = await noteModel.ensureNote()
+        pendingText.current = { anchor, noteId: note.note.id }
+        setBusyAction('savingExcerpt')
+        return
+      }
+      if (action === 'evidence') {
+        setTextEvidence(anchor)
+        setEvidenceIdeaId('')
+        setEvidenceDirection('support')
+        setEvidenceContent(anchor.quote)
+        setEvidenceError(null)
+        setEvidenceOpen(true)
+      }
+      clearSelection()
+    } catch (cause) { setActionError(cause instanceof Error ? cause.message : String(cause)) }
+    setBusyAction(null)
+  }
+
   const appendExcerpt = async (): Promise<void> => {
     if (selection === null || !resolvedProjectId || noteModel.readOnly || busyAction !== null) return
     setBusyAction('excerpt')
@@ -428,6 +514,27 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
   // Append to the connected editor's latest buffer, once, using the ID as a retry marker.
   const { editor, readOnly } = noteModel
   useEffect(() => {
+    if (pendingText.current && busyAction === 'savingExcerpt') {
+      if (readOnly || noteModel.query.isError || (editor.ready && editor.noteId !== pendingText.current.noteId)) {
+        pendingText.current = null
+        setBusyAction(null)
+        setActionError(t('pages.paper.banner_save_fail'))
+        return
+      }
+      if (!editor.ready) return
+      const { anchor } = pendingText.current
+      pendingText.current = null
+      const link = 'ros://paper/' + paperId + '#anchor=' + anchor.id
+      if (!editor.text.includes('(' + link + ')')) {
+        const quote = anchor.quote.split(/\r?\n/u).map(line => '> ' + line).join('\n')
+        const label = t(anchor.locator.language === 'source' ? 'pages.pdf.original' : 'pages.pdf.chinese')
+        editor.change(editor.text + (editor.text ? '\n\n' : '') + quote + '\n\n[' + label + '](' + link + ')\n')
+      }
+      void editor.flush().then(saved => {
+        if (saved) { clearSelection(); pushToast({ tone:'success', title:t('pages.pdf.excerpt_saved') }) }
+      }).catch(error => setActionError(String(error))).finally(() => setBusyAction(null))
+      return
+    }
     if (!pendingExcerpt.current || !resolvedProjectId || busyAction !== 'savingExcerpt') return
     if (readOnly || noteModel.query.isError || (editor.ready && editor.noteId !== pendingExcerpt.current.noteId)) {
       pendingExcerpt.current = null
@@ -438,7 +545,8 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     if (!editor.ready) return
     const { annotation, noteId, selection: selected } = pendingExcerpt.current
     pendingExcerpt.current = null
-    const link = `ros://paper/${paperId}#page=${selected.pageNo}&annotation=${encodeURIComponent(annotation.id)}`
+    const suffix = annotation.locator?.revisionId ? '&revision=' + encodeURIComponent(annotation.locator.revisionId) : ''
+    const link = `ros://paper/${paperId}#page=${selected.pageNo}&annotation=${encodeURIComponent(annotation.id)}${suffix}`
     if (!editor.text.includes(`(${link})`)) {
       const quoted = selected.quote.split(/\r?\n/u).map((line) => `> ${line}`).join('\n')
       const marker = t('pages.pdf.page_marker', { page: selected.pageNo })
@@ -464,13 +572,14 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     if (selection === null) return
     setEvidenceIdeaId('')
     setEvidenceDirection('support')
+    setTextEvidence(null)
     setEvidenceContent(selection.quote)
     setEvidenceError(null)
     setEvidenceOpen(true)
   }
 
   const submitEvidence = async (): Promise<void> => {
-    if (selection === null || resolvedProjectId === null) return
+    if ((!selection && !textEvidence) || resolvedProjectId === null) return
     if (evidenceIdeaId === '') {
       setEvidenceError(t('pages.pdf.evidence_idea_required'))
       return
@@ -478,6 +587,17 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     setBusyAction('evidence')
     setEvidenceError(null)
     try {
+      if (textEvidence) {
+        await paperApi.createEvidence({ projectId: resolvedProjectId, ideaId: evidenceIdeaId, direction: evidenceDirection,
+          content: evidenceContent.trim() || textEvidence.quote,
+          source: { type: 'paper', id: paperId, locator: { anchorId: textEvidence.id } } })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.ideas.all(resolvedProjectId) })
+        setTextEvidence(null)
+        setEvidenceOpen(false)
+        pushToast({ tone: 'success', title: t('pages.pdf.evidence_created') })
+        return
+      }
+      if (!selection) return
       const annotation = await ensureAnnotation(selection, true)
       const content = evidenceContent.trim() || selection.quote
       const key = JSON.stringify([annotation.id, evidenceIdeaId, evidenceDirection, content])
@@ -490,7 +610,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
           source: {
             type: 'paper',
             id: paperId,
-            locator: { pageNo: selection.pageNo, rects: selection.rects }
+            locator: { pageNo: selection.pageNo, rects: selection.rects, ...(edition.revision ? { revisionId: edition.revision } : {}) }
           }
         })
         unlinkedEvidence.current = { key, id: evidence.id }
@@ -524,25 +644,22 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     }
   }
 
-  const annotations = annotationsQuery.data ?? []
+  const annotations = annotationsQuery.data?.filter(edition.belongs) ?? []
   const pageAnnotations = useMemo(
-    () => annotationsQuery.data?.filter((annotation) => annotation.pageNo === pageNo) ?? [],
-    [annotationsQuery.data, pageNo]
+    () => annotations.filter((annotation) => annotation.pageNo === pageNo),
+    [annotationsQuery.data, pageNo, edition.revision]
   )
   const selectedHighlight = selection && pageAnnotations.find((item) => sameSelection(item, selection))
   const ideas = ideasQuery.data?.items ?? []
 
-  const readerContext = useMemo(() => ({
-    projectId: resolvedProjectId,
-    paperId,
-    page: pageNo,
-    pageCount,
-    title: paperQuery.data?.title ?? '',
-    archived,
-    quote: selection?.pageNo === pageNo ? selection.quote.slice(0, 12000) : '',
-    text: pageText.page === pageNo ? pageText.text : '',
-    annotations: annotationsQuery.data?.map(({ id, quote, pageNo, color }) => ({ id, quote, pageNo, color })) ?? []
-  }), [resolvedProjectId, paperId, pageNo, pageCount, paperQuery.data?.title, archived, selection, pageText, annotationsQuery.data])
+  const readerContext = useMemo(() => readerPayload({
+    projectId:resolvedProjectId ?? '',paperId,title:paperQuery.data?.title ?? '',archived,
+    writable:!!reader?.writable,page:pageNo,pageCount,quote:selection?.pageNo === pageNo ? selection.quote : '',
+    text:pageText.page === pageNo ? pageText.text : '',annotations:annotationsQuery.data ?? [],
+    block,selected:textSelection,edition
+  }), [resolvedProjectId,paperId,paperQuery.data?.title,archived,reader?.writable,pageNo,pageCount,
+    selection,pageText,annotationsQuery.data,block,textSelection,edition.mode,edition.revision,edition.doc,
+    edition.translation,edition.reading.data,edition.anchors])
   const readerEvents = useMemo(() => [{ type: 'reader.context', payload: readerContext }], [readerContext])
 
   if (resolvedProjectId === null || paperId === '') {
@@ -578,7 +695,8 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     )
   }
 
-  const paper = paperQuery.data
+  const paper = edition.pdf ? { ...paperQuery.data, filePath: edition.pdf.path, fileHash: edition.pdf.hash,
+    fileSize: edition.pdf.size, fileState: edition.pdf.missing ? 'missing' : 'ok' } : paperQuery.data
   const backHref = routeHref('paper', { projectId: resolvedProjectId, entityId: paperId })
   const paperTitle = paper.title || t('pages.paper.untitled')
   const canRead = paper.filePath !== null && paper.fileState !== 'missing'
@@ -587,7 +705,9 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
     <Page>
       <PageHeader
         title={paperTitle}
-        actions={
+        actions={<>
+          {!archived && edition.pdf && !edition.pdf.removed && !edition.invalid && <GenerationPanel
+            projectId={resolvedProjectId} paperId={paperId} edition={edition} />}
           <Button
             variant="secondary"
             onClick={() => {
@@ -597,7 +717,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
           >
             {t(matrix.back ? 'matrix.back' : 'pages.pdf.btn_paper')}
           </Button>
-        }
+        </>}
       />
 
       {archived && <Banner tone="warning">{t('pages.literature.archived_banner')}</Banner>}
@@ -612,7 +732,8 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
         </Banner>
       )}
 
-      {!canRead || paper.filePath === null ? (
+      {edition.invalid ? <Banner tone="warning">{edition.anchor?.quote || t('pages.pdf.location_expired')}</Banner> :
+        !structured && (!canRead || paper.filePath === null) ? (
         <EmptyState
           title={t('pages.paper.text_missing_title')}
           description={t('pages.paper.text_missing_reason')}
@@ -635,6 +756,33 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
             tabIndex={-1}
             aria-label={t('pages.pdf.reader')}
           >
+            {edition.doc && <div className={styles.toolbar}>
+              {(['pdf','original','zh','parallel'] as const).map(mode => (
+                <Button key={mode} variant={mode === edition.mode ? 'primary' : 'ghost'} size="sm"
+                  aria-pressed={mode === edition.mode} onClick={() => changeMode(mode)}
+                  disabled={(mode === 'zh' || mode === 'parallel') && !edition.translation}>
+                  {mode === 'pdf' ? 'PDF' : t(mode === 'original' ? 'pages.pdf.original' :
+                    mode === 'zh' ? 'pages.pdf.chinese' : 'pages.pdf.parallel')}
+                </Button>
+              ))}
+              {structured && <IconButton icon={iconFor('sidebar')} size="sm"
+                label={t(expanded ? 'pages.pdf.hide_sidebar' : 'pages.pdf.show_sidebar')}
+                onClick={() => setExpanded(!expanded)} />}
+            </div>}
+            {structured ? <>
+              {edition.mode !== 'original' && edition.reading.data && !edition.reading.data.translation &&
+                <Banner tone="warning">{t('pages.pdf.translation_missing')} {edition.anchor?.quote}</Banner>}
+              <Suspense fallback={<Skeleton rows={8} />}>
+                <ReadingText edition={edition} page={pageHint(searchParams) ?? undefined} storageKey={progressKey}
+                  focus={block} onBlock={setBlock} onSelect={setTextSelection} />
+              </Suspense>
+              {textSelection && <div className={styles.selectionBar}>
+                <span className={styles.selectionQuote}>{textSelection.quote}</span>
+                <Button size="sm" disabled={archived || !!busyAction} onClick={() => void saveText('highlight')}>{t('pages.pdf.create_highlight')}</Button>
+                <Button size="sm" disabled={noteModel.readOnly || !!busyAction} onClick={() => void saveText('excerpt')}>{t('pages.pdf.create_excerpt')}</Button>
+                <Button size="sm" variant="primary" disabled={archived || !!busyAction} onClick={() => void saveText('evidence')}>{t('pages.pdf.create_evidence')}</Button>
+              </div>}
+            </> : <>
             <div className={styles.toolbar}>
               <IconButton
                 icon={iconFor('chevronLeft')}
@@ -763,12 +911,13 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                   key={JSON.stringify([progressKey, paper.filePath, paper.fileHash ?? [paper.fileSize, paper.updatedAt]])}
                   fileHash={paper.fileHash}
                   documentVersion={JSON.stringify([progressKey, paper.filePath, paper.fileHash ?? [paper.fileSize, paper.updatedAt]])}
-                  url={rosAssetUrl(paper.filePath)}
+                  url={rosAssetUrl(paper.filePath!,resolvedProjectId,paperId,edition.revision ?? paper.revisionId)}
                   pageNo={pageNo}
                   zoom={zoom}
                   fit={fit}
                   annotations={pageAnnotations}
                   focusAnnotation={focusAnnotation}
+                  focusY={edition.vertical}
                   search={search}
                   onSearchChange={setSearch}
                   onSearchJump={setPageNo}
@@ -814,6 +963,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                 </Button>
               </div>
             )}
+            </>}
           </section>
 
           <aside className={styles.sidebar} aria-label={t('pages.pdf.sidebar')}>
@@ -828,12 +978,13 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                   ...readers.map(({ id, label }) => ({ id, label }))
                 ]}
               />
-              {panel === 'highlights' && <Badge tone="neutral">{annotations.length}</Badge>}
+              {panel === 'highlights' && <Badge tone="neutral">{annotations.length + edition.anchors.length}</Badge>}
             </div>
             {reader ? (
               <div className={styles.sidebarBody}>
                 <PluginFrame
                   key={reader.pluginId}
+                  panelId={reader.panelId}
                   pluginId={reader.pluginId}
                   entry={reader.renderer}
                   title={reader.label}
@@ -842,20 +993,20 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                   events={readerEvents}
                   invoke={async (method, params) => {
                     if (method === 'reader.current') return readerContext
+                    if (method === 'reader.mark') {
+                      const result = await markFromReader(readerContext,params)
+                      void queryClient.invalidateQueries({queryKey:edition.anchorsKey})
+                      return result
+                    }
                     if (method === 'reader.open') {
-                      const target = params as {
-                        projectId?: unknown
-                        paperId?: unknown
-                        page?: number
-                        annotationId?: unknown
+                      const location = await readerDestination({projectId:resolvedProjectId,paperId}, params,
+                        reader.panelId.startsWith('reader.'))
+                      if (!hasPaperLocation(location) || (location.page && pageCount &&
+                          (!location.revision || location.revision === edition.revision) && location.page > pageCount)) {
+                        throw new Error('Invalid reader destination')
                       }
-                      const page = target?.page
-                      if (target?.projectId !== resolvedProjectId || target.paperId !== paperId ||
-                          !page || !Number.isSafeInteger(page) || page < 1 || page > pageCount) {
-                        throw new Error('Invalid PDF destination')
-                      }
-                      const annotation = annotations.find(a => a.id === target.annotationId && a.pageNo === page)
-                      openReference(page, annotation?.id)
+                      clearSelection()
+                      openReference(location.page ?? 1, location.annotation, location)
                       return { opened: true }
                     }
                     return ipc.invoke('plugins.rpc.call', { pluginId: reader.pluginId, method, params })
@@ -866,9 +1017,14 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
               <PdfNote projectId={resolvedProjectId} paperId={paperId} model={noteModel} onJump={openReference} />
             ) : (
             <div className={styles.sidebarBody}>
+              {edition.anchors.map(item => <article key={item.id} className={styles.annotation}>
+                <button type="button" className={styles.annotationButton}
+                  onClick={() => edition.target('original', { anchor: item.id })}>{item.quote}</button>
+                <span className={styles.annotationMeta}>{t(item.locator.language === 'zh-CN' ? 'pages.pdf.chinese' : 'pages.pdf.original')}</span>
+              </article>)}
               {annotationsQuery.isPending ? (
                 <Skeleton rows={4} />
-              ) : annotations.length === 0 ? (
+              ) : annotations.length === 0 && !edition.anchors.length ? (
                 <p className={styles.muted}>{t('pages.pdf.highlight_empty')}</p>
               ) : (
                 annotations.map((annotation) => {
@@ -885,7 +1041,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey }: 
                       <button
                         type="button"
                         className={styles.annotationButton}
-                        disabled={pageCount === 0 || annotation.pageNo > pageCount}
+                        disabled={!structured && (pageCount === 0 || annotation.pageNo > pageCount)}
                         onClick={() => openReference(annotation.pageNo, annotation.id)}
                       >
                         {annotation.quote}

@@ -122,7 +122,44 @@ pub fn chat(s: &WorkspaceSession, args: &Value) -> Result {
     if role != "chat_main" {
         return Err(invalid("Expected a chat model"));
     }
-    let (p, m) = resolve(s, role)?;
+    ChatModel::current(s)?.chat(args)
+}
+
+/// Background requests must use the exact provider checked before dispatch,
+/// even if a workspace or role is switched between resolution and sending.
+pub(crate) struct ChatModel {
+    provider: Value,
+    model: String,
+}
+
+impl ChatModel {
+    pub(crate) fn current(s: &WorkspaceSession) -> Result<Self> {
+        let (provider, model) = resolve(s, "chat_main")?;
+        Ok(Self { provider, model })
+    }
+
+    pub(crate) fn label(&self) -> String {
+        format!(
+            "{} · {}",
+            self.provider["name"].as_str().unwrap_or_default(),
+            self.model
+        )
+    }
+
+    pub(crate) fn fingerprint(&self) -> String {
+        let binding = json!([
+            profile(&self.provider, &self.model),
+            self.provider["baseUrl"]
+        ]);
+        crate::storage::sha256::hex_digest(binding.to_string().as_bytes())
+    }
+
+    pub(crate) fn chat(self, args: &Value) -> Result {
+        chat_resolved(self.provider, self.model, args)
+    }
+}
+
+fn chat_resolved(p: Value, m: String, args: &Value) -> Result {
     let messages = args["messages"]
         .as_array()
         .filter(|a| !a.is_empty())

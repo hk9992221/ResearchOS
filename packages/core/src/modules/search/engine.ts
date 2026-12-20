@@ -520,9 +520,6 @@ export class SearchEngine {
     if (change.entityId === '') {
       throw appError(AppErrorCode.InvalidArgument, 'index change requires an entityId')
     }
-    if (change.entityType === 'paper' && change.projectId !== '') {
-      throw appError(AppErrorCode.InvalidArgument, 'paper changes live in the global index and take no projectId')
-    }
     const kind: ChangeKind = change.kind ?? 'upsert'
     if (change.projectId === '' && change.entityType !== 'paper') {
       throw appError(AppErrorCode.InvalidArgument, `${change.entityType} changes require a projectId`)

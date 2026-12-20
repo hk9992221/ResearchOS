@@ -17,6 +17,7 @@ import {
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
+import { MinerUSettings } from '../paper/GenerationPanel'
 import { ProviderForm } from './ProviderForm'
 import type { ProviderFormValues } from './provider-form'
 
@@ -363,6 +364,7 @@ export function AiTab(): JSX.Element {
         ))}
       </Card>
 
+      <MinerUSettings />
       <Card title={t('pages.settings.ai.card_skills')}>
         {skillsQuery.isPending && <Skeleton rows={2} />}
         {skillsQuery.isError && <Banner tone="danger">{skillsQuery.error.message}</Banner>}

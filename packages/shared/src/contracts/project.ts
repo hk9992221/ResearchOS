@@ -40,6 +40,7 @@ export interface ProjectSession {
 
 /** A point in a project document. Cursor offsets use CodeMirror's UTF-16 units. */
 export interface ResearchPosition {
+  reading?: { revision?: string; document?: string; translation?: string; block?: string; mode?: 'original'|'zh'|'parallel' }
   kind: 'note' | 'pdf' | 'experiment' | 'run' | 'idea' | 'task'
   entityId: EntityId
   at: IsoDateTime

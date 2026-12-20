@@ -13,7 +13,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Reports(HashMap<(WorkspaceId, String), (Instant, Vec<Value>)>);
 const TTL: Duration = Duration::from_secs(1800);
-fn scope(l: &Literature, p: &str, m: &Args) -> Result<Vec<Value>> {
+fn scope(l: &Literature, p: &str, m: &Args, check_file: bool) -> Result<Vec<Value>> {
     let explicit = m.contains_key("paperIds");
     let mut papers = if explicit {
         ids(m, "paperIds")?
@@ -37,7 +37,13 @@ fn scope(l: &Literature, p: &str, m: &Args) -> Result<Vec<Value>> {
     }
     let mut result = Vec::new();
     for id in papers {
-        let row = match l.require_paper(&id) {
+        let row = match if p.is_empty() && check_file {
+            l.diagnostic_paper(None, &id)
+        } else if p.is_empty() {
+            l.require_paper(&id)
+        } else {
+            l.get_paper(p, &id)
+        } {
             Err(e) if !explicit && e.code() == ErrorCode::NotFound => continue,
             other => other?,
         };
@@ -66,10 +72,14 @@ pub(super) fn check(h: &LibraryHandlers, l: &Literature, p: &str, m: &Args) -> R
     let r = Reader::open(h)?;
     r.require()?;
     let mut items = Vec::new();
-    for row in scope(l, p, m)? {
+    for row in scope(l, p, m, true)? {
         let local = transfer::local(l, &row).and_then(|path| transfer::fingerprint(&path));
         let remote = source(&r, &row).and_then(|path| transfer::fingerprint(&path));
-        let metadata: Value = serde_json::from_str(text(&row, "metadata")).unwrap_or_default();
+        let metadata = if row["metadata"].is_object() {
+            row["metadata"].clone()
+        } else {
+            serde_json::from_str(text(&row, "metadata")).unwrap_or_default()
+        };
         let mut warnings = Vec::new();
         let missing = remote
             .as_ref()
@@ -85,7 +95,7 @@ pub(super) fn check(h: &LibraryHandlers, l: &Literature, p: &str, m: &Args) -> R
             warnings.push("local_file_missing")
         }
         items.push(json!({"paperId":row["id"],"title":metadata["title"],"zoteroKey":row["zoteroKey"],
-            "localHash":local.as_ref().ok().map(|v|&v.0),"localSize":local.as_ref().ok().map(|v|v.1),
+            "revisionId":row["revisionId"],"localHash":local.as_ref().ok().map(|v|&v.0),"localSize":local.as_ref().ok().map(|v|v.1),
             "sourceHash":remote.as_ref().ok().map(|v|&v.0),"sourceSize":remote.as_ref().ok().map(|v|v.1),
             "error":remote.as_ref().err().filter(|_|!missing).map(|e|e.message()),"missing":missing||local.is_err(),
             "changed":local.is_err()||remote.is_err()||local.as_ref().ok()!=remote.as_ref().ok(),"warnings":warnings}));
@@ -167,32 +177,40 @@ pub(super) fn apply(h: &LibraryHandlers, l: &Literature, p: &str, m: &Args, acto
                 .ok_or_else(|| absent("缺少本地副本，请重新导入"))?;
             l.require_active(p)?;
             l.project_handle(p)?.with_app(|c| linked(c, p, &id))?;
-            let row = l.require_paper(&id)?;
+            let primary = l
+                .attachments(p, &id, false)?
+                .into_iter()
+                .find(|a| a["primary"] == true)
+                .ok_or_else(|| conflict("未设置主 PDF"))?;
+            let revision = text(&primary, "revisionId");
+            let row = l.get_paper(p, &id)?;
+            let local = transfer::local(l, &row).and_then(|path| transfer::fingerprint(&path));
+            if item["revisionId"].as_str().unwrap_or(&id) != revision
+                || row["revisionId"] != revision
+                || !local.is_ok_and(|(hash, _)| hash == old_hash)
+            {
+                return Err(conflict("工作区副本已变更"));
+            }
             let src = source(&r, &row)?;
-            let old = transfer::local(l, &row).map_err(|_| conflict("工作区副本已变更"))?;
-            transfer::store_copy(
-                l,
+            l.import_pdf(
+                p,
                 &id,
                 &src,
-                Some(expected),
-                Some((&old, old_hash)),
-                |c, path, hash, size| {
-                    let now = now_iso();
-                    let n=c.execute("UPDATE papers SET file_path=?,file_hash=?,file_size=?,file_state='ok',source_state='ok',last_synced_at=?,updated_at=? WHERE id=? AND updated_at=?",params![path,hash,size,now,now,id,text(&row,"updatedAt")]).map_err(db)?;
-                    if n != 1 {
-                        return Err(conflict("文献已更新"));
-                    }
-                    Ok(())
+                super::attachments::PdfSource {
+                    hash: expected,
+                    key: row["attachmentKey"].as_str(),
+                    previous: Some(&primary),
                 },
             )?;
-            notify(
-                l,
-                &id,
-                "paper.overwrite_confirmed",
-                "确认覆盖 PDF 副本",
-                actor,
-            );
-            transfer::index(l, &id, true)
+            l.write(p, |c| {
+                activity_as(
+                    c,
+                    "paper.overwrite_confirmed",
+                    &id,
+                    "确认覆盖 PDF 副本",
+                    actor,
+                )
+            })
         };
         match replace() {
             Ok(()) => applied += 1,
@@ -210,7 +228,7 @@ pub(super) fn refresh(
     progress: &Progress,
     actor: &str,
 ) -> Result {
-    let papers = scope(l, p, m)?;
+    let papers = scope(l, p, m, false)?;
     let (mut updated, mut missing, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     for (i, row) in papers.iter().enumerate() {
         let id = text(row, "id");
@@ -231,7 +249,7 @@ pub(super) fn refresh(
             })?;
             if meta.is_some() {
                 notify(l, id, "paper.metadata_updated", "更新文献元数据", actor);
-                transfer::index(l, id, false)?;
+                transfer::index(l, id)?;
             }
             Ok(meta.is_some())
         };

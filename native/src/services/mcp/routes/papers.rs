@@ -48,7 +48,7 @@ fn paper(v: &Value) -> Value {
         .as_bool()
         .unwrap_or(v["fileState"] != "ok" || !v["filePath"].is_string());
     let mut result = json!({"paper_id":v["id"],"title":title,"authors":authors,"year":year,"doi":v.get("doi").or(metadata.get("DOI")).or(metadata.get("doi")).filter(|v|*v!=""),
-        "zotero_key":v["zoteroKey"],"library_id":v["zoteroLibraryId"],"file":{"path":v["filePath"],"exists":!broken,"hash":v["fileHash"],"bytes":v["fileSize"]},
+        "zotero_key":v["zoteroKey"],"library_id":v["zoteroLibraryId"],"file":{"path":v["filePath"],"exists":!broken && v["filePath"].is_string(),"hash":v["fileHash"],"bytes":v["fileSize"]},
         "imported_at":v["importedAt"],"created_at":v["importedAt"],"updated_at":v["updatedAt"],"linked_at":v["linkedAt"],"note_id":v["noteId"],
         "file_state":v["fileState"],"source_state":v["sourceState"],"broken":broken});
     for k in ["folderIds", "readingStatus", "tags", "versions"] {
@@ -463,7 +463,12 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
         "paper_list" => papers(h, g, p, call),
         "paper_get" => detail(h, g, required(p, "paperId")?),
         "paper_reconcile" => {
-            let v = global_paper(h, g, required(p, "paperId")?)?;
+            let id = required(p, "paperId")?;
+            let v = Literature {
+                session: &h.session,
+                workspace: g,
+            }
+            .diagnostic_paper(pid.as_str(), id)?;
             let file = h
                 .session
                 .root()

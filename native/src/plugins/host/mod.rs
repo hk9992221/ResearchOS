@@ -1,12 +1,7 @@
 //! The plugin script host: one isolated process per running plugin.
 //!
-//! P1 uses a Node helper (`native/plugin-host/host.mjs`) as a **temporary
-//! compatibility layer** (28 §1). It is spawned on demand, never at startup,
-//! and it is terminated when the plugin is disabled or the app exits. The
-//! costs this choice imposes — distribution (a Node runtime on the user's
-//! machine), startup, residency and exit — are measured by
-//! [`PluginHost::report`] and recorded in the run report; nothing here assumes
-//! that a developer's Node installation is present on a user's machine.
+//! The Node helper runs for the lifetime of the activated plugin. Startup,
+//! residency and exit are measured by the script supervisor.
 //!
 //! The process is a capability boundary, not an OS sandbox: plugin scripts see
 //! only `{ console, researchos }` inside a `vm` context, and every host call

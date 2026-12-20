@@ -38,7 +38,7 @@ export async function jumpTargetFor(
       }
     }
     resolved.paperId = input.entityId
-    resolved.pdfPath = paperPdfPath(engine, input.entityId)
+    resolved.pdfPath = paperPdfPath(engine, input.entityId, resolved.projectId, input.locator.revisionId)
     return resolved
   }
   if (input.entityType === 'db_record') {
@@ -51,14 +51,24 @@ export async function jumpTargetFor(
       | undefined
     if (note !== undefined && note.paper_id !== null && note.paper_id !== '') {
       resolved.paperId = note.paper_id
-      resolved.pdfPath = paperPdfPath(engine, note.paper_id)
+      resolved.pdfPath = paperPdfPath(engine, note.paper_id, resolved.projectId)
     }
   }
   return resolved
 }
 
 /** Absolute path of one paper's local PDF copy; empty when it has none. */
-export function paperPdfPath(engine: SearchEngine, paperId: string): string {
+export function paperPdfPath(engine: SearchEngine, paperId: string, projectId?: string, revisionId?: string): string {
+  if (projectId) {
+    const db = engine.workspace.project(projectId).db
+    if (!db.prepare('SELECT 1 FROM project_papers WHERE paper_id=?').get(paperId)) return ''
+    if (db.prepare('SELECT 1 FROM paper_sources WHERE paper_id=?').get(paperId)) {
+      const hash = db.prepare("SELECT r.file_hash FROM paper_attachments a JOIN paper_attachment_revisions r ON r.attachment_id=a.id JOIN paper_sources s ON s.paper_id=a.paper_id WHERE a.paper_id=? AND a.kind='pdf' AND " +
+        (revisionId ? 'r.id=?' : 's.primary_id=a.id AND r.id=a.current_revision')).pluck().get(paperId,...(revisionId ? [revisionId] : []))
+      const paths = engine.workspace.paths
+      return typeof hash === 'string' ? paths.abs(paths.paperObject(projectId, hash, 'pdf')) : ''
+    }
+  }
   if (paperId === '') return ''
   const row = engine.workspace.global.db
     .prepare(`SELECT file_path FROM papers WHERE id = ?`)
@@ -91,11 +101,11 @@ export async function resolveJumpTarget(
     }
     return {
       kind: 'paper',
-      projectId: '',
+      projectId: ref.projectId,
       entityId: ref.entityId,
       locator,
       paperId: ref.entityId,
-      pdfPath: paperPdfPath(engine, ref.entityId),
+      pdfPath: paperPdfPath(engine, ref.entityId, ref.projectId, locator.revisionId),
       source: 'paper_metadata'
     }
   }
@@ -123,7 +133,7 @@ export async function resolveJumpTarget(
     entityId: ref.entityId,
     locator,
     paperId,
-    pdfPath: paperId === '' ? '' : paperPdfPath(engine, paperId),
+    pdfPath: paperId === '' ? '' : paperPdfPath(engine, paperId,ref.projectId,locator.revisionId),
     source: ''
   }
 }

@@ -9,7 +9,7 @@ import type { DashboardProjectCard, DashboardResume, DashboardSnapshot } from '@
 import { iconFor } from '../../app/icons'
 import { Card } from '../../design/components'
 import { useT } from '../../i18n'
-import { recentWork, useWorkspaceRoot } from '../../lib/work-resume'
+import { readingParams, recentWork, useWorkspaceRoot } from '../../lib/work-resume'
 import { routeHref } from '../../routes'
 import { useShellStore } from '../../state/shell'
 import { isOverdue } from '../kanban/board-model'
@@ -54,7 +54,14 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
         try {
           if (item.kind === 'pdf') {
             const paper = await ipc.invoke('literature.papers.get', { projectId, paperId: item.entityId })
-            return !paper.broken && paper.linkedAt ? item : null
+            if (!paper.linkedAt) return null
+            const r = item.reading
+            const version = r?.mode === 'original' ? r.document : r?.translation || r?.document || r?.revision
+            if (version && !('__TAURI_INTERNALS__' in window)) {
+              const files = await ipc.invoke('literature.attachments.list',{projectId,paperId:item.entityId,history:true})
+              return files.some(f=>f.revisionId===version && !f.missing) ? item : null
+            }
+            return !paper.broken && !r?.document && (!version || paper.revisionId===version) ? item : null
           }
           if (item.kind === 'run') {
             const run = await ipc.invoke('experiments.runs.get', { projectId, runId: item.entityId })
@@ -74,7 +81,7 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
     }
   })
   const history = checkedHistory.data ?? storedHistory
-  const paper = history.find(item => item.kind === 'pdf' && item.page !== undefined)
+  const paper = history.find(item => item.kind === 'pdf' && (item.page !== undefined || item.reading?.document))
   const latestRun = history.find(item => item.kind === 'run')
   const notes = collect(cards, work => work.notes).map(note => ({ ...note, viewed: false }))
   for (const item of history) {
@@ -88,11 +95,13 @@ export function WorkCards({ snapshot }: { snapshot: DashboardSnapshot }): JSX.El
     }
   }
   const recent: Shortcut[] = []
-  if (paper?.page !== undefined) {
+  if (paper && (paper.page !== undefined || paper.reading?.document)) {
     recent.push({
       ...paper,
-      detail: t('shell.home.pdf_page', { page: paper.page }),
-      query: `?page=${paper.page}`
+      detail: paper.reading?.mode ? t(paper.reading.mode === 'zh' ? 'pages.pdf.chinese' :
+        paper.reading.mode === 'parallel' ? 'pages.pdf.parallel' : 'pages.pdf.original') :
+        t('shell.home.pdf_page', { page: paper.page! }),
+      query: '?' + readingParams(paper.reading,paper.page).toString()
     })
   }
   if (latestRun) {

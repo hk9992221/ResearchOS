@@ -4,6 +4,9 @@
 //! [`WorkspaceSession`]; index rebuilds run as real jobs with
 //! `job.progress` / `job.done` events through the injected [`EventPort`].
 
+mod attachment_index;
+mod attachments;
+pub(crate) use attachments::managed_path;
 mod automation;
 mod bibliography;
 mod catalog;
@@ -12,16 +15,19 @@ mod common;
 mod discovery;
 pub mod extract;
 mod folders;
+mod generation;
 pub mod ids;
 mod imports;
 pub mod jobs;
 pub mod literature;
 mod matrix;
+mod mineru;
 pub mod model;
 mod notes;
 mod organization;
 pub mod pdf;
 mod preferences;
+pub(crate) mod reading;
 pub mod resource;
 pub mod search;
 mod semantic;
@@ -49,6 +55,17 @@ use store::Partition;
 
 /// All literature and search IPC commands from the shared contracts.
 pub const CHANNELS: &[&str] = &[
+    "literature.attachments.list",
+    "literature.attachments.add",
+    "literature.attachments.update",
+    "literature.attachments.export",
+    "literature.reading.load",
+    "literature.reading.anchors",
+    "literature.reading.mark",
+    "literature.reading.configure",
+    "literature.reading.start",
+    "literature.reading.status",
+    "literature.reading.cancel",
     "literature.import.preview",
     "literature.import.start",
     "literature.import.report",
@@ -131,6 +148,7 @@ pub struct LibraryServices {
 
 #[derive(Clone)]
 pub struct LibraryHandlers {
+    generation: Arc<generation::Generation>,
     host: Option<Arc<dyn crate::shell::host::ShellHost>>,
     preferences: Option<crate::shell::preferences::PreferencesStore>,
     zotero_port: u16,
@@ -158,6 +176,7 @@ impl LibraryHandlers {
             discovery_port: None,
             lifetime: Default::default(),
             automation: Default::default(),
+            generation: Default::default(),
             initialized: Default::default(),
             reports: Default::default(),
             transfer_lock: Default::default(),
@@ -552,7 +571,15 @@ impl LibraryHandlers {
             }
         };
         let mut status = handle
-            .with(|conn| store::index_status(conn, partition, partition.scope_kind(), &scope_id))
+            .with(|conn| {
+                store::index_status(
+                    conn,
+                    partition,
+                    partition.scope_kind(),
+                    &scope_id,
+                    &self.registry.running(),
+                )
+            })
             .map_err(|error| {
                 AppError::new(ErrorCode::Internal, format!("读取索引状态失败：{error}"))
             })?;
@@ -628,16 +655,15 @@ impl LibraryHandlers {
                 )
             };
             let mut statement = conn
-                .prepare("SELECT paper_id FROM project_papers")
+                .prepare("SELECT paper_id FROM project_papers WHERE project_id=?")
                 .map_err(internal)?;
             let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map([project_id], |row| row.get::<_, String>(0))
                 .map_err(internal)?;
             let mut out = Vec::new();
             for row in rows {
                 let paper_id = row.map_err(internal)?;
                 out.push(model::paper_metadata_doc_id(&paper_id));
-                out.push(model::paper_fulltext_doc_id(&paper_id));
             }
             out.sort();
             out.dedup();
@@ -647,6 +673,17 @@ impl LibraryHandlers {
 }
 
 impl DomainHandler for LibraryHandlers {
+    fn attach_registry(&self, _: std::sync::Weak<crate::dispatch::DomainRegistry>) {
+        self.workspace_changed();
+    }
+    fn workspace_changed(&self) {
+        self.generation.close();
+        if let Some(w) = self.session.current() {
+            self.resume_reading(&w);
+            let handler = self.clone();
+            std::thread::spawn(move || handler.migrate_papers(&w));
+        }
+    }
     fn name(&self) -> &'static str {
         "library"
     }
@@ -693,6 +730,25 @@ impl DomainHandler for LibraryHandlers {
                     _ => object(payload, ch)?,
                 };
                 match ch {
+                    name if name.starts_with("literature.attachments.") => {
+                        self.attachment_command(workspace, ch, &m)?
+                    }
+                    "literature.reading.load"
+                    | "literature.reading.anchors"
+                    | "literature.reading.mark" => {
+                        self.literature(workspace).reading_command(ch, &m)?
+                    }
+                    name if name.starts_with("literature.reading.") => {
+                        self.generation_command(workspace, ch, &m)?
+                    }
+                    "literature.papers.unlink" => {
+                        self.cancel_reading_paper(
+                            workspace,
+                            &required_id(&m, "projectId")?,
+                            &required_id(&m, "paperId")?,
+                        )?;
+                        folders::dispatch(&self.literature(workspace), ch, &m, ctx.actor())?
+                    }
                     name if name.starts_with("literature.zotero.") => {
                         zotero::dispatch(self, ch, &m)?
                     }

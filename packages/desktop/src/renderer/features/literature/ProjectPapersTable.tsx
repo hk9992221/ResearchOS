@@ -5,11 +5,12 @@
  * the unlink dialog; this component writes nothing.
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { ProjectPaper } from '@researchos/shared'
 
-import { Badge, IconButton } from '../../design/components'
+import { Attachments } from '../paper/Attachments'
+import { Badge, IconButton, Modal } from '../../design/components'
 import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
 import { readStorage } from '../../lib/storage'
@@ -92,6 +93,7 @@ export function ProjectPapersTable({
   onUnlink
 }: ProjectPapersTableProps): JSX.Element {
   const t = useT()
+  const [filesFor, setFilesFor] = useState('')
   const root = useWorkspaceRoot()
   const progress = useMemo(() => new Map(papers.map(({ id }) => [id, lastPage(root, projectId, id)])),
     [papers, projectId, root])
@@ -235,6 +237,8 @@ export function ProjectPapersTable({
                       disabled={missing || paper.filePath === null}
                       onClick={() => onOpenPdf(paper)}
                     />
+                    <IconButton icon={iconFor('paperclip')} size="sm"
+                      label={t('pages.paper.attachments')} onClick={() => setFilesFor(paper.id)} />
                     <IconButton
                       icon={iconFor('folderOpen')}
                       label={t('pages.literature.file_paper')}
@@ -256,6 +260,9 @@ export function ProjectPapersTable({
           })}
         </tbody>
       </table>
+      {filesFor && <Modal open title={t('pages.paper.attachments')} onClose={() => setFilesFor('')}>
+        <Attachments projectId={projectId} paperId={filesFor} archived={archived} />
+      </Modal>}
     </div>
   )
 }

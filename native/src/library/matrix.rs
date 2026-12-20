@@ -56,7 +56,7 @@ fn save(l: &Literature, p: &str, m: &Args, actor: &str) -> Result {
             return Ok(Value::Null)
         }
         let data=obj(&entry,"entry")?;
-        reject_unknown(data,&["value","source","missing","confirmed","quote","locator","page","annotationId"],"entry")?;
+        reject_unknown(data,&["value","source","missing","confirmed","quote","locator","page","annotationId","anchorId","revisionId"],"entry")?;
         let value=required_string(data,"value")?.trim().to_string();
         let missing=arg(data,"missing")?.as_bool().ok_or_else(||bad("missing 必须是布尔值"))?;
         let confirmed=arg(data,"confirmed")?.as_bool().ok_or_else(||bad("confirmed 必须是布尔值"))?;
@@ -64,20 +64,42 @@ fn save(l: &Literature, p: &str, m: &Args, actor: &str) -> Result {
         let source=required_string(data,"source")?;
         let quote=required_string(data,"quote")?.trim().to_string();
         let locator=required_string(data,"locator")?.trim().to_string();
-        match source.as_str(){
+        let anchor=optional_string(data,"anchorId")?;
+        let mark=optional_string(data,"annotationId")?;
+        let revision=match source.as_str(){
+            "annotation" if anchor.is_some()=>{
+                if mark.is_some() || !c.query_row("SELECT EXISTS(SELECT 1 FROM paper_anchors WHERE paper_id=? AND id=?)",
+                    params![id,anchor],|r|r.get::<_,bool>(0)).map_err(db)?{return Err(invalid("选区不属于该文献","anchorId"))}
+                entry["page"]=Value::Null;
+                None
+            }
             "pdf"|"annotation"=>{
                 let page=entry["page"].as_i64().filter(|n|*n>0).ok_or_else(||invalid("请填写有效页码","page"))?;
-                if source=="annotation"&&data.contains_key("annotationId"){
-                    let mark=required_id(data,"annotationId")?;
-                    if c.query_row("SELECT page_no FROM paper_annotations WHERE project_id=? AND paper_id=? AND id=?",params![p,id,mark],|r|r.get(0)).optional().map_err(db)?!=Some(page){return Err(invalid("批注不属于该论文或页码不符","annotationId"))}
+                if source=="annotation" && mark.is_some() {
+                    c.query_row("SELECT coalesce(json_extract(a.locator,'$.revisionId'),s.original_revision) FROM paper_annotations a
+                        LEFT JOIN paper_sources s ON s.paper_id=a.paper_id
+                        WHERE a.project_id=? AND a.paper_id=? AND a.id=? AND a.page_no=?",params![p,id,mark,page],|r|r.get::<_,Option<String>>(0))
+                        .optional().map_err(db)?.ok_or_else(||invalid("批注不属于该论文或页码不符","annotationId"))?
+                } else if current["source"]==source && current["page"]==page && current["annotationId"].is_null() {
+                    current["revisionId"].as_str().map(str::to_string)
+                } else {
+                    c.query_row("SELECT a.current_revision FROM paper_sources s JOIN paper_attachments a ON a.id=s.primary_id
+                         WHERE s.paper_id=? AND a.paper_id=s.paper_id AND a.kind='pdf' AND a.removed_at IS NULL",[id],|r|r.get::<_,String>(0)).optional().map_err(db)?
                 }
             }
-            "abstract"|"note"|"manual"=>entry["page"]=Value::Null,
+            "abstract"|"note"|"manual"=>{entry["page"]=Value::Null;None}
             _=>return Err(bad("未知的对比来源"))
+        };
+        let fields=entry.as_object_mut().unwrap();
+        if source!="annotation" {
+            if anchor.is_some() {return Err(invalid("请使用标注来源","anchorId"))}
+            fields.remove("annotationId");
+            fields.remove("anchorId");
         }
-        if source!="annotation"{entry.as_object_mut().unwrap().remove("annotationId");}
+        fields.remove("revisionId");
+        if let Some(r)=revision{fields.insert("revisionId".into(),json!(r));}
         entry["value"]=json!(value);entry["quote"]=json!(quote);entry["locator"]=json!(locator);
-        let ai=confirmed&&current["origin"]=="ai"&&["value","missing","source","page","quote","locator","annotationId"].iter().all(|&k|entry[k]==current[k]);
+        let ai=confirmed&&current["origin"]=="ai"&&["value","missing","source","page","quote","locator","annotationId","revisionId","anchorId"].iter().all(|&k|entry[k]==current[k]);
         activity_as(c,"entity.updated",id,"更新对比项",actor)?;
         store(c,p,id,col,entry,if ai{"ai"}else{"user"})
     })
@@ -123,7 +145,10 @@ fn get(l: &Literature, p: &str, m: &Args, review: bool) -> Result {
                 view["noteId"]=row["noteId"].clone();
                 view["sourceState"]=row["sourceState"].clone();
                 view["venue"]=json!(text(&row["metadata"],"publicationTitle"));
-            }else{view["hasPdf"]=json!(row["broken"]==false&&row["fileState"]=="ok")}
+            }else{
+                view["hasPdf"]=json!(row["filePath"].is_string()&&row["broken"]==false&&row["fileState"]=="ok");
+                if row["revisionId"].is_string(){view["revisionId"]=row["revisionId"].clone()}
+            }
             rows.push(view);
         }
         if review{return Ok(json!({"rows":rows,"columns":result["columns"],"missingIds":missing,"total":total,"offset":offset,"limit":limit}))}
@@ -137,9 +162,14 @@ fn sources(l: &Literature, p: &str, row: &Value, notes: bool) -> Result<(Vec<Val
     let mut add = |kind: &str, page: Value, s: &str, limit: usize, mark: Value| {
         let s = clean(s).chars().take(limit).collect::<String>();
         if !s.is_empty() {
-            parts.push(
-                json!({"id":parts.len()+1,"kind":kind,"page":page,"text":s,"annotationId":mark}),
-            )
+            let revision = match kind {
+                "annotation" => mark["locator"]
+                    .get("revisionId")
+                    .unwrap_or(&row["originalRevision"]),
+                "pdf" => &row["revisionId"],
+                _ => &Value::Null,
+            };
+            parts.push(json!({"id":parts.len()+1,"kind":kind,"page":page,"text":s,"annotationId":mark["id"],"revisionId":revision}))
         }
         s.chars().count()
     };
@@ -158,7 +188,7 @@ fn sources(l: &Literature, p: &str, row: &Value, notes: bool) -> Result<(Vec<Val
             mark["pageNo"].clone(),
             text(mark, "quote"),
             budget.min(1200),
-            mark["id"].clone(),
+            mark.clone(),
         );
         if budget == 0 {
             break;
@@ -292,6 +322,9 @@ fn extract(l: &Literature, p: &str, m: &Args) -> Result {
                         draft["quote"] = json!(quote);
                         draft["source"] = source["kind"].clone();
                         draft["page"] = source["page"].clone();
+                        if source["revisionId"].is_string() {
+                            draft["revisionId"] = source["revisionId"].clone();
+                        }
                         if !source["annotationId"].is_null() {
                             draft["annotationId"] = source["annotationId"].clone();
                         }
@@ -302,7 +335,10 @@ fn extract(l: &Literature, p: &str, m: &Args) -> Result {
         }
     }
     let current = l.get_paper(p, id)?;
-    if row["metadata"] != current["metadata"] || row["fileHash"] != current["fileHash"] {
+    if row["metadata"] != current["metadata"]
+        || row["fileHash"] != current["fileHash"]
+        || row["revisionId"] != current["revisionId"]
+    {
         return Err(conflict("文献已变更，请重新提取"));
     }
     l.write(p,|c|{

@@ -150,6 +150,16 @@ export const pluginValidators = {
   'plugins.uninstall': validatorOf(pluginIdSchema),
   'plugins.grants.set': validatorOf(pluginGrantsSchema),
   'plugins.rpc.call': validatorOf(pluginRpcCallSchema),
+  'plugins.activate': validatorOf(z.object({
+    pluginId,
+    kind: z.enum(['panel', 'command']),
+    id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/)
+  }).strict()),
+  'plugins.activation.set': validatorOf(z.object({
+    pluginId,
+    mode: z.enum(['developer', 'onDemand', 'workspace']),
+    confirmBackground: z.boolean().optional()
+  }).strict()),
   'plugins.commands.list': noPayload,
   'plugins.prompt.respond': validatorOf(promptRespondSchema),
   'plugins.host.context.set': validatorOf(hostContextSetSchema),

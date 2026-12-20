@@ -27,6 +27,8 @@ export async function matrixSources(
   add('abstract', null, paperMetadataOf(paper).abstractNote, 4000)
   let budget = 6000
   for (const mark of listAnnotations(ctx, projectId, paper.id)) {
+    const rev = mark.locator?.revisionId ?? paper.originalRevision
+    if (paper.revisionId && rev !== paper.revisionId) continue
     budget -= add('annotation', mark.pageNo, mark.quote, Math.min(1200, budget), mark.id)
     if (budget <= 0 || passages.length >= 40) break
   }
@@ -49,7 +51,7 @@ export async function matrixSources(
   let completePdf = false
   if (parser && paper.filePath && paper.fileState === 'ok') {
     try {
-      const copy = ctx.files.stat(paper.id)
+      const copy = ctx.files.stat(paper.id, paper.filePath)
       if (copy.size <= 64 * 1024 * 1024) {
         const bytes = await readFile(copy.absolutePath, { signal })
         const doc = await parser.parse(bytes, { maxPage: 80 })

@@ -545,10 +545,10 @@ export function createLiteratureTools(): ToolDefinition[] {
       name: 'paper_reconcile',
       title: '文献一致性诊断',
       description: '只读诊断文献副本：文件是否存在、哈希是否一致、上游状态。不自动修改。',
-      inputSchema: { paper_id: paperId },
+      inputSchema: { paper_id: paperId, project_id: projectId.optional() },
       handler: (ctx, args) => {
-        const input = z.object({ paper_id: paperId }).parse(args)
-        return ok({ report: serviceOf(ctx).reconcilePaper(input.paper_id) })
+        const input = z.object({ paper_id: paperId, project_id: projectId.optional() }).parse(args)
+        return ok({ report: serviceOf(ctx).reconcilePaper(input.paper_id, input.project_id) })
       }
     }),
 

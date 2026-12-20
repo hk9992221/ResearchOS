@@ -95,9 +95,11 @@ export default function Matrix(props: Props) {
       focus: columnId ? { paperId: row.paperId, columnId } : undefined
     }
     const target = new URLSearchParams()
-    if (pdfPage) {
+    const cell = row.cells.find(c => c.columnId === columnId)
+    if (pdfPage !== undefined && cell?.anchorId) target.set('anchor',cell.anchorId)
+    else if (pdfPage) {
       target.set('page', String(pdfPage))
-      const cell = row.cells.find(c => c.columnId === columnId)
+      if (cell?.revisionId) target.set('revision',cell.revisionId)
       if (cell?.annotationId) target.set('annotation', cell.annotationId)
       if (cell?.quote && (cell.source === 'pdf' || cell.source === 'annotation')) {
         target.set('q', cell.quote.slice(0, 4000))

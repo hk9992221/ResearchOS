@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use rusqlite::OptionalExtension;
 use serde_json::{Map, Value};
 
 use crate::contracts::{AppError, ErrorCode, WorkspaceId};
@@ -35,11 +36,10 @@ pub fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
 }
 
-/// `global`, or `project:<id>`. The project need not still exist so a plugin
-/// can clean caches of archived projects.
+/// `global`, or `project:<id>`. Project records are checked again under the DB lock.
 pub fn scope_key(project_id: Option<&Value>) -> Result<String, AppError> {
     match project_id {
-        None | Some(Value::Null) => Ok("global".to_owned()),
+        None => Ok("global".to_owned()),
         Some(Value::String(value)) if !value.is_empty() => {
             if value.len() > 128 {
                 return Err(invalid("projectId exceeds 128 characters", "projectId"));
@@ -93,13 +93,47 @@ impl PluginStorage {
     fn with_global<T>(
         &self,
         workspace: &WorkspaceId,
+        scope: &str,
+        writing: bool,
         f: impl FnOnce(&rusqlite::Connection) -> Result<T, StorageError>,
     ) -> Result<T, AppError> {
         let handle = self
             .session
             .handle(workspace, DatabaseKind::Global)
             .map_err(storage_error)?;
-        handle.with(f).map_err(storage_error)
+        // Keep the status lookup and the actual KV operation under the same
+        // connection lock, so an archive event cannot slip between the two.
+        handle
+            .with(|db| {
+                if let Some(project) = scope.strip_prefix("project:") {
+                    let status = db
+                        .query_row("SELECT status FROM projects WHERE id=?", [project], |row| {
+                            row.get::<_, String>(0)
+                        })
+                        .optional()
+                        .map_err(sql_error)?;
+                    match status.as_deref() {
+                        None => return Ok(Err(AppError::new(ErrorCode::NotFound, "项目不存在"))),
+                        Some("archived") if writing => {
+                            return Ok(Err(AppError::new(
+                                ErrorCode::ArchivedReadOnly,
+                                "项目已归档，只能查看",
+                            )))
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(f(db).map_err(storage_error))
+            })
+            .map_err(storage_error)?
+    }
+
+    pub(super) fn require_writable_project(
+        &self,
+        workspace: &WorkspaceId,
+        project: &str,
+    ) -> Result<(), AppError> {
+        self.with_global(workspace, &format!("project:{project}"), true, |_| Ok(()))
     }
 
     pub fn get(
@@ -110,7 +144,7 @@ impl PluginStorage {
     ) -> Result<Value, AppError> {
         let key = required_key(params)?;
         let scope = scope_key(params.get("projectId"))?;
-        let row = self.with_global(workspace, |conn| {
+        let row = self.with_global(workspace, &scope, false, |conn| {
             let mut statement = conn
                 .prepare(
                     "SELECT value_json, updated_at FROM plugin_kv \
@@ -171,7 +205,7 @@ impl PluginStorage {
             ));
         }
         let updated_at = format_timestamp(now_ms());
-        let (stored_bytes, stored_at) = self.with_global(workspace, |conn| {
+        let (stored_bytes, stored_at) = self.with_global(workspace, &scope, true, |conn| {
             let tx = conn.unchecked_transaction().map_err(sql_error)?;
             let existing: Option<i64> = {
                 let mut statement = tx
@@ -235,7 +269,7 @@ impl PluginStorage {
     ) -> Result<Value, AppError> {
         let key = required_key(params)?;
         let scope = scope_key(params.get("projectId"))?;
-        let deleted = self.with_global(workspace, |conn| {
+        let deleted = self.with_global(workspace, &scope, true, |conn| {
             conn.execute(
                 "DELETE FROM plugin_kv WHERE plugin_id = ?1 AND scope_key = ?2 AND key = ?3",
                 rusqlite::params![plugin_id, scope, key],
@@ -284,7 +318,7 @@ impl PluginStorage {
             Some(Value::String(value)) => Some(value.clone()),
             Some(_) => return Err(invalid("prefix must be a string", "prefix")),
         };
-        let rows = self.with_global(workspace, |conn| {
+        let rows = self.with_global(workspace, &scope, false, |conn| {
             let mut conditions = vec!["plugin_id = ?1", "scope_key = ?2"];
             let mut values: Vec<rusqlite::types::Value> = vec![
                 rusqlite::types::Value::Text(plugin_id.to_owned()),
@@ -352,7 +386,7 @@ impl PluginStorage {
         params: &Map<String, Value>,
     ) -> Result<Value, AppError> {
         let scope = scope_key(params.get("projectId"))?;
-        let deleted = self.with_global(workspace, |conn| {
+        let deleted = self.with_global(workspace, &scope, true, |conn| {
             conn.execute(
                 "DELETE FROM plugin_kv WHERE plugin_id = ?1 AND scope_key = ?2",
                 rusqlite::params![plugin_id, scope],

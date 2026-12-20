@@ -30,6 +30,10 @@ export interface RosTarget {
   /** Page hint from a query or fragment on a paper reference. */
   readonly page: number | null
   readonly annotation?: string
+  readonly document?: string
+  readonly translation?: string
+  readonly revision?: string
+  readonly anchor?: string
   readonly query?: string
   readonly offset?: number
   readonly block?: string

@@ -31,7 +31,12 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
   const t = useT()
   const client = useQueryClient()
   const viewerRef = useRef<HTMLElement>(null)
-  const progressKey = 'researchos.lecture.page:' + JSON.stringify([root, projectId, noteId, paperId])
+  const paper = useQuery({ queryKey: queryKeys.literature.paper(projectId, paperId), queryFn: () => paperApi.get(projectId, paperId) })
+  const revision = paper.data?.revisionId
+  const belongs = (item: PaperAnnotation) => item.locator?.revisionId ? item.locator.revisionId === revision :
+    item.locator?.fileHash ? item.locator.fileHash === paper.data?.fileHash : !revision || revision === paper.data?.originalRevision
+  const progressKey = 'researchos.lecture.page:' + JSON.stringify([root, projectId, noteId, paperId,
+    ...(revision && revision !== paper.data?.originalRevision ? [revision] : [])])
   const [page, setPage] = useState(() => initialPage ?? Math.max(1, Number(readStorage(progressKey)) || 1))
   const [pageCount, setPageCount] = useState(0)
   const [search, setSearch] = useState<PageSearch | null>(null)
@@ -42,7 +47,6 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saved = useRef<{ selection: PdfSelection; annotation: PaperAnnotation } | null>(null)
-  const paper = useQuery({ queryKey: queryKeys.literature.paper(projectId, paperId), queryFn: () => paperApi.get(projectId, paperId) })
   const annotations = useQuery({ queryKey: ['literature', projectId, 'annotations', paperId], queryFn: () => paperApi.annotations(projectId, paperId) })
 
   const onPageCount = useCallback((count: number) => {
@@ -56,6 +60,15 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
     window.getSelection()?.removeAllRanges()
   }, [])
   const closeSearch = useCallback(() => { setSearch(null); viewerRef.current?.focus() }, [])
+  const currentKey = useRef(progressKey)
+  useEffect(() => {
+    if (currentKey.current === progressKey) return
+    currentKey.current = progressKey
+    saved.current = null
+    setSelection(null)
+    setSearch(null)
+    setPage(initialPage ?? Math.max(1, Number(readStorage(progressKey)) || 1))
+  }, [progressKey,initialPage])
   useEffect(() => { if (pageCount > 0) writeStorage(progressKey, String(page)) }, [progressKey, page, pageCount])
   useEffect(() => { if (!visible) setSearch(null) }, [visible])
 
@@ -67,10 +80,10 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
       let annotationId: string | undefined
       if (highlight) {
         if (saved.current?.selection !== selection) {
-          const existing = annotations.data?.find(item => item.pageNo === selection.pageNo && item.quote === selection.quote &&
+          const existing = annotations.data?.find(item => belongs(item) && item.pageNo === selection.pageNo && item.quote === selection.quote &&
             JSON.stringify(item.rects) === JSON.stringify(selection.rects))
           const annotation = existing ?? await paperApi.createAnnotation(projectId, paperId, {
-            ...selection, noteId
+            ...selection, noteId, ...(revision ? { locator:{revisionId:revision} } : {})
           })
           saved.current = { annotation, selection }
           await client.invalidateQueries({ queryKey: ['literature', projectId, 'annotations', paperId] })
@@ -78,6 +91,7 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
         annotationId = saved.current.annotation.id
       }
       const target = new URLSearchParams({ page: String(selection.pageNo), q: selection.quote })
+      if (revision) target.set('revision',revision)
       if (annotationId) target.set('annotation', annotationId)
       const href = 'ros://paper/' + paperId + '#' + target.toString()
       const text = '\n\n' + selection.quote.split(/\r?\n/u).map(line => '> ' + line).join('\n') +
@@ -121,8 +135,8 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
     </div>
     {error && <Banner tone="danger">{error}</Banner>}
     <Suspense fallback={<Skeleton rows={5} />}>
-      <PdfCanvas {...documentSearch} key={version} fileHash={paper.data.fileHash} url={rosAssetUrl(paper.data.filePath)} pageNo={page}
-        zoom={zoom} fit={fit} annotations={annotations.data?.filter(item => item.pageNo === page) ?? emptyAnnotations}
+      <PdfCanvas {...documentSearch} key={version} fileHash={paper.data.fileHash} url={rosAssetUrl(paper.data.filePath,projectId,paperId,revision)} pageNo={page}
+        zoom={zoom} fit={fit} annotations={annotations.data?.filter(item => belongs(item) && item.pageNo === page) ?? emptyAnnotations}
         focusAnnotation={null} search={search} onSearchChange={setSearch} onPageCount={onPageCount} onScale={setScale}
         onSelection={setSelection} onError={setError} onRendering={onRendering} />
     </Suspense>

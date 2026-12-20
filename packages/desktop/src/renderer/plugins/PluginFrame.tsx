@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { PluginEvent, PluginFrameTheme, PluginHostEvent } from '@researchos/shared'
 
+import { usePanelActivation } from './usePanelActivation'
 import { FramePanel } from './FramePanel'
 import styles from './PluginFrame.module.css'
 import { createPluginFrameBridge, pluginFrameUrl, type PluginFrameBridge } from './bridge'
@@ -9,6 +10,7 @@ import { createPluginFrameBridge, pluginFrameUrl, type PluginFrameBridge } from 
 export interface PluginFrameProps {
   readonly pluginId: string
   readonly entry: string
+  readonly panelId?: string
   readonly title?: string
   readonly locale?: string
   readonly theme?: PluginFrameTheme
@@ -24,7 +26,12 @@ export interface PluginFrameProps {
  * with `allow-scripts` only; it cannot read the host DOM, cookies, Node or
  * `window.researchos`. The host renders the frame and owns the bridge.
  */
-export function PluginFrame({
+export function PluginFrame(props: PluginFrameProps): JSX.Element {
+  return <MountedFrame key={JSON.stringify([props.pluginId, props.panelId, props.entry])} {...props} />
+}
+
+function MountedFrame({
+  panelId,
   pluginId,
   entry,
   title,
@@ -43,15 +50,14 @@ export function PluginFrame({
   eventsRef.current = events
   const deliveredRef = useRef(new WeakSet<object>())
   const [height, setHeight] = useState(initialHeight)
-  const [failed, setFailed] = useState(false)
+  const { ready, fallback, opened, handleError } = usePanelActivation(pluginId, panelId, onError)
 
-  const handleError = useCallback(
-    (error: unknown) => {
-      setFailed(true)
-      onError?.(error)
-    },
-    [onError]
-  )
+  useEffect(() => {
+    if (ready) return
+    bridgeRef.current?.dispose()
+    bridgeRef.current = null
+    deliveredRef.current = new WeakSet()
+  }, [ready])
 
   // Exactly one bridge per mounted frame; requests use the latest invoke while
   // the channel stays attached across ordinary re-renders.
@@ -72,6 +78,9 @@ export function PluginFrame({
     bridgeRef.current = bridge
     try {
       bridge.attach(frame)
+      if (panelId !== undefined) {
+        performance.measure?.(`plugin:${pluginId}:${panelId}:open`, { start: opened.current })
+      }
       // The bridge only exists after load; replay the context/files events
       // that were queued while the iframe was booting.
       const delivered = deliveredRef.current
@@ -83,7 +92,7 @@ export function PluginFrame({
     } catch (error) {
       handleError(error)
     }
-  }, [pluginId, locale, theme, handleError])
+  }, [pluginId, panelId, locale, theme, handleError, opened])
 
   useEffect(
     () => () => {
@@ -107,8 +116,8 @@ export function PluginFrame({
   return (
     <div className={styles.frameHost} data-plugin={pluginId}>
       <FramePanel key={`${pluginId}:${entry}`} title={title ?? pluginId}>
-        {failed && <p className={styles.error}>This plugin panel could not start.</p>}
-        <iframe
+        {fallback}
+        {ready && <iframe
           ref={frameRef}
           className={styles.frame}
           title={title ?? `Plugin ${pluginId}`}
@@ -117,7 +126,7 @@ export function PluginFrame({
           referrerPolicy="no-referrer"
           height={height}
           onLoad={handleLoad}
-        />
+        />}
       </FramePanel>
     </div>
   )

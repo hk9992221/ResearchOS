@@ -59,6 +59,8 @@ export interface Paper {
   zoteroKey: string
   attachmentKey: string | null
   metadata: JsonObject
+  revisionId?: string
+  originalRevision?: string | null
   filePath: string | null
   fileHash: string | null
   fileSize: number | null

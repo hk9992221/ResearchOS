@@ -29,6 +29,11 @@ export interface Rect {
 
 /** Chunk/annotation locator used by search hits and evidence provenance. */
 export interface Locator {
+  revisionId?: string
+  anchorId?: string
+  documentId?: string
+  translationId?: string
+  blockId?: string
   pageNo?: number
   blockNo?: number
   charStart?: number

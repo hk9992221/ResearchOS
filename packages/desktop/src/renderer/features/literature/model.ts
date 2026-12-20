@@ -94,7 +94,13 @@ export function formatSavedAt(value: string): string {
 
 /** fileUrl turns an absolute workspace path into something pdf.js can fetch. */
 /** Workspace-relative path as a fetchable ros-asset:// URL (sandbox-safe). */
-export function rosAssetUrl(path: string): string {
+export function rosAssetUrl(path: string, projectId?: string, paperId?: string, revision?: string): string {
+  if (projectId && paperId && !revision && path.replace(/\\/gu, '/').endsWith('library/papers/' + paperId + '/source.pdf')) {
+    revision = paperId
+  }
+  if (projectId && paperId && revision) {
+    return 'ros-asset://workspace/reader/' + [projectId,paperId,revision].map(encodeURIComponent).join('/') + '.pdf'
+  }
   const normalized = path.replace(/\\/gu, '/')
   let relative = normalized
   const marker = ['/library/', '/projects/']

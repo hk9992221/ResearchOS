@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync } fr
 import * as path from 'node:path'
 
 import type {
+  PluginActivationMode,
   PluginCommandView,
   PluginContributions,
   PluginInfo,
@@ -16,11 +17,13 @@ import { ConfirmService } from '../../confirm'
 import { AppErrorCode, appError } from '../../errors'
 import type { Logger } from '../../logger'
 import type { Paths } from '../../paths'
+import { SettingsStore } from '../../settings'
+import { activationKey, activationPolicy, matchesEntry } from './activation'
 import type { GlobalHandle } from '../../workspace/handle'
 import { PluginCommandRegistry } from './commands'
 import type { DeclarativeImportResult, PluginRuleSink, PluginSkillSink } from './declarative'
 import { importDeclarative } from './declarative'
-import { invalidManifest, pluginConflict, permissionDenied } from './errors'
+import { invalidManifest, pluginConflict } from './errors'
 import {
   MANIFEST_FILE,
   MAX_MAIN_BYTES,
@@ -96,6 +99,8 @@ export interface PluginServiceOptions {
   audit?: (entry: PluginAuditEntry) => void
   /** Renderer notification (`plugins.changed`); never throws into the service. */
   onChange?: (info?: PluginInfo) => void
+  onRuntimeChange?: (pluginId: string, manifest?: Pick<PluginManifest, 'main' | 'renderer'>) => void
+  onActivation?: (pluginId: string, trigger: string, elapsedMs: number, running: number) => void
   /** Host capabilities; desktop supplies the native halves. */
   files?: PluginFilesService
   blobs?: PluginBlobStore
@@ -141,6 +146,11 @@ export class PluginService {
   private readonly clock: Clock
   private readonly logger: Logger | undefined
   private readonly confirm: ConfirmService
+  private readonly settings: SettingsStore
+  private readonly registered = new Map<string, LoadedPlugin>()
+  private readonly active = new Set<string>()
+  private readonly starting = new Map<string, Promise<void>>()
+  private closed = false
   private readonly commands = new PluginCommandRegistry()
   private readonly rpc: PluginRpcRouter
   private readonly declarative = new Map<string, DeclarativeImportResult>()
@@ -155,6 +165,7 @@ export class PluginService {
     this.store = new PluginStore(options.workspace.global)
     this.runtime = options.runtime
     this.clock = options.clock ?? new SystemClock()
+    this.settings = new SettingsStore(this.workspace.global.db, 'workspace', this.clock)
     this.logger = options.logger
     this.confirm = options.confirm ?? new ConfirmService({ clock: this.clock })
     this.files =
@@ -164,6 +175,15 @@ export class PluginService {
     this.prompts = options.prompts ?? new PluginPromptBroker()
     this.rpc = new PluginRpcRouter({
       store: this.store,
+      projectWritable: projectId => {
+        const status = this.workspace.global.db.prepare('SELECT status FROM projects WHERE id=?').pluck().get(projectId)
+        // A hostless storage service may manage cache keys left by deleted projects.
+        return status === 'active' || (status === undefined && !options.host?.context)
+      },
+      backgroundApproved: id => {
+        const loaded = this.registered.get(id)
+        return !!loaded && this.policy(loaded).backgroundApproved
+      },
       paths: options.workspace.paths,
       storage: new PluginStorageStore(options.workspace.global, this.clock),
       files: this.files,
@@ -199,17 +219,21 @@ export class PluginService {
   }
 
   list(): PluginInfo[] {
-    return this.store.list().map(toPluginInfo)
+    return this.store.list().map(record => this.info(record))
   }
 
   runningIds(): string[] {
-    return this.store.list()
-      .filter((record) => record.enabled && this.runtime.isRunning(record.id))
-      .map((record) => record.id)
+    return [...this.active].filter(id => this.runtime.isRunning(id))
+  }
+
+  /** Reopen a previously running child during workspace migration, without replaying its command. */
+  async resume(pluginId: string): Promise<void> {
+    const loaded = this.registered.get(pluginId)
+    if (loaded) await this.start(loaded, 'resume')
   }
 
   get(pluginId: string): PluginInfo {
-    return toPluginInfo(this.store.require(pluginId))
+    return this.info(this.store.require(pluginId))
   }
 
   /** Host services, exposed for IPC bridges and tests. */
@@ -282,7 +306,7 @@ export class PluginService {
         )
       }
       this.emitChanged()
-      return toPluginInfo(this.store.require(record.id))
+      return this.get(record.id)
     } finally {
       rmSync(temporary, { recursive: true, force: true })
       if (staged !== null) rmSync(staged, { recursive: true, force: true })
@@ -309,13 +333,12 @@ export class PluginService {
 
   async enable(pluginId: string, options: EnableOptions = {}): Promise<PluginInfo> {
     const record = this.store.require(pluginId)
-    if (record.enabled && this.runtime.isRunning(pluginId)) return toPluginInfo(record)
+    if (this.closed) throw appError(AppErrorCode.NotWorkspace, 'plugin workspace is closed')
+    if (record.enabled && this.registered.has(pluginId)) {
+      await this.starting.get(pluginId)
+      return this.get(pluginId)
+    }
     const loaded = this.loadInstalled(record)
-    const dir = this.pluginDir(pluginId)
-    // Rows installed before the plugin-host release have no renderer column value; refresh it
-    // from the manifest on the next enable so custom panels appear.
-    const renderer = loaded.manifest.renderer ?? null
-    if (record.renderer !== renderer) this.store.setRenderer(pluginId, renderer, this.clock.now())
 
     let granted = record.granted
     if (options.permissions !== undefined) {
@@ -345,64 +368,96 @@ export class PluginService {
     }
 
     this.store.setGrants(pluginId, granted, networkDomains, this.clock.now())
-    // Mark enabled before starting: the plugin's main.js may call the host API
-    // immediately, and those calls must not see a half-enabled plugin.
     this.store.setEnabled(pluginId, true, this.clock.now())
     try {
-      await this.runtime.start({
-        pluginId,
-        pluginDir: dir,
-        mainPath: this.requireEntry(dir, loaded.manifest.main),
-        rendererPath:
-          loaded.manifest.renderer === undefined ? null : this.requireEntry(dir, loaded.manifest.renderer),
-        version: loaded.manifest.version,
-        permissions: loaded.manifest.permissions,
-        networkDomains
-      })
+      this.register(loaded, granted)
+      if (this.policy(loaded).workspace) await this.start(loaded, 'onWorkspaceOpen')
     } catch (error) {
-      // A failed start leaves nothing half-enabled, and the grant set that was
-      // just approved is rolled back so a retry asks again.
-      this.store.setGrants(pluginId, record.granted, record.networkDomains, this.clock.now())
-      this.store.setRuntimeState(pluginId, { lastError: messageOf(error) }, this.clock.now())
-      this.store.setEnabled(pluginId, false, this.clock.now(), messageOf(error))
-      this.emitChanged()
+      // Roll back grants only on a failed initial enable. Late failures stay retryable.
+      if (!this.closed && this.store.require(pluginId).enabled) {
+        this.unregister(pluginId)
+        this.store.setGrants(pluginId, record.granted, record.networkDomains, this.clock.now())
+        this.store.setEnabled(pluginId, false, this.clock.now(), messageOf(error))
+        this.emitChanged()
+      }
       throw error
     }
-
-    this.commands.register(pluginId, loaded.contributions, loaded.manifest.permissions, granted)
-    const declarative = importDeclarative(dir, pluginId, {
-      skills: this.options.skills,
-      rules: this.options.rules
-    })
-    this.declarative.set(pluginId, declarative)
-    const warnings = [...declarative.warnings]
-    this.store.setRuntimeState(
-      pluginId,
-      { warnings, lastError: null, contributions: loaded.contributions },
-      this.clock.now()
-    )
-    this.store.setEnabled(pluginId, true, this.clock.now())
     this.emitChanged()
-    return toPluginInfo(this.store.require(pluginId))
+    return this.get(pluginId)
+  }
+
+  /** Restore declarations before launching any scripts. One bad install cannot block the workspace. */
+  async openWorkspace(): Promise<void> {
+    if (this.closed) return
+    const eager: LoadedPlugin[] = []
+    for (const record of this.store.list()) {
+      if (!record.enabled || this.registered.has(record.id)) continue
+      try {
+        const loaded = this.loadInstalled(record)
+        this.register(loaded, record.granted)
+        if (this.policy(loaded).workspace) eager.push(loaded)
+      } catch (error) {
+        this.unregister(record.id)
+        this.store.setEnabled(record.id, false, this.clock.now(), messageOf(error))
+        this.emitChanged()
+      }
+    }
+    await Promise.allSettled(eager.map(loaded => this.start(loaded, 'onWorkspaceOpen')))
+  }
+
+  async setActivation(pluginId: string, mode: PluginActivationMode, confirmBackground = false): Promise<PluginInfo> {
+    const record = this.store.require(pluginId)
+    const loaded = this.registered.get(pluginId) ?? this.loadInstalled(record)
+    const events = loaded.manifest.activationEvents
+    const needsApproval = mode === 'workspace' || (mode === 'developer' &&
+      (events === undefined || events.some(event => event === 'onWorkspaceOpen' || event.startsWith('onEvent:'))))
+    if (needsApproval && !confirmBackground) {
+      throw appError(AppErrorCode.UserConfirmationRequired, 'background activation requires confirmation', { pluginId })
+    }
+    this.settings.set(activationKey(pluginId), mode === 'developer' && confirmBackground ? 'approved' : mode)
+    try {
+      if (record.enabled) {
+        await this.stop(pluginId, 'activation changed')
+        if (this.policy(loaded).workspace) await this.start(loaded, 'onWorkspaceOpen')
+      }
+    } finally {
+      this.emitChanged()
+    }
+    return this.get(pluginId)
+  }
+
+  async activate(pluginId: string, kind: 'panel' | 'command', id: string): Promise<{ activated: boolean }> {
+    const loaded = this.registered.get(pluginId)
+    if (!loaded || this.closed) throw appError(AppErrorCode.Forbidden, 'plugin is not enabled', { pluginId })
+    const record = this.store.require(pluginId)
+    const { contributions, manifest } = loaded
+    const panel = contributions.sidebar?.find(item => item.id === id) ??
+      contributions.inspector?.find(item => item.id === id)
+    const available = kind === 'command'
+      ? this.commands.forPlugin(pluginId).some(item => item.id === id)
+      : panel !== undefined && scopesSatisfied(panel.permissions ?? [], record.granted)
+    if (!record.enabled || !available ||
+        (!this.runtime.isRunning(pluginId) &&
+        !matchesEntry(manifest.activationEvents, this.policy(loaded).mode, kind, id))) {
+      throw appError(AppErrorCode.Forbidden, 'plugin entry is unavailable', { pluginId, kind, id })
+    }
+    await this.start(loaded, `${kind}:${id}`)
+    if (kind === 'command') {
+      if (!this.commands.forPlugin(pluginId).some(item => item.id === id) ||
+          !this.runtime.emitEvent?.(pluginId, { type: 'plugin.command', payload: { commandId: id } })) {
+        throw appError(AppErrorCode.ExternalUnavailable, 'plugin command could not be delivered', { pluginId, id })
+      }
+    }
+    return { activated: true }
   }
 
   async disable(pluginId: string, reason?: string): Promise<PluginInfo> {
-    const record = this.store.require(pluginId)
-    this.releaseHostResources(pluginId)
-    try {
-      await this.runtime.stop(pluginId, reason)
-    } catch (error) {
-      this.logger?.warn('plugin runtime stop failed', { pluginId, error: messageOf(error) })
-    }
-    this.commands.unregister(pluginId)
-    const declarative = this.declarative.get(pluginId)
-    if (declarative !== undefined) {
-      declarative.dispose()
-      this.declarative.delete(pluginId)
-    }
+    this.store.require(pluginId)
     this.store.setEnabled(pluginId, false, this.clock.now(), reason ?? null)
+    this.unregister(pluginId)
+    await this.stop(pluginId, reason)
     this.emitChanged()
-    return toPluginInfo(this.store.require(pluginId))
+    return this.get(pluginId)
   }
 
   /**
@@ -423,6 +478,7 @@ export class PluginService {
     const backup = path.join(stagingRoot, `${pluginId}.backup-${randomSuffix()}`)
     let movedOld = false
     let movedNew = false
+    let restoreActivation: (() => void) | undefined
     const wasEnabled = previous.enabled
     try {
       materializePluginSource(sourcePath, temporary)
@@ -455,6 +511,7 @@ export class PluginService {
         warnings: [],
         lastError: null
       }
+      restoreActivation = this.preserveActivation(previous, loaded.manifest)
       this.store.replaceSnapshot(next, this.clock.now())
       const granted =
         options.permissions === undefined
@@ -480,19 +537,14 @@ export class PluginService {
       )
       rmSync(backup, { recursive: true, force: true })
       this.emitChanged()
-      return toPluginInfo(this.store.require(pluginId))
+      return this.info(this.store.require(pluginId))
     } catch (error) {
       try {
-        await this.runtime.stop(pluginId, 'update-rollback').catch(() => undefined)
+        await this.stop(pluginId, 'update-rollback')
       } catch {
         // The rollback must continue even when the new runtime refuses to stop.
       }
-      this.commands.unregister(pluginId)
-      const declarative = this.declarative.get(pluginId)
-      if (declarative !== undefined) {
-        declarative.dispose()
-        this.declarative.delete(pluginId)
-      }
+      this.unregister(pluginId)
       if (movedNew) rmSync(destination, { recursive: true, force: true })
       if (movedOld) {
         try {
@@ -504,6 +556,7 @@ export class PluginService {
           })
         }
       }
+      restoreActivation?.()
       this.store.replaceSnapshot(previous, this.clock.now())
       this.store.setGrants(pluginId, previous.granted, previous.networkDomains, this.clock.now())
       this.store.setEnabled(pluginId, false, this.clock.now(), messageOf(error))
@@ -534,6 +587,7 @@ export class PluginService {
     const dir = this.pluginDir(pluginId)
     rmSync(dir, { recursive: true, force: true })
     this.store.delete(pluginId)
+    this.settings.delete(activationKey(pluginId))
     this.commands.unregister(pluginId)
     this.logger?.info('plugin uninstalled', { pluginId, version: record.version })
     this.emitChanged()
@@ -561,6 +615,9 @@ export class PluginService {
       this.consumeWriteConfirmation(pluginId, newWrites, confirmationToken, confirmWriteScopes)
     }
     this.store.setGrants(pluginId, granted, domains, this.clock.now())
+    if (record.granted.includes('files.watch') && !granted.includes('files.watch')) {
+      this.options.watch?.stopAll(pluginId)
+    }
     if (record.enabled) {
       const blocked = this.commands.reconcile(pluginId, granted)
       if (blocked.length > 0) {
@@ -574,7 +631,7 @@ export class PluginService {
       )
     }
     this.emitChanged()
-    return toPluginInfo(this.store.require(pluginId))
+    return this.info(this.store.require(pluginId))
   }
 
   /** Toggles background updates for one plugin; remote sources only. */
@@ -582,7 +639,7 @@ export class PluginService {
     this.store.require(pluginId)
     this.store.setAutoUpdate(pluginId, enabled, this.clock.now())
     this.emitChanged()
-    return toPluginInfo(this.store.require(pluginId))
+    return this.info(this.store.require(pluginId))
   }
 
   /**
@@ -615,6 +672,7 @@ export class PluginService {
   async reload(pluginId: string): Promise<PluginInfo> {
     const previous = this.store.require(pluginId)
     const wasEnabled = previous.enabled
+    const wasRunning = this.runtime.isRunning(pluginId)
     try {
       const loaded = this.loadInstalled(previous)
       if (wasEnabled) await this.disable(pluginId, 'reload')
@@ -626,63 +684,190 @@ export class PluginService {
         networkDomains: previous.networkDomains,
         enabled: false
       }
+      this.preserveActivation(previous, loaded.manifest)
       this.store.replaceSnapshot(next, this.clock.now())
       if (wasEnabled) {
         await this.enable(pluginId, {
           permissions: previous.granted,
           networkDomains: previous.networkDomains
         })
+        if (wasRunning) await this.resume(pluginId)
       } else {
         this.emitChanged()
       }
-      return toPluginInfo(this.store.require(pluginId))
+      return this.info(this.store.require(pluginId))
     } catch (error) {
-      await this.runtime.stop(pluginId, 'reload-error').catch(() => undefined)
-      this.commands.unregister(pluginId)
-      const declarative = this.declarative.get(pluginId)
-      if (declarative !== undefined) {
-        declarative.dispose()
-        this.declarative.delete(pluginId)
-      }
+      this.unregister(pluginId)
+      await this.stop(pluginId, 'reload-error')
       this.store.setEnabled(pluginId, false, this.clock.now(), messageOf(error))
       this.emitChanged()
       throw error
     }
   }
 
-  /** Pushes one host event to every enabled plugin. */
-  broadcastEvent(event: { type: string; payload?: unknown }): void {
-    for (const record of this.store.list()) {
-      if (!record.enabled) continue
-      try {
-        this.runtime.emitEvent?.(record.id, event)
-      } catch {
-        // One dead child must not stop the broadcast.
+  /** Only an explicitly approved matching event can wake a dormant listener. */
+  async broadcastEvent(event: { type: string; payload?: unknown }): Promise<void> {
+    await Promise.allSettled([...this.registered].map(async ([id, loaded]) => {
+      if (!this.runtime.isRunning(id)) {
+        const pending = this.starting.get(id)
+        if (pending) await pending
+        else {
+          if (!loaded.manifest.activationEvents?.includes(`onEvent:${event.type}`) ||
+              !this.policy(loaded).backgroundApproved) return
+          await this.start(loaded, `onEvent:${event.type}`)
+        }
       }
-    }
+      if (this.registered.get(id) === loaded) this.runtime.emitEvent?.(id, event)
+    }))
   }
 
-  /** Runs one permission-checked RPC call for the runtime host. */
-  call(pluginId: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+  /** Calls from the child must not await its own startup. */
+  async call(pluginId: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+    if (this.closed) throw appError(AppErrorCode.NotWorkspace, 'plugin workspace is closed')
     return this.rpc.call(pluginId, method, params, timeoutMs)
   }
 
-  /** App shutdown: stop every running plugin without touching the registry. */
+  /** Drop registrations synchronously, before the workspace closes its database. */
   async shutdown(): Promise<void> {
-    for (const record of this.store.list()) {
-      if (!record.enabled) continue
-      this.releaseHostResources(record.id)
-      await this.runtime.stop(record.id, 'shutdown').catch(() => undefined)
-      this.commands.unregister(record.id)
-      const declarative = this.declarative.get(record.id)
-      if (declarative !== undefined) {
-        declarative.dispose()
-        this.declarative.delete(record.id)
-      }
+    this.closed = true
+    await Promise.all([...this.registered.keys()].map(pluginId => {
+      this.unregister(pluginId)
+      return this.stop(pluginId, 'shutdown')
+    }))
+  }
+
+  private policy({ manifest }: LoadedPlugin) {
+    return activationPolicy(this.settings, manifest.id, manifest.activationEvents)
+  }
+
+  private info(record: PluginRecord): PluginInfo {
+    const activationEvents = record.contributions.activationEvents
+    const policy = activationPolicy(this.settings, record.id, activationEvents)
+    return {
+      ...toPluginInfo(record),
+      ...(activationEvents === undefined ? {} : { activationEvents }),
+      activationMode: policy.mode,
+      backgroundApproved: policy.backgroundApproved
     }
   }
 
-  /* --------------------------------------------------------------- internals */
+  /** Dropping the opt-in field on upgrade must never imply permission to start in the background. */
+  private preserveActivation(previous: PluginRecord, manifest: PluginManifest): (() => void) | undefined {
+    const events = previous.contributions.activationEvents
+    if (events === undefined || manifest.activationEvents !== undefined) return
+    const policy = activationPolicy(this.settings, previous.id, events)
+    if (policy.mode !== 'developer' || policy.backgroundApproved) return
+    const key = activationKey(previous.id)
+    const value = this.settings.get(key)
+    this.settings.set(key, 'onDemand')
+    return () => {
+      if (value === undefined) this.settings.delete(key)
+      else this.settings.set(key, value)
+    }
+  }
+
+  private register(loaded: LoadedPlugin, granted: PluginPermission[]): void {
+    const { manifest, contributions } = loaded
+    const id = manifest.id
+    this.commands.register(id, contributions, manifest.permissions, granted)
+    const declarative = importDeclarative(this.pluginDir(id), id, {
+      skills: this.options.skills,
+      rules: this.options.rules
+    })
+    this.declarative.set(id, declarative)
+    const snapshot = { ...contributions, activationEvents: manifest.activationEvents }
+    const current = this.store.require(id)
+    this.preserveActivation(current, manifest)
+    const renderer = manifest.renderer ?? null
+    if (current.renderer !== renderer) this.store.setRenderer(id, renderer, this.clock.now())
+    if (JSON.stringify(current.contributions) !== JSON.stringify(snapshot) ||
+        JSON.stringify(current.warnings) !== JSON.stringify(declarative.warnings)) {
+      this.store.setRuntimeState(id, { warnings: declarative.warnings, contributions: snapshot }, this.clock.now())
+    }
+    this.registered.set(id, loaded)
+  }
+
+  private unregister(pluginId: string): void {
+    this.registered.delete(pluginId)
+    this.commands.unregister(pluginId)
+    this.declarative.get(pluginId)?.dispose()
+    this.declarative.delete(pluginId)
+  }
+
+  private start(loaded: LoadedPlugin, trigger: string): Promise<void> {
+    const { manifest } = loaded
+    const pluginId = manifest.id
+    if (this.closed || this.registered.get(pluginId) !== loaded) {
+      return Promise.reject(appError(AppErrorCode.Forbidden, 'plugin is not enabled', { pluginId }))
+    }
+    const pending = this.starting.get(pluginId)
+    if (pending) return pending
+    if (this.runtime.isRunning(pluginId)) return Promise.resolve()
+    const began = performance.now()
+    const attempt: Promise<void> = Promise.resolve().then(async () => {
+      const cancelled = () => this.starting.get(pluginId) !== attempt || this.closed
+      if (cancelled()) throw appError(AppErrorCode.Forbidden, 'activation cancelled', { pluginId })
+      const dir = this.pluginDir(pluginId)
+      const record = this.store.require(pluginId)
+      await this.runtime.start({
+        pluginId,
+        pluginDir: dir,
+        mainPath: this.requireEntry(dir, manifest.main),
+        rendererPath: manifest.renderer === undefined ? null : this.requireEntry(dir, manifest.renderer),
+        version: manifest.version,
+        permissions: record.granted,
+        networkDomains: record.networkDomains
+      })
+      if (cancelled()) {
+        await this.runtime.stop(pluginId, 'activation cancelled')
+        throw appError(AppErrorCode.Forbidden, 'activation cancelled', { pluginId })
+      }
+      if (record.lastError !== null) {
+        this.store.setRuntimeState(pluginId, { lastError: null }, this.clock.now())
+        this.emitChanged()
+      }
+      this.active.add(pluginId)
+      const elapsedMs = performance.now() - began
+      this.notifyRuntime(pluginId, manifest)
+      try {
+        this.options.onActivation?.(pluginId, trigger, elapsedMs, this.active.size)
+      } catch (error) {
+        this.logger?.warn('plugin activation reporting failed', { pluginId, error: messageOf(error) })
+      }
+    }).catch(error => {
+      if (!this.closed && this.starting.get(pluginId) === attempt) {
+        this.releaseHostResources(pluginId)
+        this.store.setRuntimeState(pluginId, { lastError: messageOf(error) }, this.clock.now())
+        this.emitChanged()
+      }
+      throw error
+    }).finally(() => {
+      if (this.starting.get(pluginId) === attempt) this.starting.delete(pluginId)
+    })
+    this.starting.set(pluginId, attempt)
+    return attempt
+  }
+
+  private notifyRuntime(pluginId: string, manifest?: PluginManifest): void {
+    try {
+      this.options.onRuntimeChange?.(pluginId, manifest)
+    } catch (error) {
+      this.logger?.warn('plugin runtime listener failed', { pluginId, error: messageOf(error) })
+    }
+  }
+
+  private async stop(pluginId: string, reason?: string): Promise<void> {
+    const pending = this.starting.get(pluginId)
+    this.starting.delete(pluginId)
+    if (this.active.delete(pluginId)) this.notifyRuntime(pluginId)
+    this.releaseHostResources(pluginId)
+    try {
+      await this.runtime.stop(pluginId, reason)
+    } catch (error) {
+      this.logger?.warn('plugin runtime stop failed', { pluginId, error: messageOf(error) })
+    }
+    await pending?.catch(() => undefined)
+  }
 
   /** Watches and pending dialogs die with the plugin. */
   private releaseHostResources(pluginId: string): void {

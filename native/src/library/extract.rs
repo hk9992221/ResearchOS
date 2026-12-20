@@ -495,11 +495,8 @@ pub fn note_docs(conn: &Connection, root: &Path, project_id: &str) -> ExtractRes
     result
 }
 
-/// One paper's metadata document plus its PDF full text (global partition).
-///
-/// Re-read the PDF on rebuild so external changes are observed even without a hash update.
-pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> ExtractResult {
-    let _ = reparse_pdf;
+/// The shared library contains metadata only. A body belongs to a project.
+pub fn paper_docs(_root: &Path, paper: &PaperSource, _reparse_pdf: bool) -> ExtractResult {
     let mut result = ExtractResult::default();
     let metadata_doc_id = paper_metadata_doc_id(&paper.id);
     let metadata = match metadata_object(&paper.metadata) {
@@ -529,7 +526,82 @@ pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> Extrac
         no_text: false,
     });
 
-    let full_doc_id = paper_fulltext_doc_id(&paper.id);
+    result
+}
+
+/// Collect all current project PDFs before parsing, including supplemental files.
+pub fn project_pdfs(
+    db: &Connection,
+    project_id: &str,
+    papers: &std::collections::HashMap<String, PaperSource>,
+    reparse: bool,
+) -> Result<Vec<(PaperSource, Option<String>)>, crate::contracts::AppError> {
+    use crate::contracts::{AppError, ErrorCode};
+    let internal = |e: rusqlite::Error| AppError::new(ErrorCode::Internal, e.to_string());
+    let mut statement=db.prepare(
+        "SELECT p.paper_id,s.paper_id,r.id,r.file_hash,l.metadata
+         FROM project_papers p
+         LEFT JOIN paper_sources s ON s.paper_id=p.paper_id
+         LEFT JOIN paper_attachments a ON a.paper_id=s.paper_id AND a.kind='pdf' AND a.removed_at IS NULL
+         LEFT JOIN paper_attachment_revisions r ON r.attachment_id=a.id AND r.id=a.current_revision
+         LEFT JOIN paper_library l ON l.project_id=p.project_id AND l.paper_id=p.paper_id
+         WHERE p.project_id=?"
+    ).map_err(internal)?;
+    let mut indexed=db.prepare(
+        "SELECT EXISTS(SELECT 1 FROM index_docs WHERE doc_id=? AND project_id=? AND index_status IN ('ok','no_text'))"
+    ).map_err(internal)?;
+    let mut rows = statement.query([project_id]).map_err(internal)?;
+    let mut sources = Vec::new();
+    while let Some(row) = rows.next().map_err(internal)? {
+        let id = row.get::<_, String>(0).map_err(internal)?;
+        let Some(mut paper) = papers.get(&id).cloned() else {
+            continue;
+        };
+        let managed = row.get::<_, Option<String>>(1).map_err(internal)?.is_some();
+        let revision = row.get::<_, Option<String>>(2).map_err(internal)?;
+        if managed {
+            let Some(ref revision) = revision else {
+                continue;
+            };
+            let doc_id = format!("{}:{revision}", paper_fulltext_doc_id(&id));
+            if !reparse
+                && indexed
+                    .query_row(rusqlite::params![doc_id, project_id], |r| {
+                        r.get::<_, bool>(0)
+                    })
+                    .map_err(internal)?
+            {
+                continue;
+            }
+            let hash = row.get::<_, String>(3).map_err(internal)?;
+            paper.file_path = Some(super::literature::object_path(project_id, &hash, "pdf")?);
+            paper.file_hash = Some(hash);
+        } else if !super::ids::is_valid_id(&id)
+            || paper.file_path.as_deref() != Some(&format!("library/papers/{id}/source.pdf"))
+        {
+            continue;
+        }
+        if let Some(metadata) = row.get::<_, Option<String>>(4).map_err(internal)? {
+            paper.metadata = metadata;
+        }
+        sources.push((paper, revision));
+    }
+    Ok(sources)
+}
+
+pub fn project_pdf_doc(
+    root: &Path,
+    project_id: &str,
+    paper: &PaperSource,
+    revision: Option<&str>,
+) -> ExtractResult {
+    let mut result = ExtractResult::default();
+    let title = paper_title(&metadata_object(&paper.metadata).unwrap_or_default());
+    let mut full_doc_id = paper_fulltext_doc_id(&paper.id);
+    if let Some(id) = revision {
+        full_doc_id.push(':');
+        full_doc_id.push_str(id);
+    }
     let Some(relative) = paper
         .file_path
         .as_deref()
@@ -537,7 +609,10 @@ pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> Extrac
     else {
         return result;
     };
-    let absolute = match workspace_path(root, relative) {
+    let absolute = match super::resource::WorkspaceFiles::resolve(root, relative)
+        .map(|file| file.absolute)
+        .map_err(error_text)
+    {
         Ok(path) => path,
         Err(error) => {
             result.problems.push(ExtractProblem {
@@ -557,6 +632,17 @@ pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> Extrac
             return result;
         }
     };
+    if paper
+        .file_hash
+        .as_deref()
+        .is_some_and(|hash| hash != crate::storage::sha256::hex_digest(&data))
+    {
+        result.problems.push(ExtractProblem {
+            doc_id: full_doc_id,
+            error: "PDF content changed".into(),
+        });
+        return result;
+    }
     let parsed = match pdf::parse(&data) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -570,7 +656,7 @@ pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> Extrac
     if parsed.blocks.is_empty() {
         result.docs.push(IndexDoc {
             doc_id: full_doc_id.clone(),
-            project_id: String::new(),
+            project_id: project_id.to_owned(),
             source: "paper_fulltext",
             entity_type: "paper",
             entity_id: paper.id.clone(),
@@ -588,11 +674,14 @@ pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> Extrac
         return result;
     }
     let blocks: Vec<PdfBlock> = parsed.blocks;
-    let chunks = chunk_pdf_blocks(&full_doc_id, &blocks);
+    let mut chunks = chunk_pdf_blocks(&full_doc_id, &blocks);
+    for chunk in &mut chunks {
+        chunk.locator.revision_id = revision.map(str::to_owned);
+    }
     let text = join_chunk_text(&chunks);
     result.docs.push(IndexDoc {
         doc_id: full_doc_id,
-        project_id: String::new(),
+        project_id: project_id.to_owned(),
         source: "paper_fulltext",
         entity_type: "paper",
         entity_id: paper.id.clone(),

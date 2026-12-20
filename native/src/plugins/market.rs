@@ -17,6 +17,7 @@ struct Candidate {
     url: String,
     hash: Option<String>,
     domains: Vec<String>,
+    permissions: Vec<String>,
 }
 impl Candidate {
     fn registry(row: Entry) -> Result<Self, AppError> {
@@ -31,6 +32,7 @@ impl Candidate {
             url: row.download_url,
             hash: Some(row.sha256),
             domains: row.network_domains,
+            permissions: row.permissions,
         })
     }
     fn github(preview: &Value) -> Result<Self, AppError> {
@@ -47,13 +49,11 @@ impl Candidate {
                 .to_owned(),
             hash: asset["sha256"].as_str().map(String::from),
             domains: vec![],
+            permissions: vec![],
         })
     }
-    fn escalation(&self, row: &PluginRecord, stage: &Stage) -> (Vec<String>, Vec<String>) {
-        let scopes = stage
-            .loaded
-            .manifest
-            .permissions
+    fn escalation(&self, row: &PluginRecord, permissions: &[String]) -> (Vec<String>, Vec<String>) {
+        let scopes = permissions
             .iter()
             .filter(|v| !row.granted.contains(v))
             .cloned()
@@ -240,7 +240,7 @@ impl PluginHandler {
                 "plugin is already current",
             ));
         }
-        let (scopes, domains) = candidate.escalation(&row, &stage);
+        let (scopes, domains) = candidate.escalation(&row, &stage.loaded.manifest.permissions);
         if !scopes.is_empty() && !map.contains_key("permissions")
             || !domains.is_empty() && !map.contains_key("networkDomains")
         {
@@ -270,18 +270,37 @@ impl PluginHandler {
         {
             return Ok(());
         }
+        // A manual-update plugin may check release metadata without downloading code.
+        if !row.auto_update {
+            if let Some(version) = candidate
+                .version
+                .as_ref()
+                .or(row.available_version.as_ref())
+            {
+                out["availableVersion"] = json!(version);
+                let (scopes, domains) = candidate.escalation(row, &candidate.permissions);
+                if !scopes.is_empty() || !domains.is_empty() {
+                    out["state"] = json!("pending-approval");
+                    out["addedPermissions"] = json!(scopes);
+                    out["addedNetworkDomains"] = json!(domains);
+                } else {
+                    out["state"] = json!("available");
+                }
+            }
+            return Ok(());
+        }
         let stage = self.package(ctx, Some(&row.id), &candidate, mirror)?;
         let version = &stage.loaded.manifest.version;
         if !newer(version, &row.version) {
             return Ok(());
         }
-        let (scopes, domains) = candidate.escalation(row, &stage);
+        let (scopes, domains) = candidate.escalation(row, &stage.loaded.manifest.permissions);
         out["availableVersion"] = json!(version);
         if !scopes.is_empty() || !domains.is_empty() {
             out["state"] = json!("pending-approval");
             out["addedPermissions"] = json!(scopes);
             out["addedNetworkDomains"] = json!(domains);
-        } else if !row.auto_update || candidate.hash.is_none() {
+        } else if candidate.hash.is_none() {
             out["state"] = json!("available");
         } else {
             self.replace(ctx, &row.id, stage, &Map::new(), Some(&candidate.url))?;
@@ -324,7 +343,12 @@ impl PluginHandler {
                 Some("failed") => row.available_version.as_deref(),
                 _ => out["availableVersion"].as_str(),
             };
-            let pending = if out["state"] == "failed" {
+            let pending = if out["state"] == "failed"
+                || (!row.auto_update
+                    && out["state"] == "available"
+                    && offer.is_some()
+                    && offer == row.available_version.as_deref())
+            {
                 row.update_requires_approval
             } else {
                 out["state"] == "pending-approval"

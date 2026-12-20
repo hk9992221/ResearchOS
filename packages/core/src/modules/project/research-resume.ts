@@ -17,6 +17,11 @@ export const positionList = z.array(z.strictObject({
   entityId: z.string().min(1).max(64),
   at: timestamp,
   page: z.number().int().positive().optional(),
+  reading:z.strictObject({
+    revision:z.string().min(1).max(128).optional(),document:z.string().min(1).max(128).optional(),
+    translation:z.string().min(1).max(128).optional(),block:z.string().min(1).max(128).optional(),
+    mode:z.enum(['original','zh','parallel']).optional()
+  }).optional(),
   cursor: z.number().int().nonnegative().optional(),
   view: z.string().regex(/^[a-z_]{1,32}$/).optional()
 })).max(12)
@@ -137,7 +142,7 @@ function recentFiles(db: Db): ResearchMaterial[] {
 }
 
 function liveMaterials(
-  db: Db, projectId: string, positions: ResearchPosition[], paperRef: (id: string) => ResourcePaperRef
+  db: Db, projectId: string, positions: ResearchPosition[], paperRef: (id: string,reading?:ResearchPosition['reading']) => ResourcePaperRef
 ): ResearchMaterial[] {
   const materials: ResearchMaterial[] = []
   const add = (item: ResearchMaterial): void => {
@@ -148,7 +153,7 @@ function liveMaterials(
     const { kind, entityId } = position
     if (kind === 'pdf') {
       if (!linked.get(projectId, entityId)) continue
-      const paper = paperRef(entityId)
+      const paper = paperRef(entityId,position.reading)
       if (!paper.missing) add({ ...position, title: paper.title })
     } else {
       const item = db.prepare(`SELECT * FROM (${sources[kind]}) WHERE entityId = ?`).get(entityId) as ResearchMaterial | undefined
@@ -165,7 +170,7 @@ function liveMaterials(
 }
 
 export function readResearchResume(
-  db: Db, clock: Clock, positions: ResearchPosition[], paperRef: (id: string) => ResourcePaperRef, projectId: string
+  db: Db, clock: Clock, positions: ResearchPosition[], paperRef: (id: string,reading?:ResearchPosition['reading']) => ResourcePaperRef, projectId: string
 ): ResearchResume {
   const now = clock.now()
   const sessions = history(new SettingsStore(db, 'project', clock))

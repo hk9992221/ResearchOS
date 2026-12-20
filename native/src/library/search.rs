@@ -280,6 +280,11 @@ fn paper_ids_restriction(filters: &Filters) -> Option<Vec<String>> {
 }
 
 fn allows_meta(meta: &DocMeta, filters: &Filters, include_deleted: bool) -> bool {
+    if !filters.paper_ids.is_empty()
+        && (meta.entity_type != "paper" || !filters.paper_ids.contains(&meta.entity_id))
+    {
+        return false;
+    }
     if !include_deleted && meta.status == "deleted" {
         return false;
     }
@@ -615,7 +620,7 @@ fn recall(
 }
 
 fn assemble(
-    global: &Arc<DbHandle>,
+    _global: &Arc<DbHandle>,
     targets: &[Target],
     docs: &[&DocAgg],
     request: &QueryRequest,
@@ -637,6 +642,7 @@ fn assemble(
     let locator = best
         .map(|chunk| Locator::from_json(&chunk.locator_json))
         .unwrap_or_default();
+    let locator = paper_locator(&meta, locator);
     let mut updated_at = meta.updated_at.clone();
     let mut deleted = meta.status == "deleted";
     for doc in docs {
@@ -668,17 +674,13 @@ fn assemble(
         }
     }
     let target = &targets[primary.target];
-    let (paper_id, pdf_path) = jump_paths(global, &meta)?;
-    let project_id = if meta.entity_type == "paper" {
-        request.project_id.clone()
+    let paper_id = if meta.entity_type == "paper" {
+        meta.entity_id.clone()
     } else {
-        target.project_id.clone()
+        String::new()
     };
-    let project_name = if meta.entity_type == "paper" {
-        request.project_name.clone()
-    } else {
-        target.name.clone()
-    };
+    let project_id = target.project_id.clone();
+    let project_name = target.name.clone();
     Ok(Some(SearchHit {
         doc_id: meta.doc_id.clone(),
         source: meta.source.clone(),
@@ -705,43 +707,28 @@ fn assemble(
         updated_at,
         target: JumpTarget {
             kind: meta.entity_type.clone(),
-            project_id: if meta.entity_type == "paper" {
-                String::new()
-            } else {
-                project_id
-            },
+            project_id,
             entity_id: meta.entity_id.clone(),
             locator: locator.to_value(),
             paper_id,
-            pdf_path,
+            pdf_path: String::new(),
             source: meta.source.clone(),
         },
     }))
 }
 
-/// `paperId` + absolute `pdfPath` for a hit.
-fn jump_paths(global: &Arc<DbHandle>, meta: &DocMeta) -> Result<(String, String), AppError> {
-    if meta.entity_type != "paper" {
-        return Ok((String::new(), String::new()));
+fn paper_locator(meta: &DocMeta, mut locator: Locator) -> Locator {
+    if meta.source == "paper_fulltext" && locator.document_id.is_none() {
+        let prefix = format!("paper:{}:fulltext:", meta.entity_id);
+        locator.revision_id = meta.doc_id.strip_prefix(&prefix).map(str::to_owned);
     }
-    let paper_id = meta.entity_id.clone();
-    let path: Option<String> = crate::library::store::with_app(global, |conn| {
-        Ok(conn
-            .query_row(
-                "SELECT file_path FROM papers WHERE id = ?",
-                params![paper_id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .ok()
-            .flatten())
-    })?;
-    Ok((paper_id, path.unwrap_or_default()))
+    locator
 }
 
 /* ------------------------------------------------------------------ browse */
 
 fn browse(
-    global: &Arc<DbHandle>,
+    _global: &Arc<DbHandle>,
     targets: &[Target],
     request: &QueryRequest,
     started: std::time::Instant,
@@ -755,7 +742,7 @@ fn browse(
         let docs = crate::library::store::with_app(&target.handle, |conn| {
             let sql = format!(
                 "SELECT doc_id, source, entity_type, entity_id, title, lang, updated_at, index_status, {}
-                   FROM {} WHERE 1=1 {}
+                   FROM {} d WHERE 1=1 {} {}
                    ORDER BY updated_at DESC, doc_id",
                 if partition.has_project() {
                     "project_id"
@@ -763,6 +750,7 @@ fn browse(
                     "''"
                 },
                 partition.docs_table(),
+                partition.visible_docs(),
                 if partition.has_project() {
                     "AND project_id = ?"
                 } else {
@@ -818,11 +806,10 @@ fn browse(
             Ok(out)
         })?;
         for doc in docs {
-            if target
-                .restricted
-                .as_ref()
-                .is_some_and(|ids| !ids.contains(&doc.doc_id))
-                || !allows_meta(&doc, &filters, include_deleted)
+            if target.restricted.as_ref().is_some_and(|ids| {
+                !ids.iter()
+                    .any(|id| id == super::model::base_doc_id(&doc.doc_id))
+            }) || !allows_meta(&doc, &filters, include_deleted)
             {
                 continue;
             }
@@ -844,31 +831,14 @@ fn browse(
         } else {
             String::new()
         };
-        let pdf_path = if paper_id.is_empty() {
-            String::new()
-        } else {
-            global
-                .with(|conn| {
-                    Ok(conn
-                        .query_row(
-                            "SELECT file_path FROM papers WHERE id = ?",
-                            params![paper_id],
-                            |row| row.get::<_, Option<String>>(0),
-                        )
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default())
-                })
-                .unwrap_or_default()
-        };
-        let locator = Locator::default();
+        let locator = paper_locator(&doc, Locator::default());
         let mut target_json = Map::new();
         target_json.insert("kind".into(), json!(doc.entity_type));
         target_json.insert("projectId".into(), json!(target.project_id));
         target_json.insert("entityId".into(), json!(doc.entity_id));
         target_json.insert("locator".into(), locator.to_value());
         target_json.insert("paperId".into(), json!(paper_id));
-        target_json.insert("pdfPath".into(), json!(pdf_path));
+        target_json.insert("pdfPath".into(), json!(""));
         target_json.insert("source".into(), json!(doc.source));
         hits.push(json!({
             "docId": doc.doc_id,

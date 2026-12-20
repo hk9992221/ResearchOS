@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ipc } from '../../../lib/ipc'
 import { useQuery } from '@tanstack/react-query'
 import { Check, FileText, Pencil } from 'lucide-react'
 import type { MatrixCell, MatrixColumn, MatrixEntry, MatrixRow } from '@researchos/shared'
@@ -21,8 +22,8 @@ interface Props {
 
 function initial(cell?: MatrixCell): MatrixEntry {
   if (!cell) return { value: '', source: 'manual', quote: '', page: null, locator: '', confirmed: true, missing: false }
-  const { value, source, quote, page, locator, confirmed, missing, annotationId } = cell
-  return { value, source, quote, page, locator, confirmed, missing, annotationId }
+  const { value, source, quote, page, locator, confirmed, missing, annotationId, anchorId, revisionId } = cell
+  return { value, source, quote, page, locator, confirmed, missing, annotationId, anchorId, revisionId }
 }
 
 const withPage = (source: string) => source === 'pdf' || source === 'annotation'
@@ -35,7 +36,7 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
   const [clearing, setClearing] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [highlight, setHighlight] = useState(cell?.annotationId ?? '')
+  const [highlight, setHighlight] = useState(cell?.anchorId ?? cell?.annotationId ?? '')
   const { paperId } = row
   const marks = useQuery({
     queryKey: ['literature', projectId, 'annotations', paperId],
@@ -43,6 +44,11 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
     enabled: (editing && !readOnly) || !!draft.annotationId
   })
 
+  const anchors = useQuery({
+    queryKey:['literature',projectId,'anchors',paperId],
+    queryFn:()=>ipc.invoke('literature.reading.anchors',{projectId,paperId}),
+    enabled:editing && !readOnly,retry:false
+  })
   const change = (patch: Partial<MatrixEntry>) => {
     setClearing(false)
     setError('')
@@ -61,7 +67,7 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
     }
   }
   const invalid = (!draft.missing && !draft.value.trim() && draft.confirmed) ||
-    (withPage(draft.source) && (!draft.page || draft.page < 1 || !Number.isInteger(draft.page) || draft.page > 100000))
+    (withPage(draft.source) && !draft.anchorId && (!draft.page || draft.page < 1 || !Number.isInteger(draft.page) || draft.page > 100000))
   const paperTitle = row.title || t('pages.paper.untitled')
   const status = cell?.origin === 'ai' ? (draft.confirmed ? 'aiConfirmed' : 'review') :
     draft.confirmed ? 'confirmed' : 'pending'
@@ -106,14 +112,17 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
               <label><input type="checkbox" checked={draft.confirmed}
                 onChange={e => change({ confirmed: e.target.checked })} />{t('matrix.confirmed')}</label>
             </div>
-            {!!marks.data?.length && (
+            {(!!marks.data?.length || !!anchors.data?.length) && (
               <SelectField label={t('matrix.mark')} value={highlight} options={[
                 { label: t('matrix.choose'), value: '' },
-                ...marks.data.map(m => ({ label: t('matrix.pageLabel', { page: m.pageNo }) + ' · ' + m.quote.slice(0, 70), value: m.id }))
+                ...(anchors.data ?? []).map(m=>({value:m.id,label:t(m.locator.language === 'source' ? 'pages.pdf.original' : 'pages.pdf.chinese')+' · '+m.quote.slice(0,70)})),
+                ...(marks.data ?? []).map(m => ({ label: t('matrix.pageLabel', { page: m.pageNo }) + ' · ' + m.quote.slice(0, 70), value: m.id }))
               ]} onChange={id => {
                 setHighlight(id)
-                const mark = marks.data.find(m => m.id === id)
-                if (mark) change({ source: 'annotation', page: mark.pageNo, quote: mark.quote.slice(0, 4000), locator: '', annotationId: mark.id })
+                const anchor = anchors.data?.find(m=>m.id === id)
+                if (anchor) change({source:'annotation',page:null,quote:anchor.quote.slice(0,4000),locator:'',annotationId:undefined,anchorId:anchor.id})
+                const mark = marks.data?.find(m => m.id === id)
+                if (mark) change({ source: 'annotation', page: mark.pageNo, quote: mark.quote.slice(0, 4000), locator: '', anchorId:undefined, annotationId: mark.id })
               }} />
             )}
             <div className={styles.sourceRow}>
@@ -122,11 +131,11 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
                   ({ label: t('matrix.source.' + value), value }))}
                 onChange={source => {
                   setHighlight('')
-                  change({ source: source as MatrixEntry['source'], page: withPage(source) ? draft.page : null, annotationId: undefined })
+                  change({ source: source as MatrixEntry['source'], page: withPage(source) ? draft.page : null, annotationId: undefined, anchorId:undefined })
                 }} />
-              {withPage(draft.source) && (
+              {withPage(draft.source) && !draft.anchorId && (
                 <TextInput label={t('matrix.page')} type="number" min={1} max={100000} value={String(draft.page ?? '')}
-                  onChange={page => { setHighlight(''); change({ page: page ? Number(page) : null, annotationId: undefined }) }} />
+                  onChange={page => { setHighlight(''); change({ page: page ? Number(page) : null, annotationId: undefined, anchorId:undefined }) }} />
               )}
               <TextInput label={t('matrix.locator')} placeholder={t('matrix.locatorHint')} value={draft.locator}
                 maxLength={200} onChange={locator => change({ locator })} />
@@ -151,7 +160,8 @@ export function Cell({ projectId, row, column, readOnly, onOpen, onSaved, onClos
             {draft.quote ? <blockquote className={styles.quote}>{draft.quote}</blockquote> :
               !draft.missing && cell?.origin === 'ai' && <span>{t('matrix.noSource')}</span>}
             <div className={styles.line}>
-              {row.hasPdf && <Button size="sm" icon={FileText} onClick={() => onOpen(draft.page ?? 0)}>
+              {draft.anchorId ? <Button size="sm" onClick={()=>onOpen(0)}>{t('pages.pdf.open_edition')}</Button> :
+                (row.hasPdf || !!draft.revisionId) && <Button size="sm" icon={FileText} onClick={() => onOpen(draft.page ?? 0)}>
                 {t('matrix.pdf')}
               </Button>}
               <Button size="sm" onClick={() => onOpen()}>{t(draft.source === 'note' ? 'matrix.noteLink' : 'matrix.paperLink')}</Button>

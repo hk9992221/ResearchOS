@@ -11,6 +11,7 @@ import { AppErrorCode, type ExportArtifact, type ExportFormat } from '@researcho
 import type { Clock } from '../../clock'
 import { appError } from '../../errors'
 import type { EventBus } from '../../events'
+import { prunePaperSnapshot } from './paper-objects'
 import { openReadOnlyDb, type Db } from '../../db/open'
 import type { Locker } from '../../ports'
 import type { ProjectHandle } from '../../workspace/handle'
@@ -178,11 +179,13 @@ export async function runExportPlan(
       if (sink instanceof FolderSink) {
         const destination = sink.placePath(dbBundlePath)
         await snapshotDatabase(handle, projectDbAbs, destination)
+        prunePaperSnapshot(destination,plan.projectId,plan.files,plan.retainedRevisions ?? [])
         const hashed = await hashFile(destination, ctx.signal)
         addEntry(dbBundlePath, hashed.sha256, hashed.bytes)
       } else {
         const temporary = path.join(staging, 'snapshot.db')
         await snapshotDatabase(handle, projectDbAbs, temporary)
+        prunePaperSnapshot(temporary,plan.projectId,plan.files,plan.retainedRevisions ?? [])
         const hashed = await sink.addFile(dbBundlePath, temporary, 'project_db', ctx.signal)
         rmSync(temporary, { force: true })
         addEntry(dbBundlePath, hashed.sha256, hashed.bytes)

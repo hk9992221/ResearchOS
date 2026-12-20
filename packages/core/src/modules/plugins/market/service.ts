@@ -35,7 +35,7 @@ import { SystemClock, formatTimestamp } from '../../../clock'
 import { AppErrorCode, appError } from '../../../errors'
 import type { Logger } from '../../../logger'
 import type { SettingsStore } from '../../../settings'
-import { PluginRegistryStore, type RegistryRow } from '../registry-store'
+import { PluginRegistryStore, type RegistryMetadata } from '../registry-store'
 import type { EnableOptions, InstallOptions, PluginWorkspace, UpdateOptions } from '../service'
 import { extractPluginZip } from '../source'
 import { GithubReleaseClient, normalizeRepo } from './github'
@@ -159,7 +159,6 @@ export class PluginMarketService {
   private readonly onSilentUpdate: ((update: SilentUpdateInfo) => void) | undefined
   /** Parsed index documents by registry id; the search path never hits the network. */
   private readonly documents = new Map<string, RegistryDocument>()
-  private cacheLoaded = false
 
   constructor(options: PluginMarketServiceOptions) {
     this.service = options.service
@@ -186,10 +185,10 @@ export class PluginMarketService {
     updatedRegistries: number
     totalPlugins: number
   }> {
-    this.ensureCacheLoaded()
+    const rows = this.ensureCacheLoaded()
     const force = input.force === true
     let updated = 0
-    for (const row of this.registryStore.enabled()) {
+    for (const row of rows) {
       const url = this.effectiveUrl(row)
       try {
         const resource = await this.http.get(assertRemoteUrl(url, 'registryUrl'), {
@@ -227,8 +226,7 @@ export class PluginMarketService {
    * the network unplugged.
    */
   search(criteria: MarketSearchCriteria = {}): MarketPluginSummary[] {
-    this.ensureCacheLoaded()
-    const rows = this.registryStore.enabled()
+    const rows = this.ensureCacheLoaded()
     const wantedTags = (criteria.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter((tag) => tag !== '')
     const tokens = (criteria.query ?? '')
       .toLowerCase()
@@ -462,8 +460,7 @@ export class PluginMarketService {
   /* -------------------------------------------------------------- registries */
 
   registries(): PluginRegistryInfo[] {
-    this.ensureCacheLoaded()
-    const rows = [...this.registryStore.list()].sort(
+    const rows = this.ensureCacheLoaded(true).sort(
       (a, b) =>
         Number(b.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID) -
           Number(a.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID) ||
@@ -487,7 +484,7 @@ export class PluginMarketService {
       marketError('registry name must be 1–120 characters', AppErrorCode.InvalidArgument, { field: 'name' })
     }
     const target = assertRemoteUrl(url.trim(), 'url')
-    if (this.registryStore.list().some((row) => row.url === target)) {
+    if (this.registryStore.metadata().some((row) => row.url === target)) {
       marketError(`registry ${target} is already configured`, AppErrorCode.Conflict, { url: target })
     }
     const resource = await this.http.get(target, {
@@ -583,25 +580,30 @@ export class PluginMarketService {
       : PLUGIN_MARKET_DEFAULT_INTERVAL
   }
 
-  private effectiveOfficialUrl(): string {
+  private effectiveOfficialUrl(fallback?: string): string {
     const override = (this.settings.get(PLUGIN_MARKET_SETTING_KEYS.registryUrl) ?? '').trim()
     if (override !== '') return override
-    return this.registryStore.get(PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)?.url ?? PLUGIN_MARKET_OFFICIAL_REGISTRY_URL
+    return fallback ?? this.registryStore.metadata().find(row => row.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)?.url ?? PLUGIN_MARKET_OFFICIAL_REGISTRY_URL
   }
 
   private effectiveUrl(row: { id: string; url: string }): string {
-    return row.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID ? this.effectiveOfficialUrl() : row.url
+    return row.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID ? this.effectiveOfficialUrl(row.url) : row.url
   }
 
-  private ensureCacheLoaded(): void {
-    if (this.cacheLoaded) return
-    this.cacheLoaded = true
-    for (const row of this.registryStore.list()) {
-      if (row.cachedJson === null || row.cachedJson === '') continue
+  private ensureCacheLoaded(includeDisabled = false): RegistryMetadata[] {
+    const rows = this.registryStore.metadata()
+    for (const row of rows) {
+      if (!row.enabled || row.fetchedAt === null) {
+        this.documents.delete(row.id)
+        continue
+      }
+      if (this.documents.has(row.id)) continue
+      const cachedJson = this.registryStore.get(row.id)?.cachedJson
+      if (!cachedJson) continue
       try {
         this.documents.set(
           row.id,
-          parseRegistryDocument(JSON.parse(row.cachedJson) as unknown).document
+          parseRegistryDocument(JSON.parse(cachedJson) as unknown).document
         )
       } catch (error) {
         this.logger?.warn('cached registry document rejected', {
@@ -609,15 +611,16 @@ export class PluginMarketService {
           error: messageOf(error)
         })
         this.registryStore.invalidate(row.id)
+        row.etag = null
+        row.fetchedAt = null
       }
     }
+    return includeDisabled ? rows : rows.filter(row => row.enabled)
   }
 
   private cachedPluginCount(): number {
     let total = 0
-    for (const row of this.registryStore.enabled()) {
-      total += this.documents.get(row.id)?.plugins.length ?? 0
-    }
+    for (const document of this.documents.values()) total += document.plugins.length
     return total
   }
 
@@ -629,7 +632,7 @@ export class PluginMarketService {
   private async locateEntry(
     pluginId: string,
     registryId?: string
-  ): Promise<{ entry: RegistryPluginEntry; row: RegistryRow }> {
+  ): Promise<{ entry: RegistryPluginEntry; row: RegistryMetadata }> {
     const found = this.tryLocate(pluginId, registryId)
     if (found !== null) return found
     await this.refresh({})
@@ -644,9 +647,8 @@ export class PluginMarketService {
     )
   }
 
-  private tryLocate(pluginId: string, registryId?: string): { entry: RegistryPluginEntry; row: RegistryRow } | null {
-    this.ensureCacheLoaded()
-    const rows = this.registryStore.enabled().filter((row) => registryId === undefined || row.id === registryId)
+  private tryLocate(pluginId: string, registryId?: string): { entry: RegistryPluginEntry; row: RegistryMetadata } | null {
+    const rows = this.ensureCacheLoaded().filter((row) => registryId === undefined || row.id === registryId)
     for (const row of rows) {
       const entry = this.documents.get(row.id)?.plugins.find((plugin) => plugin.id === pluginId)
       if (entry !== undefined) return { entry, row }
@@ -776,6 +778,15 @@ export class PluginMarketService {
       return { ...base, availableVersion: null, state: 'up-to-date', error: null }
     }
 
+    if (!info.autoUpdate) {
+      // Only an explicit update may fetch the package when automatic installs are off.
+      const availableVersion = candidate.version ?? info.availableVersion
+      this.service.recordUpdateCheck(info.id, {
+        availableVersion, updateRequiresApproval: info.updateRequiresApproval && info.availableVersion === availableVersion,
+        lastCheckedAt:this.stamp()
+      })
+      return { ...base, availableVersion, state:availableVersion ? 'available' : 'up-to-date', error:null }
+    }
     const staged = await this.stageArtifact({
       url: candidate.downloadUrl,
       sha256: candidate.sha256,
@@ -810,14 +821,6 @@ export class PluginMarketService {
           addedNetworkDomains: escalation.domains,
           error: null
         }
-      }
-      if (!info.autoUpdate) {
-        this.service.recordUpdateCheck(info.id, {
-          availableVersion: version,
-          updateRequiresApproval: false,
-          lastCheckedAt: this.stamp()
-        })
-        return { ...base, availableVersion: version, state: 'available', error: null }
       }
       await this.service.update(info.id, staged.dir)
       this.onSilentUpdate?.({

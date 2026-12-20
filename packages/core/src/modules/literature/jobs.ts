@@ -22,7 +22,7 @@ interface ImportJob {
 
 interface GenericJob {
   id: string
-  kind: 'refresh_metadata'
+  kind: 'refresh_metadata' | 'reading'
   state: ImportReport['state']
   progress: number
   result: unknown
@@ -99,15 +99,14 @@ export class LiteratureJobStore {
     return id
   }
 
-  startRun<T>(_kind: 'refresh_metadata', run: () => Promise<T>): string {
-    const id = newId(this.clock)
+  startRun<T>(kind: 'refresh_metadata' | 'reading', run: () => Promise<T>, id = newId(this.clock)): string {
     let resolveDone: () => void = () => undefined
     const promise = new Promise<void>((resolve) => {
       resolveDone = resolve
     })
     const job: GenericJob = {
       id,
-      kind: 'refresh_metadata',
+      kind,
       state: 'queued',
       progress: 0,
       result: null,

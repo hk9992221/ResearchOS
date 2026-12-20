@@ -23,6 +23,10 @@ pub struct Rect {
 /// Where a chunk sits inside its source.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Locator {
+    pub revision_id: Option<String>,
+    pub document_id: Option<String>,
+    pub translation_id: Option<String>,
+    pub block_id: Option<String>,
     pub page_no: Option<u32>,
     pub block_no: Option<u32>,
     pub char_start: Option<u32>,
@@ -37,6 +41,18 @@ impl Locator {
         let mut map = Map::new();
         // Electron writes `pageNo` before `blockNo` for PDF chunks and starts
         // with `blockNo` for Markdown chunks; preserve that order.
+        if let Some(revision) = &self.revision_id {
+            map.insert("revisionId".into(), json!(revision));
+        }
+        for (key, id) in [
+            ("documentId", &self.document_id),
+            ("translationId", &self.translation_id),
+            ("blockId", &self.block_id),
+        ] {
+            if let Some(value) = id {
+                map.insert(key.into(), json!(value));
+            }
+        }
         if self.page_no.is_some() {
             map.insert("pageNo".into(), json!(self.page_no));
         }
@@ -111,6 +127,10 @@ impl Locator {
             Some(out)
         });
         Locator {
+            revision_id: text("revisionId"),
+            document_id: text("documentId"),
+            translation_id: text("translationId"),
+            block_id: text("blockId"),
             page_no: number("pageNo"),
             block_no: number("blockNo"),
             char_start: number("charStart"),
@@ -218,6 +238,12 @@ pub const SCHEMA_VERSION: i64 = 1;
 
 pub fn paper_metadata_doc_id(paper_id: &str) -> String {
     format!("paper:{paper_id}:metadata")
+}
+
+pub(super) fn base_doc_id(id: &str) -> &str {
+    id.split_once(":fulltext:")
+        .filter(|_| id.starts_with("paper:"))
+        .map_or(id, |(prefix, _)| &id[..prefix.len() + ":fulltext".len()])
 }
 
 pub fn paper_fulltext_doc_id(paper_id: &str) -> String {

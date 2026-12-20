@@ -10,6 +10,8 @@ import type { EntityType } from '../../schema'
 import { appError, AppErrorCode } from '../../errors'
 import { isValidId, newId } from '../../ids'
 import type { LiteratureContext } from './context'
+import { PaperAttachments } from './library/attachments'
+import { requireLinked } from './library/organization'
 import { getPaperRow } from './library/query'
 
 interface AnnotationRow {
@@ -102,6 +104,7 @@ function requireAnnotation(ctx: LiteratureContext, projectId: string, id: string
   if (row === undefined) {
     throw appError(AppErrorCode.NotFound, `批注 ${id} 不存在`, { details: { annotation_id: id } })
   }
+  requireLinked(ctx.project(projectId).db, projectId, row.paper_id)
   return row
 }
 
@@ -171,7 +174,12 @@ export function createAnnotation(
   }
   const id = newId(ctx.clock)
   const now = ctx.now()
+  const files = new PaperAttachments(ctx)
+  const revision = input.locator?.revisionId
+  const pdf = revision ? files.get(projectId, paperId, revision) : files.list(projectId, paperId).find(item => item.primary)
+  if (pdf && pdf.kind !== 'pdf') throw appError(AppErrorCode.InvalidArgument, 'Invalid PDF revision')
   const locator: Locator = { ...(input.locator ?? {}), pageNo: input.pageNo, rects: input.rects }
+  if (pdf) locator.revisionId = pdf.revisionId
   const handle = ctx.workspace.project(projectId)
   ctx.inTx(handle, () => {
     handle.db
@@ -204,6 +212,7 @@ export function listAnnotations(
   paperId: string
 ): PaperAnnotation[] {
   ctx.requireProject(projectId)
+  requireLinked(ctx.project(projectId).db, projectId, paperId)
   const rows = ctx.workspace
     .project(projectId)
     .db.prepare(
