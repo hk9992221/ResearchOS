@@ -68,6 +68,8 @@ pub const CHANNELS: &[&str] = &[
     "plugins.rpc.call",
     "plugins.activate",
     "plugins.activation.set",
+    "plugins.settings.get",
+    "plugins.settings.update",
     "plugins.commands.list",
     "plugins.prompt.respond",
 ];
@@ -943,6 +945,31 @@ impl DomainHandler for PluginHandler {
             "plugins.host.context.set" => self.set_host_context(ctx, &payload),
             "plugins.activate" => self.activate(ctx, &payload),
             "plugins.activation.set" => self.set_activation(ctx, &payload),
+            "plugins.settings.get" | "plugins.settings.update" => {
+                if ctx.window().role() != WindowRole::Main {
+                    return Err(AppError::new(
+                        ErrorCode::Forbidden,
+                        "plugin settings require the main window",
+                    ));
+                }
+                let map = payload.object()?;
+                let id = required_string(map, "pluginId")?;
+                let record = self.store.get(workspace, &id)?;
+                let prefs = super::settings::Preferences::load(&self.store, workspace, &record)?;
+                let view = if channel == "plugins.settings.get" {
+                    prefs.view()?
+                } else {
+                    let changes = map
+                        .get("changes")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| invalid("missing settings changes", "changes"))?;
+                    prefs.update(changes, |value| {
+                        self.store
+                            .save_setting(workspace, &super::settings::key(&id), value)
+                    })?
+                };
+                Ok(CommandOutcome::data(view))
+            }
             "plugins.enable" => self.enable(workspace, &payload),
             "plugins.disable" => self.disable(ctx, &payload),
             "plugins.rpc.call" => self.rpc_call(ctx, &payload),

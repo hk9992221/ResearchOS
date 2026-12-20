@@ -66,6 +66,7 @@ export function Card({
   collapsible = false,
   flush = false,
   footer,
+  defaultOpen = true,
   children
 }: {
   readonly title?: string
@@ -74,9 +75,10 @@ export function Card({
   /** A table or list owns its own padding: the body becomes a plain frame. */
   readonly flush?: boolean
   readonly footer?: ReactNode
+  readonly defaultOpen?: boolean
   readonly children: ReactNode
 }): JSX.Element {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(defaultOpen)
   return (
     <section className={styles.card}>
       {(title !== undefined || actions !== undefined) && (

@@ -521,6 +521,7 @@ fn validate_contributions(value: &Value, declared: &[String]) -> Result<(), AppE
             .as_array()
             .ok_or_else(|| invalid("expected contribution array"))?;
         let fields: &[&str] = match kind.as_str() {
+            "settings" if rows.len() <= 32 => &["id", "title", "type", "host"],
             "commands" => &["id", "title", "permissions"],
             "editor" => &["id", "title", "command", "permissions"],
             "sidebar" => &["id", "title", "icon", "entry", "scope", "permissions"],
@@ -541,6 +542,26 @@ fn validate_contributions(value: &Value, declared: &[String]) -> Result<(), AppE
                 || title.chars().count() > 200
             {
                 return Err(invalid("invalid or duplicate contribution"));
+            }
+            if kind == "settings" {
+                match string_field(row, "type")?.as_str() {
+                    "text" | "boolean" if !row.contains_key("host") => {}
+                    "secret" if declared.iter().any(|scope| scope == "network") => {
+                        let host = string_field(row, "host")?;
+                        let allowed = super::permissions::normalize_network_domains(Some(
+                            std::slice::from_ref(&host),
+                        ))?;
+                        if host.starts_with("*.") || allowed.first() != Some(&host) {
+                            return Err(invalid("expected a single lowercase token host"));
+                        }
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "invalid plugin setting or missing network permission",
+                        ))
+                    }
+                }
+                continue;
             }
             if kind == "editor" && !valid_contribution_id(&string_field(row, "command")?) {
                 return Err(invalid("invalid editor command"));

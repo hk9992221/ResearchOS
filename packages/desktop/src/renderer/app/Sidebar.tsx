@@ -137,29 +137,25 @@ export function Sidebar({
   const navigate = useNavigate()
   const resolved = resolveRoute(location.pathname)
 
-  // Project sub-pages only stay listed while the current route is inside a
-  // project; Home, Projects, the plugin market and Settings collapse them.
-  const activeProject = resolved !== undefined && resolved.entry.scope === 'project' ? project : null
-
   const isActive = (entry: RouteEntry): boolean =>
     resolved !== undefined &&
     (resolved.entry.kind === entry.kind || resolved.entry.parent === entry.kind)
 
   const visible = (entry: RouteEntry): boolean =>
-    entry.nav && (entry.scope === 'global' || activeProject !== null)
+    entry.nav && (entry.scope === 'global' || project !== null)
 
   const workspace = ROUTE_REGISTRY.filter((entry) => entry.group === 'workspace' && visible(entry))
   const projectItems = ROUTE_REGISTRY.filter((entry) => entry.group === 'project' && visible(entry))
   const system = ROUTE_REGISTRY.filter((entry) => entry.group === 'system' && visible(entry))
 
   const workspacePlugins = pluginEntries.filter((entry) => entry.scope === 'workspace')
-  const projectPlugins = activeProject === null
+  const projectPlugins = project === null
     ? []
     : pluginEntries.filter((entry) => entry.scope === 'project')
   const pluginHref = (entry: SidebarPluginEntry): string | undefined =>
-    activeProject === null || entry.scope === 'workspace'
+    project === null || entry.scope === 'workspace'
       ? `/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.contributionId)}`
-      : `/projects/${encodeURIComponent(activeProject.id)}/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.contributionId)}`
+      : `/projects/${encodeURIComponent(project.id)}/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.contributionId)}`
   const renderPlugin = (entry: SidebarPluginEntry): JSX.Element => {
     const href = pluginHref(entry) ?? '/'
     return (
@@ -174,7 +170,7 @@ export function Sidebar({
   }
 
   const renderEntry = (entry: RouteEntry): JSX.Element => {
-    const href = routeHref(entry.kind, { projectId: activeProject?.id ?? undefined })
+    const href = routeHref(entry.kind, { projectId: project?.id ?? undefined })
     return (
       <NavEntry
         key={entry.kind}
@@ -214,7 +210,7 @@ export function Sidebar({
           <Fragment key={entry.kind}>
             {renderEntry(entry)}
             {entry.kind === 'projects' &&
-              activeProject !== null &&
+              project !== null &&
               (projectItems.length > 0 || projectPlugins.length > 0) && (
                 <div className={styles.subGroup}>
                   {!collapsed && (

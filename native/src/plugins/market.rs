@@ -317,13 +317,18 @@ impl PluginHandler {
         }
         Ok(())
     }
-    fn check_updates(&self, ctx: &RequestContext, mirror: &str) -> Result<Value, AppError> {
+    fn check_updates(
+        &self,
+        ctx: &RequestContext,
+        mirror: &str,
+        target: Option<&str>,
+    ) -> Result<Value, AppError> {
         let w = self.workspace(ctx)?;
         let rows = self
             .store
             .list(w)?
             .into_iter()
-            .filter(|r| r.source_type != "local" && r.enabled)
+            .filter(|r| r.source_type != "local" && target.map_or(r.enabled, |id| id == r.id))
             .collect::<Vec<_>>();
         if rows.iter().any(|r| r.source_type == "registry") {
             self.refresh(ctx, false, mirror)?;
@@ -376,7 +381,13 @@ impl PluginHandler {
         let settings = self.market_settings(w)?;
         let mirror = settings["mirrorPrefix"].as_str().unwrap_or("");
         if channel == "plugins.market.checkUpdates" {
-            return self.check_updates(ctx, mirror).map(CommandOutcome::data);
+            let target = payload
+                .as_value()
+                .and_then(|v| v.get("pluginId"))
+                .and_then(Value::as_str);
+            return self
+                .check_updates(ctx, mirror, target)
+                .map(CommandOutcome::data);
         }
         let map = payload.object()?;
         let result = match channel {

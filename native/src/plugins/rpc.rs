@@ -108,6 +108,7 @@ pub const METHODS: &[MethodDefinition] = &[
     method("ui.toast", None),
     method("ui.navigate", None),
     method("host.getContext", None),
+    method("settings.get", None),
     method("network.fetch", Some("network")),
     method("notifications.show", Some("notifications")),
     method("clipboard.write", Some("clipboard")),
@@ -626,10 +627,20 @@ impl RpcRouter {
             )
             .detail("dependency", "ai")
             .detail("method", method.to_owned())),
-            "network.fetch" => network::fetch(
-                params,
-                &self.store.get(workspace, plugin_id)?.network_domains,
-            ),
+            "settings.get" => {
+                if !params.is_empty() {
+                    return Err(invalid("settings.get takes no arguments", "params"));
+                }
+                let record = self.store.get(workspace, plugin_id)?;
+                super::settings::Preferences::load(&self.store, workspace, &record)?.view()
+            }
+            "network.fetch" => {
+                let record = self.store.get(workspace, plugin_id)?;
+                network::fetch(params, &record.network_domains, |id, url| {
+                    super::settings::Preferences::load(&self.store, workspace, &record)?
+                        .bearer(id, url)
+                })
+            }
             other => Err(unavailable(dependency_for(other), other)),
         }
     }

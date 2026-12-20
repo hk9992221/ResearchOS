@@ -360,8 +360,8 @@ export class PluginMarketService {
    * uninstalled plugins are skipped, and one failing plugin cannot stop the
    * rest: each result is reported independently.
    */
-  async checkUpdates(): Promise<PluginUpdateCheckResult[]> {
-    const targets = this.service.list().filter((info) => info.sourceType !== 'local' && info.enabled)
+  async checkUpdates(pluginId?: string): Promise<PluginUpdateCheckResult[]> {
+    const targets = this.service.list().filter((info) => info.sourceType !== 'local' && (pluginId === undefined ? info.enabled : info.id === pluginId))
     if (targets.length === 0) return []
     if (targets.some((info) => info.sourceType === 'registry')) {
       await this.refresh()

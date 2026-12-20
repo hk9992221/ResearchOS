@@ -102,7 +102,33 @@ export interface PluginEditorContribution {
   permissions?: PluginPermission[]
 }
 
+/**
+ * The host draws contributes.settings in each installed plugin's settings dialog.
+ * Example field for a plugin requesting network access:
+ * { "id": "auth", "title": "API Token", "type": "secret", "host": "api.example.org" }
+ * Read ordinary fields with pluginBridge.request('settings.get', {}).
+ * Use pluginBridge.request('network.fetch', { url: 'https://api.example.org/me', bearerTokenKey: 'auth' }).
+ * The user must separately authorize the domain. Credentials stay in the host.
+ */
+export type PluginSetting = { id: string; title: string } & (
+  | { type: 'text' }
+  | { type: 'boolean' }
+  | { type: 'secret'; host: string }
+)
+
+export type PluginSettingChange = { id: string } & (
+  | { type: 'text'; value: string }
+  | { type: 'boolean'; value: boolean }
+  | { type: 'secret'; host: string; value: string | null }
+)
+
+export interface PluginSettings {
+  values: Record<string, string | boolean>
+  boundSecrets: string[]
+}
+
 export interface PluginContributions {
+  settings?: PluginSetting[]
   commands?: PluginCommandContribution[]
   sidebar?: PluginSidebarContribution[]
   inspector?: PluginInspectorContribution[]
@@ -760,8 +786,9 @@ export interface PluginRpcMethods {
     params: { projectId: string; limit?: number; eventTypes?: string[]; entityType?: string }
     result: unknown
   }
+  'settings.get': { params: Record<string, never>; result: PluginSettings }
   'network.fetch': {
-    params: { url: string; method?: string; headers?: Record<string, string> }
+    params: { url: string; method?: string; headers?: Record<string, string>; bearerTokenKey?: string }
     result: { status: number; headers: Record<string, string>; body: string }
   }
   'notifications.show': { params: { title: string; body: string }; result: void }
@@ -848,6 +875,7 @@ export const PLUGIN_RPC_METHOD_NAMES = [
   'evidence.list',
   'evidence.create',
   'activity.list',
+  'settings.get',
   'network.fetch',
   'notifications.show',
   'clipboard.write',

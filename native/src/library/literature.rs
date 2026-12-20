@@ -265,20 +265,25 @@ impl<'a> Literature<'a> {
         let root = self.root()?;
         let limit = limit.clamp(1, 200);
         let offset = offset.max(0);
+        // Workflow queries lock global before project. Never wait for global
+        // while holding the project connection during a parallel graph load.
+        let links = handle.with_app(|conn| link_rows(conn, project_id, filters))?;
+        let papers = global.with_app(|conn| {
+            let mut papers = Vec::with_capacity(links.len());
+            for link in links {
+                if let Some(paper) = paper_row(conn, &link.paper_id).map_err(|error| {
+                    AppError::new(ErrorCode::Internal, format!("paper lookup failed: {error}"))
+                })? {
+                    papers.push((link, paper));
+                }
+            }
+            Ok(papers)
+        })?;
         let items = handle.with_app(|conn| {
-            let links = link_rows(conn, project_id, filters)?;
             let notes = note_ids(conn, project_id)?;
             let mut items: Vec<Value> = Vec::new();
             let mut total = 0i64;
-            for link in links {
-                let Some(paper) = global.with_app(|global| {
-                    paper_row(global, &link.paper_id).map_err(|error| {
-                        AppError::new(ErrorCode::Internal, format!("paper lookup failed: {error}"))
-                    })
-                })?
-                else {
-                    continue;
-                };
+            for (link, paper) in papers {
                 let paper = paper.in_project(conn, project_id)?;
                 let metadata = link
                     .metadata

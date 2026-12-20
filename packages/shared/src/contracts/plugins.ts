@@ -7,6 +7,8 @@ import type {
   PluginActivationMode,
   PluginGrants,
   PluginInfo,
+  PluginSettingChange,
+  PluginSettings,
   PluginPermission,
   PluginRegistryInfo,
   PluginUpdateCheckResult
@@ -61,6 +63,11 @@ export interface PluginCommands {
     req: { pluginId: string; mode: PluginActivationMode; confirmBackground?: boolean }
     res: PluginInfo
   }
+  'plugins.settings.get': { req: { pluginId: string }; res: PluginSettings }
+  'plugins.settings.update': {
+    req: { pluginId: string; changes: PluginSettingChange[] }
+    res: PluginSettings
+  }
   'plugins.commands.list': { req: void; res: PluginCommandView[] }
 
   /** Answer to an outstanding `ui.prompt` / `ui.confirm` request. */
@@ -103,7 +110,7 @@ export interface PluginCommands {
     res: PluginInfo
   }
   /** Manual full check; also runs the safe silent updates. */
-  'plugins.market.checkUpdates': { req: void; res: PluginUpdateCheckResult[] }
+  'plugins.market.checkUpdates': { req: void | { pluginId: string }; res: PluginUpdateCheckResult[] }
   'plugins.market.update': {
     req: { pluginId: string } & MarketGrantInput
     res: PluginInfo

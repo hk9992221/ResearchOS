@@ -5,6 +5,7 @@ import { PLUGIN_API_VERSION, PLUGIN_PERMISSIONS, isPluginPermission } from '@res
 import { z } from 'zod'
 
 import { invalidManifest } from './errors'
+import { NETWORK_DOMAIN_PATTERN } from './permissions'
 
 /** Hard limits; a manifest is a small declarative document, never a payload. */
 export const MAX_MANIFEST_BYTES = 64 * 1024
@@ -75,6 +76,13 @@ const editorSchema = z
 
 const contributionsSchema = z
   .object({
+    settings: z.array(z.union([
+      z.object({ id: contributionId, title: contributionTitle, type: z.enum(['text', 'boolean']) }).strict(),
+      z.object({
+        id: contributionId, title: contributionTitle, type: z.literal('secret'),
+        host: z.string().max(253).regex(NETWORK_DOMAIN_PATTERN).refine(host => !host.startsWith('*.'))
+      }).strict()
+    ])).max(32).optional(),
     commands: z.array(commandSchema).max(MAX_CONTRIBUTIONS).optional(),
     sidebar: z.array(sidebarSchema).max(MAX_CONTRIBUTIONS).optional(),
     inspector: z.array(inspectorSchema).max(MAX_CONTRIBUTIONS).optional(),
@@ -150,6 +158,9 @@ export function validateManifestSemantics(manifest: PluginManifest): void {
     if (!isPluginPermission(permission)) invalidManifest(`unknown permission ${String(permission)}`)
   }
   validateContributionIds(manifest.contributes)
+  if (manifest.contributes?.settings?.some(field => field.type === 'secret') && !manifest.permissions.includes('network')) {
+    invalidManifest('token bindings require network permission')
+  }
   const events = manifest.activationEvents ?? []
   if (new Set(events).size !== events.length) invalidManifest('activationEvents must be unique')
   const slots = manifest.contributes
@@ -186,6 +197,7 @@ function assertSafeRelativeFile(file: string, field: string): void {
 function validateContributionIds(contributions: PluginContributions | undefined): void {
   if (contributions === undefined) return
   const groups: Array<[string, Array<{ id: string }> | undefined]> = [
+    ['settings', contributions.settings],
     ['commands', contributions.commands],
     ['sidebar', contributions.sidebar],
     ['inspector', contributions.inspector],
@@ -228,9 +240,10 @@ function validateContributionIds(contributions: PluginContributions | undefined)
   }
 }
 
-/** Normalized contributions (always four arrays, never undefined). */
+/** Normalized contributions, including optional settings for the host dialog. */
 export function normalizedContributions(manifest: PluginManifest): PluginContributions {
   return {
+    ...(manifest.contributes?.settings && { settings: [...manifest.contributes.settings] }),
     commands: [...(manifest.contributes?.commands ?? [])],
     sidebar: [...(manifest.contributes?.sidebar ?? [])],
     inspector: [...(manifest.contributes?.inspector ?? [])],

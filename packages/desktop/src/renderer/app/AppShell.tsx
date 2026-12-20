@@ -262,10 +262,11 @@ export function AppShell({
   ])
 
   const sidebarProject = useMemo(() => {
-    if (currentProjectId === null) return null
+    if (!workspaceOpen || currentProjectId === null) return null
     const project = projects.find((candidate) => candidate.id === currentProjectId)
+    if (projectsQuery.isSuccess && !project && routeProjectId !== currentProjectId) return null
     return { id: currentProjectId, name: project?.name ?? t('shell.page.projects') }
-  }, [currentProjectId, projects, t])
+  }, [workspaceOpen, currentProjectId, projects, projectsQuery.isSuccess, routeProjectId, t])
 
   const badges = useMemo<Partial<Record<RouteKind, string | number>> | undefined>(
     () => (mcpPending > 0 ? { settings: mcpPending } : undefined),

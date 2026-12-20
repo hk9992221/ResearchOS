@@ -6,8 +6,9 @@
 
 .activation {
   display: block;
-  width: 100%;
-  min-width: 9rem;
+  width: auto;
+  min-width: 10rem;
+  max-width: 70%;
   padding: var(--space-1) var(--space-2);
   margin-block: var(--space-1);
   border: var(--border-width) solid var(--border-default);
@@ -156,11 +157,116 @@
   font-size: var(--text-caption-size);
 }
 
-.nameCell {
+.installed {
+  overflow-x: auto;
+}
+
+.installed table {
+  table-layout: fixed;
+  min-width: 32rem;
+}
+
+.installed th:nth-child(2) {
+  width: 18%;
+}
+
+.installed th:nth-child(3) {
+  width: 20%;
+}
+
+.installed th:last-child {
+  width: 8rem;
+}
+
+.installed td {
+  overflow-wrap: anywhere;
+}
+
+.settingRow {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
+}
+
+.settingRow {
+  justify-content: space-between;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.toggle {
+  appearance: none;
+  vertical-align: middle;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  border: 0;
+  padding: 3px;
+  margin: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  background: var(--text-muted);
+  transition: background var(--motion-hover) var(--motion-ease);
+}
+
+.toggle::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  transition: transform var(--motion-hover) var(--motion-ease);
+}
+
+.toggle:checked {
+  background: var(--accent-default);
+}
+
+.toggle:checked::before {
+  transform: translateX(16px);
+  background: var(--accent-on);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 3px;
+}
+
+.toggle:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .toggle::before {
+    transition: none;
+  }
+}
+
+.preferences,
+.customSettings {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--text-primary);
+}
+
+.customSettings {
+  border-top: var(--border-width) solid var(--border-default);
+  padding-top: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.secret {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.uninstall {
+  margin-right: auto;
 }
 
 .pluginName {

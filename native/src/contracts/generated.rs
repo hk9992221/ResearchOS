@@ -271,6 +271,8 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "notes.updateMeta",
     "plugins.activate",
     "plugins.activation.set",
+    "plugins.settings.get",
+    "plugins.settings.update",
     "plugins.commands.list",
     "plugins.disable",
     "plugins.enable",

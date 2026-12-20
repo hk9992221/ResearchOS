@@ -359,6 +359,7 @@ export function toPluginInfo(record: PluginRecord): PluginInfo {
     networkDomains: [...record.networkDomains],
     renderer: record.renderer,
     contributions: {
+      ...(record.contributions.settings && { settings: [...record.contributions.settings] }),
       commands: [...(record.contributions.commands ?? [])],
       sidebar: [...(record.contributions.sidebar ?? [])],
       inspector: [...(record.contributions.inspector ?? [])],

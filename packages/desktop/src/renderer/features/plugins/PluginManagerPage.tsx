@@ -129,9 +129,10 @@ export function PluginManagerPage(): JSX.Element {
   }
 
   const enable = (plugin: PluginInfo): void => {
-    if (plugin.permissions.length === 0) {
+    if (plugin.permissions.every(scope => plugin.granted.includes(scope)) &&
+        (!plugin.permissions.includes('network') || plugin.networkDomains.length > 0)) {
       void run(`enable:${plugin.id}`, async () => {
-        await ipc.invoke('plugins.enable', { pluginId: plugin.id, permissions: [] })
+        await ipc.invoke('plugins.enable', { pluginId: plugin.id })
       })
       return
     }
@@ -243,6 +244,18 @@ export function PluginManagerPage(): JSX.Element {
   }
 
   const updateInstalled = (plugin: PluginInfo): void => {
+    if (plugin.sourceType === 'local') {
+      void run('update:' + plugin.id, async () => {
+        const file = await ipc.invoke('app.pickFile', {
+          title: t('pages.plugins.pick_zip'),
+          filters: [{ name: 'Zip', extensions: ['zip'] }]
+        })
+        if (file.canceled || !file.paths[0]) return
+        await ipc.invoke('plugins.update', { pluginId: plugin.id, sourcePath: file.paths[0] })
+        toastInstalled('update_done', plugin.name)
+      })
+      return
+    }
     void updateMarket({
       pluginId: plugin.id,
       name: plugin.name,
@@ -251,9 +264,9 @@ export function PluginManagerPage(): JSX.Element {
     })
   }
 
-  const checkUpdates = async (): Promise<void> => {
+  const checkUpdates = async (plugin: PluginInfo): Promise<void> => {
     await run('check-updates', async () => {
-      const results = await ipc.invoke('plugins.market.checkUpdates')
+      const results = await ipc.invoke('plugins.market.checkUpdates', { pluginId: plugin.id })
       const updated = results.filter((result) => result.state === 'updated').length
       const pending = results.filter(
         (result) => result.state === 'pending-approval' || result.state === 'available'
@@ -410,6 +423,23 @@ export function PluginManagerPage(): JSX.Element {
                 await ipc.invoke('plugins.disable', { pluginId: plugin.id })
               })
             }
+            onPermissions={plugin => setGrant({
+              name: plugin.name,
+              permissions: plugin.permissions,
+              networkDomains: plugin.networkDomains,
+              granted: plugin.granted,
+              confirm: (permissions, networkDomains) => {
+                setGrant(null)
+                void run('grants:' + plugin.id, async () => {
+                  await ipc.invoke('plugins.grants.set', {
+                    pluginId: plugin.id,
+                    permissions,
+                    networkDomains,
+                    confirmWriteScopes: permissions.some(isPluginWritePermission)
+                  })
+                })
+              }
+            })}
             onUninstall={setUninstallTarget}
             onUpdate={updateInstalled}
             onAutoUpdate={(plugin, enabled) =>
@@ -417,7 +447,8 @@ export function PluginManagerPage(): JSX.Element {
                 await ipc.invoke('plugins.setAutoUpdate', { pluginId: plugin.id, enabled })
               })
             }
-            onCheckUpdates={() => void checkUpdates()}
+            error={error}
+            onCheckUpdates={plugin => void checkUpdates(plugin)}
           />
         )
       ) : (

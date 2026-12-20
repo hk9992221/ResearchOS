@@ -147,6 +147,13 @@ pub fn to_info(record: &PluginRecord) -> Value {
             .unwrap_or_default();
         contributions.insert(key.to_owned(), Value::Array(list));
     }
+    if let Some(settings) = record
+        .contributions
+        .get("settings")
+        .filter(|v| v.is_array())
+    {
+        contributions.insert("settings".into(), settings.clone());
+    }
     let mut map = Map::new();
     map.insert("id".into(), Value::String(record.id.clone()));
     map.insert("name".into(), Value::String(record.name.clone()));
@@ -330,7 +337,15 @@ impl PluginStore {
         plugin_id: &str,
         setting: &str,
     ) -> Result<(), AppError> {
-        let key = super::activation::key(plugin_id);
+        self.save_setting(workspace, &super::activation::key(plugin_id), setting)
+    }
+
+    pub(super) fn save_setting(
+        &self,
+        workspace: &WorkspaceId,
+        key: &str,
+        setting: &str,
+    ) -> Result<(), AppError> {
         let handle = self.global(workspace)?;
         handle.with(|conn| {
             conn.execute(
@@ -378,8 +393,11 @@ impl PluginStore {
                         "plugin registration changed during uninstall",
                     ));
                 }
-                tx.execute("DELETE FROM settings WHERE key=?", [key])
-                    .map_err(sql_error)?;
+                tx.execute(
+                    "DELETE FROM settings WHERE key IN (?, ?)",
+                    [key, super::settings::key(id)],
+                )
+                .map_err(sql_error)?;
                 tx.commit().map_err(sql_error)
             })
             .map_err(storage_error)

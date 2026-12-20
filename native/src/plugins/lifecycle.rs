@@ -367,6 +367,7 @@ impl PluginHandler {
         let backup = stage(&self.store.plugins_root()?)?;
         let old = backup.path().join("removed");
         let exists = dir.try_exists().map_err(io_error)?;
+        let preferences = crate::plugins::settings::Preferences::load(&self.store, w, &row)?;
         self.stop_runtime(id, "uninstall")?;
         if exists {
             if let Err(error) = fs::rename(&dir, &old) {
@@ -386,6 +387,7 @@ impl PluginHandler {
             self.resume_row(ctx, &row)?;
             return Err(error);
         }
+        preferences.forget();
         self.changed(id, Some(false));
         Ok(json!({"removed":true}))
     }

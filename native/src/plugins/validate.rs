@@ -4,9 +4,11 @@ pub(super) fn request(channel: &str, payload: &Payload) -> Result<(), AppError> 
     let fields: &[&str] = match channel {
         "plugins.list"
         | "plugins.commands.list"
-        | "plugins.market.checkUpdates"
         | "plugins.registries.list"
         | "plugins.market.settings.get" => return Ok(()),
+        "plugins.market.checkUpdates" if payload.is_absent() || payload.is_null() => return Ok(()),
+        "plugins.market.checkUpdates" | "plugins.settings.get" => &["pluginId"],
+        "plugins.settings.update" => &["pluginId", "changes"],
         "plugins.activate" => &["pluginId", "kind", "id"],
         "plugins.activation.set" => &["pluginId", "mode", "confirmBackground"],
         "plugins.install" => &["sourcePath", "enable"],
@@ -61,6 +63,7 @@ pub(super) fn request(channel: &str, payload: &Payload) -> Result<(), AppError> 
         };
         let valid = match field {
             "params" => true,
+            "changes" => item.as_array().is_some_and(|a| (1..=32).contains(&a.len())),
             "id" if channel == "plugins.activate" => {
                 item.as_str().is_some_and(manifest::valid_contribution_id)
             }

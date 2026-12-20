@@ -6,7 +6,11 @@ use crate::plugins::{
 };
 use serde_json::json;
 use std::time::Duration;
-pub(super) fn fetch(params: &Map<String, Value>, domains: &[String]) -> Result<Value, AppError> {
+pub(super) fn fetch(
+    params: &Map<String, Value>,
+    domains: &[String],
+    bearer: impl FnOnce(&str, &url::Url) -> Result<String, AppError>,
+) -> Result<Value, AppError> {
     let url = url::Url::parse(string_param(params, "url")?)
         .map_err(|_| invalid("invalid plugin URL", "url"))?;
     let host = url
@@ -74,6 +78,23 @@ pub(super) fn fetch(params: &Map<String, Value>, domains: &[String]) -> Result<V
     if !matches!(method, "GET" | "HEAD" | "POST") {
         return Err(invalid("unsupported plugin request method", "method"));
     }
+    let token = if let Some(key) = params.get("bearerTokenKey") {
+        if headers.contains_key("authorization") {
+            return Err(invalid("conflicting authorization headers", "headers"));
+        }
+        let token = bearer(
+            key.as_str()
+                .ok_or_else(|| invalid("invalid token key", "bearerTokenKey"))?,
+            &url,
+        )?;
+        let mut value = ureq::http::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| invalid("invalid token", "bearerTokenKey"))?;
+        value.set_sensitive(true);
+        headers.insert("authorization", value);
+        Some(token)
+    } else {
+        None
+    };
     *request.headers_mut() = headers;
     let mut response = client.run(request).map_err(network_error)?;
     if response.status().is_redirection() {
@@ -82,10 +103,14 @@ pub(super) fn fetch(params: &Map<String, Value>, domains: &[String]) -> Result<V
             "plugin redirects are blocked",
         ));
     }
+    let redact = |s: &str| match &token {
+        Some(secret) => s.replace(secret, "[redacted]"),
+        None => s.to_owned(),
+    };
     let received: Map<_, _> = response
         .headers()
         .iter()
-        .filter_map(|(k, v)| Some((k.as_str().to_string(), json!(v.to_str().ok()?))))
+        .filter_map(|(k, v)| Some((k.as_str().to_string(), json!(redact(v.to_str().ok()?)))))
         .collect();
     let bytes = response
         .body_mut()
@@ -94,6 +119,6 @@ pub(super) fn fetch(params: &Map<String, Value>, domains: &[String]) -> Result<V
         .read_to_vec()
         .map_err(network_error)?;
     Ok(
-        json!({"status":response.status().as_u16(),"headers":received,"body":String::from_utf8_lossy(&bytes)}),
+        json!({"status":response.status().as_u16(),"headers":received,"body":redact(&String::from_utf8_lossy(&bytes))}),
     )
 }

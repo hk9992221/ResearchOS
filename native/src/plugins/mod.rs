@@ -26,6 +26,7 @@ pub mod ports;
 pub mod prompt;
 pub mod rpc;
 mod source;
+mod settings;
 pub mod storage;
 pub mod store;
 pub use http::{MarketReply, MarketTransport};

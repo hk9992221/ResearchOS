@@ -160,6 +160,16 @@ export const pluginValidators = {
     mode: z.enum(['developer', 'onDemand', 'workspace']),
     confirmBackground: z.boolean().optional()
   }).strict()),
+  'plugins.settings.get': validatorOf(pluginIdSchema),
+  'plugins.settings.update': validatorOf(z.object({
+    pluginId,
+    changes: z.array(z.discriminatedUnion('type', [
+      z.object({ id: z.string().min(1).max(128), type: z.literal('text'), value: z.string().max(4096) }).strict(),
+      z.object({ id: z.string().min(1).max(128), type: z.literal('boolean'), value: z.boolean() }).strict(),
+      z.object({ id: z.string().min(1).max(128), type: z.literal('secret'), host: z.string().max(253),
+        value: z.string().regex(/^[!-~]{1,2048}$/).nullable() }).strict()
+    ])).min(1).max(32)
+  }).strict()),
   'plugins.commands.list': noPayload,
   'plugins.prompt.respond': validatorOf(promptRespondSchema),
   'plugins.host.context.set': validatorOf(hostContextSetSchema),
@@ -169,7 +179,7 @@ export const pluginValidators = {
   'plugins.market.install': validatorOf(marketInstallSchema),
   'plugins.market.previewGithub': validatorOf(githubPreviewSchema),
   'plugins.market.installFromGithub': validatorOf(githubInstallSchema),
-  'plugins.market.checkUpdates': noPayload,
+  'plugins.market.checkUpdates': validatorOf(pluginIdSchema.optional()),
   'plugins.market.update': validatorOf(marketUpdateSchema),
   'plugins.setAutoUpdate': validatorOf(autoUpdateSchema),
   'plugins.registries.list': noPayload,

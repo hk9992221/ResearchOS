@@ -3,6 +3,8 @@ import * as path from 'node:path'
 
 import type {
   PluginActivationMode,
+  PluginSettingChange,
+  PluginSettings,
   PluginCommandView,
   PluginContributions,
   PluginInfo,
@@ -18,6 +20,8 @@ import { AppErrorCode, appError } from '../../errors'
 import type { Logger } from '../../logger'
 import type { Paths } from '../../paths'
 import { SettingsStore } from '../../settings'
+import { KeyringSecretStore, type SecretStore } from '../ai/secrets'
+import { PluginPreferences } from './preferences'
 import { activationKey, activationPolicy, matchesEntry } from './activation'
 import type { GlobalHandle } from '../../workspace/handle'
 import { PluginCommandRegistry } from './commands'
@@ -84,6 +88,7 @@ export interface PluginWorkspace {
 }
 
 export interface PluginServiceOptions {
+  pluginSecrets?: SecretStore
   workspace: PluginWorkspace
   runtime: PluginRuntime
   clock?: Clock
@@ -147,6 +152,7 @@ export class PluginService {
   private readonly logger: Logger | undefined
   private readonly confirm: ConfirmService
   private readonly settings: SettingsStore
+  private readonly preferences: PluginPreferences
   private readonly registered = new Map<string, LoadedPlugin>()
   private readonly active = new Set<string>()
   private readonly starting = new Map<string, Promise<void>>()
@@ -166,6 +172,8 @@ export class PluginService {
     this.runtime = options.runtime
     this.clock = options.clock ?? new SystemClock()
     this.settings = new SettingsStore(this.workspace.global.db, 'workspace', this.clock)
+    this.preferences = new PluginPreferences(this.workspace.root, this.settings,
+      options.pluginSecrets ?? new KeyringSecretStore('ResearchOS.Plugin'))
     this.logger = options.logger
     this.confirm = options.confirm ?? new ConfirmService({ clock: this.clock })
     this.files =
@@ -174,6 +182,7 @@ export class PluginService {
       options.blobs ?? new PluginBlobStore({ pluginsRoot: this.pluginsRoot(), files: this.files })
     this.prompts = options.prompts ?? new PluginPromptBroker()
     this.rpc = new PluginRpcRouter({
+      preferences: this.preferences,
       store: this.store,
       projectWritable: projectId => {
         const status = this.workspace.global.db.prepare('SELECT status FROM projects WHERE id=?').pluck().get(projectId)
@@ -247,6 +256,14 @@ export class PluginService {
 
   get promptBroker(): PluginPromptBroker {
     return this.prompts
+  }
+
+  getSettings(pluginId: string): Promise<PluginSettings> {
+    return this.preferences.view(this.store.require(pluginId))
+  }
+
+  updateSettings(pluginId: string, changes: PluginSettingChange[]): Promise<PluginSettings> {
+    return this.preferences.update(this.store.require(pluginId), changes)
   }
 
   commandsList(): PluginCommandView[] {
@@ -588,6 +605,7 @@ export class PluginService {
     rmSync(dir, { recursive: true, force: true })
     this.store.delete(pluginId)
     this.settings.delete(activationKey(pluginId))
+    await this.preferences.forget(pluginId)
     this.commands.unregister(pluginId)
     this.logger?.info('plugin uninstalled', { pluginId, version: record.version })
     this.emitChanged()

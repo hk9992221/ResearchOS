@@ -37,6 +37,7 @@ import type { Paths } from '../../paths'
 import type { PluginStorageStore } from './storage'
 import { assertPermission, isHostAllowed } from './permissions'
 import type { PluginRecord } from './store'
+import type { PluginPreferences } from './preferences'
 import { PluginStore } from './store'
 import type { PluginBlobStore } from './blobs'
 import type {
@@ -86,6 +87,7 @@ export interface PluginFetch {
 }
 
 export interface PluginRpcRouterOptions {
+  preferences?: PluginPreferences
   store: PluginStore
   projectWritable?(projectId:string):boolean
   backgroundApproved?(pluginId: string): boolean
@@ -198,6 +200,7 @@ const METHOD_DEFINITIONS: Readonly<Record<PluginRpcMethod, MethodDefinition>> = 
   'ui.toast': { scope: null, summary: 'show a host toast', write: false },
   'ui.navigate': { scope: null, summary: 'navigate the host shell', write: false },
   'host.getContext': { scope: null, summary: 'read host context', write: false },
+  'settings.get': { scope: null, summary: 'read plugin preferences', write: false },
   'network.fetch': { scope: 'network', summary: 'fetch a remote URL', write: false },
   'notifications.show': { scope: 'notifications', summary: 'show a notification', write: false },
   'clipboard.write': { scope: 'clipboard', summary: 'write to the clipboard', write: false },
@@ -219,6 +222,7 @@ const networkParams = z
   .object({
     url: z.string().url().max(2048),
     method: z.enum(['GET', 'HEAD', 'POST']).optional(),
+    bearerTokenKey: z.string().min(1).max(128).optional(),
     headers: z.record(z.string().max(200), z.string().max(2000)).optional()
   })
   .strict()
@@ -646,6 +650,12 @@ export class PluginRpcRouter {
             ...(backgroundApproved === undefined ? {} : { backgroundApproved })
           }
         }
+      case 'settings.get':
+        return (params, ctx) => {
+          emptyParams.parse(params)
+          if (!this.options.preferences) throw externalUnavailable('settings.get')
+          return this.options.preferences.view(ctx.record)
+        }
       case 'network.fetch':
         return (params, ctx) => this.networkFetch(params, ctx)
       case 'notifications.show': {
@@ -797,9 +807,20 @@ export class PluginRpcRouter {
     }
     const fetchImpl = this.options.fetchImpl ?? (globalThis.fetch as unknown as PluginFetch | undefined)
     if (fetchImpl === undefined) throw externalUnavailable('network.fetch')
+    const requestHeaders = { ...value.headers }
+    let token: string | undefined
+    if (value.bearerTokenKey !== undefined) {
+      if (!this.options.preferences) throw externalUnavailable('settings.get')
+      if (Object.keys(requestHeaders).some(key => ['host', 'authorization', 'proxy-authorization'].includes(key.trim().toLowerCase()))) {
+        throw appError(AppErrorCode.InvalidArgument, 'Conflicting authorization headers')
+      }
+      token = await this.options.preferences.bearer(context.record, value.bearerTokenKey, url)
+      requestHeaders.Authorization = 'Bearer ' + token
+    }
+    const redact = (s: string) => token ? s.replaceAll(token, '[redacted]') : s
     const response = await fetchImpl(value.url, {
       method: value.method ?? 'GET',
-      headers: value.headers ?? {},
+      headers: requestHeaders,
       redirect: 'manual'
     })
     if (response.status >= 300 && response.status < 400) {
@@ -822,9 +843,9 @@ export class PluginRpcRouter {
     }
     const headers: Record<string, string> = {}
     response.headers.forEach((headerValue, key) => {
-      headers[key] = headerValue
+      headers[key] = redact(headerValue)
     })
-    return { status: response.status, headers, body: text }
+    return { status: response.status, headers, body: redact(text) }
   }
 }
 

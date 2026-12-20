@@ -11,11 +11,18 @@
   transition: width var(--motion-panel) var(--motion-ease);
 }
 
+@media (max-height: 740px) {
+  .sidebar {
+    gap: var(--space-2);
+  }
+}
+
 .collapsed {
   width: var(--sidebar-collapsed-width);
 }
 
 .brand {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--component-gap);
@@ -70,6 +77,16 @@
 .groupSystem {
   padding-top: var(--space-3);
   border-top: var(--border-width) solid var(--border-default);
+}
+
+.group:first-of-type {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.group:last-child,
+.group .item {
+  flex-shrink: 0;
 }
 
 .sectionLabel {

@@ -12,6 +12,7 @@ export interface GrantTarget {
   readonly name: string
   readonly permissions: readonly PluginPermission[]
   readonly networkDomains: readonly string[]
+  readonly granted?: readonly PluginPermission[]
 }
 
 /**
@@ -31,7 +32,7 @@ export function PermissionDialog({
 }): JSX.Element {
   const t = useT()
   const [selected, setSelected] = useState<Set<PluginPermission>>(
-    () => new Set(target?.permissions ?? [])
+    () => new Set(target?.granted ?? target?.permissions ?? [])
   )
   const [domains, setDomains] = useState((target?.networkDomains ?? []).join('\n'))
 
@@ -69,7 +70,7 @@ export function PermissionDialog({
               )
             }}
           >
-            {t('pages.plugins.permissions_confirm')}
+            {t(target?.granted ? 'pages.plugins.settings_save' : 'pages.plugins.permissions_confirm')}
           </Button>
         </>
       }

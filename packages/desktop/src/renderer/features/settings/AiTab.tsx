@@ -296,7 +296,7 @@ export function AiTab(): JSX.Element {
         )}
       </Card>
 
-      <Card title={t('pages.settings.ai.card_models')}>
+      <Card title={t('pages.settings.ai.card_models')} collapsible defaultOpen={false}>
         {providers.length === 0 ? (
           <p>{t('pages.settings.ai.empty_no_provider')}</p>
         ) : (
