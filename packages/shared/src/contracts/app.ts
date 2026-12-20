@@ -57,6 +57,7 @@ export interface AppCommands {
   /** Native stack self-check surfaced in the renderer (better-sqlite3 + FTS5 + sqlite-vec + drizzle). */
   'app.nativeSmoke': { req: void; res: DbSmokeResult }
 
+  'app.openMinerUTokens': { req: void; res: void }
   'app.pickFolder': {
     req: { title?: string; defaultPath?: string; multi?: boolean }
     res: OpenPathResult

@@ -68,6 +68,30 @@ fn token_entry(l: &Literature) -> Result<KeyringEntry> {
         format!("researchos.mineru.{hash}"),
     ))
 }
+
+// A token may carry its own creation and expiry dates. Treat these claims only
+// as display hints. MinerU remains responsible for accepting the credential.
+fn token_dates(raw: &str) -> Option<(Option<String>, Option<String>)> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use chrono::{DateTime, Local};
+    let mut parts = raw.split('.');
+    let (_header, payload, _signature) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    let day = |key: &str| {
+        let seconds = claims.get(key)?.as_i64()?;
+        if !(1..253_402_214_400).contains(&seconds) {
+            return None;
+        }
+        let at = DateTime::from_timestamp(seconds, 0)?;
+        Some(at.with_timezone(&Local).date_naive().to_string())
+    };
+    Some((day("iat"), day("exp")))
+}
+
 fn permit_entry(token: &KeyringEntry, job: &str) -> KeyringEntry {
     KeyringEntry::new(&token.service, format!("{}.task.{job}", token.account))
 }
@@ -407,11 +431,19 @@ impl LibraryHandlers {
                     }
                     _ => return Err(invalid("MinerU 令牌无效", "token")),
                 }
-                let configured = vault.get(&token)?.is_some();
+                let stored = vault.get(&token)?;
+                let (issued, expires) = stored.as_deref().and_then(token_dates).unwrap_or_default();
                 let model = ChatModel::current(l.session)
                     .map(|v| v.label())
                     .unwrap_or_default();
-                Ok(json!({"configured":configured,"model":model}))
+                let mut config = json!({"configured":stored.is_some(), "model":model});
+                if let Some(day) = issued {
+                    config["issuedOn"] = json!(day);
+                }
+                if let Some(day) = expires {
+                    config["expiresOn"] = json!(day);
+                }
+                Ok(config)
             }
             "literature.reading.check"
             | "literature.reading.progress"

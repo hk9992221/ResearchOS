@@ -19,6 +19,7 @@ pub const APP_CHANNELS: &[&str] = &[
     "app.nativeSmoke",
     "app.preferences.set",
     "app.theme.set",
+    "app.openMinerUTokens",
     "app.pickFile",
     "app.saveFile",
     "app.saveTextFile",
@@ -491,6 +492,10 @@ impl DomainHandler for AppHandlers {
             }
             "app.theme.get" => Ok(CommandOutcome::data(self.theme()?)),
             "app.flush" => self.flush(payload),
+            "app.openMinerUTokens" => {
+                self.host.open_mineru_tokens()?;
+                Ok(CommandOutcome::Empty)
+            }
             "app.pickFolder" => self.pick_folder(payload),
             "app.log" => Self::log(payload),
             _ => Err(AppError::new(

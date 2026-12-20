@@ -577,7 +577,7 @@ export interface LiteratureCommands {
   'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string; color?: string; comment?: string }; res: ReadingAnchor }
   'literature.reading.decorate': { req: PaperScope & { id: string; color?: string; comment?: string; hidden?: boolean }; res: { updated: boolean } }
   'literature.reading.jobs': { req: { projectId: string }; res: ReadingTask[] }
-  'literature.reading.configure': { req: { token?: string | null }; res: { configured: boolean; model: string } }
+  'literature.reading.configure': { req: { token?: string | null }; res: { configured: boolean; model: string; issuedOn?: string; expiresOn?: string } }
   'literature.reading.check': { req: { projectId: string; items: Array<{ paperId: string; revisionId?: string }> }; res: ReadingCheck[] }
   'literature.reading.batch': { req: ReadingBatch; res: ReadingProgress[] }
   'literature.reading.progress': { req: { projectId: string; items: ReadingFile[] }; res: ReadingProgress[] }

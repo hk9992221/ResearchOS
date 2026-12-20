@@ -42,6 +42,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "app.update.download",
     "app.log",
     "app.nativeSmoke",
+    "app.openMinerUTokens",
     "app.pickFile",
     "app.pickFolder",
     "app.preferences.get",
@@ -390,7 +391,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
 ];
 
 /// Number of channels in the shared contract at generation time.
-pub const COMMAND_CHANNEL_COUNT: usize = 380;
+pub const COMMAND_CHANNEL_COUNT: usize = 381;
 
 /// Stable application error codes, transcribed from `AppErrorCode` in
 /// packages/shared/src/errors.ts. Codes are matched, never messages.

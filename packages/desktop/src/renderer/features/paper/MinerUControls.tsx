@@ -1,21 +1,24 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ExternalLink, Pencil } from 'lucide-react'
 import type { MinerUMode, ReadingCheck } from '@researchos/shared'
-import { Badge, Banner, Button } from '../../design/components'
-import { ipc } from '../../lib/ipc'
+import { Badge, Banner, Button, IconButton } from '../../design/components'
+import { hasBridge, ipc } from '../../lib/ipc'
+import { pushToast } from '../../state/toasts'
+import { useConfiguration, useLocalDay } from './mineru-token'
 import { useT, type Translations } from '../../i18n'
 import styles from './attachments.module.css'
 
-const configKey = ['literature', 'mineru', 'configuration']
-export function useConfiguration(enabled = true) {
-  return useQuery({queryKey:configKey, enabled, retry:false,
-    queryFn: () => ipc.invoke('literature.reading.configure', {}), staleTime:0})
-}
+export { useConfiguration } from './mineru-token'
 
 export function Credentials() {
   const t = useT()
-  const client = useQueryClient()
   const config = useConfiguration()
+  const today = useLocalDay()
+  const schedule = config.data?.schedule
+  const due = schedule && schedule.expiry <= today
+  const status = !due ? 'pages.pdf.configured' : schedule.source === 'estimate'
+    ? 'pages.pdf.token_due' : schedule.expiry === today ? 'pages.pdf.token_today' : 'pages.pdf.token_expired'
+  const [editing, setEditing] = useState<string | null>(null)
   const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -23,22 +26,53 @@ export function Credentials() {
     setBusy(true)
     setError('')
     try {
-      const updated = await ipc.invoke('literature.reading.configure', {token:value})
-      client.setQueryData(configKey,updated)
+      await config.saveToken(value)
+      setEditing(null)
       setToken('')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally { setBusy(false) }
   }
   return <div className={styles.list}>
-    <label className={styles.line}>
-      {t('pages.pdf.token')}
-      {config.data?.configured && <Badge tone="neutral">{t('pages.pdf.configured')}</Badge>}
-      <input type="password" autoComplete="new-password" maxLength={8192} value={token}
-        onChange={e => setToken(e.target.value)} />
-    </label>
+    <div className={styles.tokenHeader}>
+      <span>{t('pages.pdf.token')}</span>
+      {schedule && <>
+        <Badge tone={!due ? 'neutral' : status === 'pages.pdf.token_expired' ? 'danger' : 'warning'}>
+          {t(status)}
+        </Badge>
+        {editing === null ? <span className={styles.tokenDate}>
+          <time dateTime={schedule.expiry}>
+            {t(schedule.source === 'estimate' ? 'pages.pdf.token_estimate' : 'pages.pdf.token_expiry', {date:schedule.expiry})}
+          </time>
+          {schedule.source !== 'token' && <IconButton icon={Pencil} size="sm"
+            label={t('pages.pdf.token_edit_date')} disabled={busy} onClick={() => setEditing(schedule.expiry)} />}
+        </span> : <span className={styles.tokenDate}>
+          <input type="date" value={editing} aria-label={t('pages.pdf.token_edit_date')}
+            onChange={event => setEditing(event.target.value)} />
+          <Button size="sm" disabled={!editing || busy} onClick={() => {
+            config.setExpiry(editing)
+            setEditing(null)
+          }}>{t('common.save')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
+        </span>}
+      </>}
+      <a className={styles.tokenLink} href="https://mineru.net/apiManage/token" target="_blank" rel="noopener noreferrer"
+        onClick={event => {
+          if (!hasBridge()) return
+          event.preventDefault()
+          void ipc.invoke('app.openMinerUTokens').catch(() => pushToast({
+            tone: 'error', title: t('pages.pdf.token_open_failed'), message: 'https://mineru.net/apiManage/token'
+          }))
+        }}>
+        {t('pages.pdf.token_manage')} <ExternalLink size={14} aria-hidden="true" />
+      </a>
+    </div>
+    <div className={styles.line}>
+      <input type="password" aria-label={t('pages.pdf.token')} autoComplete="new-password" maxLength={8192}
+        disabled={busy} value={token} onChange={e => setToken(e.target.value)} />
+    </div>
     <div className={styles.tools}>
-      <Button size="sm" disabled={busy || !token.trim()} onClick={() => void save(token.trim())}>{t('pages.pdf.save_token')}</Button>
+      <Button size="sm" disabled={busy || !config.data || !token.trim()} onClick={() => void save(token.trim())}>{t('pages.pdf.save_token')}</Button>
       {config.data?.configured && <Button size="sm" variant="ghost" disabled={busy}
         onClick={() => void save(null)}>{t('pages.pdf.delete_token')}</Button>}
     </div>

@@ -30,3 +30,27 @@
 @media (max-width: 520px) { .modes { grid-template-columns: 1fr; } }
 
 .progress { width: 100%; height: 5px; margin-top: 6px; accent-color: var(--accent-default); }
+
+.tokenHeader, .tokenDate, .tokenLink {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.tokenDate { color: var(--text-secondary); font-size: var(--text-secondary-size); gap: var(--space-1); }
+.tokenDate input {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-1);
+}
+.tokenLink {
+  margin-left: auto;
+  gap: var(--space-1);
+  color: var(--accent-default);
+  font-size: var(--text-secondary-size);
+  text-decoration: none;
+}
+.tokenLink:hover { text-decoration: underline; }

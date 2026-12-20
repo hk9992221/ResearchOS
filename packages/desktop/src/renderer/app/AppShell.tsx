@@ -15,6 +15,7 @@ import { CommandPalette } from './CommandPalette'
 import { buildCommands, type PaletteCommand } from './commands'
 import { ProjectSwitcher } from './ProjectSwitcher'
 import { Sidebar, sidebarPluginEntries } from './Sidebar'
+import { MinerUTokenReminder } from '../features/paper/mineru-token'
 import { EndSession } from '../features/resume/EndSession'
 import { PluginPromptDialog } from '../features/plugins/PluginPromptDialog'
 import { TaskStrip, type TaskProgress } from './TaskStrip'
@@ -337,6 +338,7 @@ export function AppShell({
         commands={paletteCommands}
         onClose={closePalette}
       />
+      <MinerUTokenReminder key={statusQuery.data?.root} />
       <AiActivityPet />
       <PluginPromptDialog />
     </div>

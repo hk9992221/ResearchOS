@@ -69,6 +69,12 @@ pub trait ShellHost: Send + Sync {
             "File picker unavailable",
         ))
     }
+    fn open_mineru_tokens(&self) -> Result<(), AppError> {
+        Err(AppError::new(
+            ErrorCode::ExternalUnavailable,
+            "Browser unavailable",
+        ))
+    }
     fn reveal(&self, _path: &std::path::Path) -> Result<(), AppError> {
         Err(AppError::new(
             ErrorCode::ExternalUnavailable,
@@ -196,6 +202,28 @@ impl ShellHost for TauriShellHost {
                     .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))
             })
             .collect()
+    }
+    fn open_mineru_tokens(&self) -> Result<(), AppError> {
+        #[cfg(feature = "qa-fixtures")]
+        if super::fixtures::port().is_some() {
+            return Ok(());
+        }
+        // Only this fixed public address can leave the webview. No credential
+        // or caller-provided URL is ever passed to the system browser.
+        #[cfg(windows)]
+        let launcher = "explorer.exe";
+        #[cfg(target_os = "macos")]
+        let launcher = "open";
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let launcher = "xdg-open";
+        let mut child = std::process::Command::new(launcher)
+            .arg("https://mineru.net/apiManage/token")
+            .spawn()
+            .map_err(|e| AppError::new(ErrorCode::ExternalUnavailable, e.to_string()))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
     }
     fn reveal(&self, path: &std::path::Path) -> Result<(), AppError> {
         #[cfg(feature = "qa-fixtures")]

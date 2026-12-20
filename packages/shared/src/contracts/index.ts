@@ -103,6 +103,7 @@ export const COMMAND_CHANNELS = [
   'app.update.download',
   'app.log',
   'app.nativeSmoke',
+  'app.openMinerUTokens',
   'app.pickFile',
   'app.pickFolder',
   'app.preferences.get',
