@@ -17,6 +17,8 @@ pub mod app_handlers;
 pub mod dashboard;
 pub mod dashboard_port;
 pub mod drafts;
+#[cfg(feature = "qa-fixtures")]
+pub mod fixtures;
 pub mod flush;
 pub mod host;
 pub mod preferences;

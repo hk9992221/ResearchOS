@@ -43,13 +43,16 @@ pub struct ProjectInfo {
 }
 
 impl<'a> Literature<'a> {
-    fn global(&self) -> StorageResult<Arc<crate::storage::DbHandle>> {
+    pub(super) fn global(&self) -> StorageResult<Arc<crate::storage::DbHandle>> {
         self.session
             .handle(self.workspace, DatabaseKind::Global)
             .map_err(storage)
     }
 
-    fn project_handle(&self, project_id: &str) -> StorageResult<Arc<crate::storage::DbHandle>> {
+    pub(super) fn project_handle(
+        &self,
+        project_id: &str,
+    ) -> StorageResult<Arc<crate::storage::DbHandle>> {
         self.session
             .open_project(self.workspace, project_id)
             .map_err(storage)?;
@@ -86,7 +89,7 @@ impl<'a> Literature<'a> {
         })
     }
 
-    fn require_active(&self, project_id: &str) -> StorageResult<ProjectInfo> {
+    pub(super) fn require_active(&self, project_id: &str) -> StorageResult<ProjectInfo> {
         let info = self.project_info(project_id)?;
         if info.archived {
             return Err(AppError::new(
@@ -98,7 +101,7 @@ impl<'a> Literature<'a> {
         Ok(info)
     }
 
-    fn require_paper(&self, paper_id: &str) -> StorageResult<Value> {
+    pub(crate) fn require_paper(&self, paper_id: &str) -> StorageResult<Value> {
         if !is_valid_id(paper_id) {
             return Err(invalid(
                 format!(
@@ -147,10 +150,15 @@ impl<'a> Literature<'a> {
         })
     }
 
-    fn root(&self) -> StorageResult<std::path::PathBuf> {
-        self.session
+    pub(super) fn root(&self) -> StorageResult<std::path::PathBuf> {
+        let root = self
+            .session
             .root()
-            .ok_or_else(|| AppError::new(ErrorCode::NotWorkspace, "no workspace is open"))
+            .ok_or_else(|| AppError::new(ErrorCode::NotWorkspace, "no workspace is open"))?;
+        self.session
+            .ensure_generation(self.workspace)
+            .map_err(storage)?;
+        Ok(root)
     }
 
     /// Real page count of the paper's local PDF copy.
@@ -162,9 +170,12 @@ impl<'a> Literature<'a> {
         if relative.trim().is_empty() {
             return Ok(None);
         }
-        let absolute =
-            workspace_path(&self.root()?, relative).map_err(|error| invalid(error, "file_path"))?;
-        let Ok(data) = std::fs::read(&absolute) else {
+        let file = match super::resource::WorkspaceFiles::resolve(&self.root()?, relative) {
+            Ok(file) => file,
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let Ok(data) = std::fs::read(&file.absolute) else {
             return Ok(None);
         };
         let pages = pdf::page_count(&data);
@@ -476,7 +487,12 @@ impl<'a> Literature<'a> {
         })
     }
 
-    fn validate_link(&self, project_id: &str, kind: &str, id: &str) -> StorageResult<()> {
+    pub(super) fn validate_link(
+        &self,
+        project_id: &str,
+        kind: &str,
+        id: &str,
+    ) -> StorageResult<()> {
         let handle = self.project_handle(project_id)?;
         handle.with_app(|conn| {
             let table = if kind == "note" { "notes" } else { "evidence" };
@@ -758,7 +774,8 @@ fn internal(error: impl std::fmt::Display) -> AppError {
 
 /* ----------------------------------------------------------- list filters */
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PaperFilters {
     pub tag: Option<String>,
     pub author: Option<String>,
@@ -999,7 +1016,7 @@ impl CreateAnnotation {
     }
 }
 
-fn annotation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+pub(super) fn annotation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let rects: String = row.get(6)?;
     let locator: Option<String> = row.get(9)?;
     let rects: Value = serde_json::from_str(&rects).unwrap_or_else(|_| json!([]));
@@ -1079,7 +1096,7 @@ fn note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
     })
 }
 
-fn decode_fields(raw: &str) -> Value {
+pub(super) fn decode_fields(raw: &str) -> Value {
     let value: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
     let candidate = value
         .get("paper_note")

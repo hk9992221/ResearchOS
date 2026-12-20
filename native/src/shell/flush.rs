@@ -1,9 +1,6 @@
 //! Close / switch-workspace / backup flush handshake.
 //!
-//! Port of `packages/desktop/src/main/flush.ts` with the veto expressed in
-//! Rust: Electron used to quit even when the renderer reported a failed flush,
-//! which drops drafts. Here a failed or timed-out close flush keeps the window
-//! open; only a clean acknowledgement allows the close.
+//! A failed or timed-out flush keeps the window open to protect drafts.
 //!
 //! Every native flush carries a request id. An old renderer response must
 //! never release a newer close, workspace switch or backup.
@@ -14,7 +11,6 @@ use serde_json::{Map, Value};
 
 use crate::contracts::{AppError, AppEvent, ErrorCode};
 
-/// Electron's `DEFAULT_FLUSH_TIMEOUT_MS`.
 pub const DEFAULT_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Event type the renderer subscribes to (`AppEventPayload<'app.flush'>`).

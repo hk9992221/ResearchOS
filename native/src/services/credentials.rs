@@ -7,14 +7,10 @@
 //!   `researchos/provider/<providerId>/api-key` (`modules/ai/secrets.ts`).
 //! * Backup schedule: service `researchos.backup`, account `backup.<sha256>`
 //!   where the digest covers the workspace root string followed by the bytes of
-//!   the `.researchos` marker; a rotation appends `.<uuid>`
-//!   (`packages/desktop/src/main/ipc/handlers/backup.ts`).
+//!   the `.researchos` marker. A rotation appends `.<uuid>`.
 //!
-//! This module never reads a real user secret and never persists one. The
-//! production store is [`UnavailableSecretStore`] until an OS credential
-//! adapter is wired (A0 dependency decision), so a missing store is reported as
-//! `SECRET_UNAVAILABLE` instead of falling back to plaintext on disk. Tests use
-//! [`MemorySecretStore`] with random placeholders.
+//! Desktop builds use the platform credential store. Tests can supply
+//! an isolated store without accessing the user's credentials.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -210,4 +206,43 @@ impl SecretStore for MemorySecretStore {
             .remove(&(entry.service.clone(), entry.account.clone()))
             .is_some())
     }
+}
+
+/// Production uses the platform keyring. Isolated QA profiles are never allowed
+/// to read or write entries belonging to the signed-in operating system user.
+pub struct PlatformSecrets;
+fn native_entry(entry: &KeyringEntry) -> Result<keyring::Entry, AppError> {
+    keyring::Entry::new(&entry.service, &entry.account).map_err(|_| secret_unavailable())
+}
+impl SecretStore for PlatformSecrets {
+    fn get(&self, entry: &KeyringEntry) -> Result<Option<String>, AppError> {
+        match native_entry(entry)?.get_password() {
+            Ok(val) => Ok(Some(val)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(secret_unavailable()),
+        }
+    }
+    fn set(&self, entry: &KeyringEntry, secret: &str) -> Result<(), AppError> {
+        native_entry(entry)?
+            .set_password(secret)
+            .map_err(|_| secret_unavailable())
+    }
+    fn delete(&self, entry: &KeyringEntry) -> Result<bool, AppError> {
+        match native_entry(entry)?.delete_credential() {
+            Ok(()) => Ok(true),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(_) => Err(secret_unavailable()),
+        }
+    }
+}
+pub fn secrets() -> &'static dyn SecretStore {
+    static MEMORY: std::sync::LazyLock<MemorySecretStore> =
+        std::sync::LazyLock::new(MemorySecretStore::new);
+    if std::env::var_os("RESEARCHOS_ISOLATED_ROOT").is_some() {
+        if std::env::var_os("RESEARCHOS_TEST_SECRETS").is_some() {
+            return &*MEMORY;
+        }
+        return &UnavailableSecretStore;
+    }
+    &PlatformSecrets
 }

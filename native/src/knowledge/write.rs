@@ -161,7 +161,7 @@ fn temp_suffix() -> String {
         .collect()
 }
 
-fn mtime_text(metadata: &fs::Metadata) -> String {
+pub(super) fn mtime_text(metadata: &fs::Metadata) -> String {
     let millis = metadata
         .modified()
         .ok()
@@ -192,4 +192,20 @@ pub fn hash_of(bytes: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+/// A row or recovery action cannot point at a different project or at SQLite.
+pub fn note_path(root: &Path, pid: &str, relative: &str) -> Result<PathBuf, AppError> {
+    let rel = relative.replace('\\', "/");
+    if !workspace::is_valid_id(pid)
+        || !rel.starts_with(&format!("projects/{pid}/notes/"))
+        || !rel.ends_with(".md")
+        || rel.contains(':')
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(escape_error(root, Path::new(relative)));
+    }
+    abs_path(root, &rel)
 }

@@ -188,7 +188,7 @@ export function installBridge(options: FakeBridgeOptions = {}): FakeBridge {
     },
 
     platform: 'win32',
-    versions: { electron: '45.3.4', chrome: '124.0.0' }
+    versions: { electron: '', chrome: '124.0.0' }
   }
 
   window.researchos = bridge

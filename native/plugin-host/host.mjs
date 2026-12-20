@@ -7,11 +7,7 @@
 //
 // Plugin code runs in a `vm` context that exposes exactly `{ console,
 // researchos }` — no `require`, `module`, `exports`, `process`, `global` or
-// `Buffer` — mirroring `packages/desktop/src/main/plugins/bootstrap.ts`.
-//
-// This is a temporary compatibility layer for P1 (28 §1): it makes the Node
-// requirement explicit and measurable. The distribution, startup, residency
-// and exit costs are recorded in docs/tauri/runs/r01/A5/report.md.
+// `Buffer`.
 
 import { readFileSync, statSync } from 'node:fs'
 import * as readline from 'node:readline'

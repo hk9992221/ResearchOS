@@ -20,6 +20,7 @@ struct LegacyConfig {
     workspace_root: String,
 }
 
+#[derive(Clone)]
 pub struct WorkspaceProfile {
     root: Option<PathBuf>,
     store: PreferencesStore,
@@ -228,7 +229,26 @@ impl WorkspaceProfile {
     }
 
     pub fn bind(self, storage: StorageHandlers) -> impl DomainHandler {
+        let registry: std::sync::Arc<
+            std::sync::OnceLock<std::sync::Weak<crate::dispatch::DomainRegistry>>,
+        > = Default::default();
+        let services = registry.clone();
+        let validator = self.clone();
+        let profile = self.clone();
+        let storage = storage.with_migration_profile(
+            move |root| validator.validate_workspace(root),
+            move |session| {
+                let saved = profile.remember(session);
+                if let Some(reg) = services.get().and_then(std::sync::Weak::upgrade) {
+                    if let Some(mcp) = reg.get("mcp.status") {
+                        mcp.workspace_changed();
+                    }
+                }
+                saved
+            },
+        );
         ProfileStorage {
+            registry,
             profile: self,
             storage,
             transition: Mutex::new(()),
@@ -239,12 +259,16 @@ impl WorkspaceProfile {
 /// A failed open must never update the
 /// next startup pointer, and a workspace close retains the last good path.
 struct ProfileStorage {
+    registry: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<crate::dispatch::DomainRegistry>>>,
     profile: WorkspaceProfile,
     storage: StorageHandlers,
     transition: Mutex<()>,
 }
 
 impl DomainHandler for ProfileStorage {
+    fn attach_registry(&self, registry: std::sync::Weak<crate::dispatch::DomainRegistry>) {
+        let _ = self.registry.set(registry);
+    }
     fn name(&self) -> &'static str {
         self.storage.name()
     }
@@ -258,7 +282,10 @@ impl DomainHandler for ProfileStorage {
         channel: &str,
         payload: Payload,
     ) -> Result<CommandOutcome, AppError> {
-        let _guard = if matches!(channel, "workspace.open" | "workspace.close") {
+        let _guard = if matches!(
+            channel,
+            "workspace.open" | "workspace.close" | "workspace.create"
+        ) {
             Some(self.transition.try_lock().map_err(|_| {
                 AppError::new(
                     ErrorCode::Conflict,
@@ -268,7 +295,10 @@ impl DomainHandler for ProfileStorage {
         } else {
             None
         };
-        if matches!(channel, "workspace.open" | "workspace.scan") {
+        if matches!(
+            channel,
+            "workspace.open" | "workspace.scan" | "workspace.create"
+        ) {
             if let Some(root) = payload
                 .as_value()
                 .and_then(|v| v.get("root"))
@@ -278,7 +308,16 @@ impl DomainHandler for ProfileStorage {
             }
         }
         let mut outcome = self.storage.handle(ctx, channel, payload)?;
-        if channel == "workspace.open" {
+        if channel == "workspace.projects.open" {
+            if let CommandOutcome::Data(v) = &outcome {
+                if let (Some(id), Some(name)) = (v["projectId"].as_str(), v["name"].as_str()) {
+                    if let Err(err) = self.profile.store.remember_project(id, name) {
+                        eprintln!("Cannot update recent projects ({})", err.code().as_str());
+                    }
+                }
+            }
+        }
+        if matches!(channel, "workspace.open" | "workspace.create") {
             if let Err(error) = self.profile.remember(self.storage.session()) {
                 // The transition has committed. Reporting a failed open here
                 // would leave the renderer attached to the wrong workspace.

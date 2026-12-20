@@ -301,3 +301,143 @@ fn internal_path_escapes(relative: &str) -> bool {
             .split('/')
             .any(|segment| segment.is_empty() || segment == "." || segment == "..")
 }
+
+/// Project file sizes include attachments and hidden files. The total is
+/// measured once, so concurrent changes cannot double-count a subtree.
+pub(super) fn storage(
+    session: &WorkspaceSession,
+    id: &WorkspaceId,
+) -> Result<serde_json::Value, StorageError> {
+    use serde_json::json;
+    let global = session.handle(id, DatabaseKind::Global)?;
+    let root = global.path().parent().ok_or_else(|| {
+        StorageError::new(super::StorageCode::NotWorkspace, "missing workspace root")
+    })?;
+    let mut projects = global.with(|conn| workspace::registered_projects(conn, true))?;
+    projects.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+    let scan = workspace::scan_workspace(root)?;
+    let mut bytes = std::collections::HashMap::<&str, (u64, u64)>::new();
+    let mut exports = 0;
+    for entry in &scan.entries {
+        if entry.kind != "file" {
+            continue;
+        }
+        let relative = &entry.relative_path;
+        if relative.starts_with("exports/") {
+            exports += entry.bytes;
+        }
+        if let Some((project, path)) = relative
+            .strip_prefix("projects/")
+            .and_then(|v| v.split_once('/'))
+        {
+            let counts = bytes.entry(project).or_default();
+            counts.0 += entry.bytes;
+            if path.starts_with("attachments/") {
+                counts.1 += entry.bytes
+            }
+        }
+    }
+    let mut total = scan.db_bytes + scan.library_bytes + exports;
+    let mut archived = 0usize;
+    let mut rows = Vec::new();
+    for project in &projects {
+        let (size, attachments) = bytes.get(project.id.as_str()).copied().unwrap_or_default();
+        total += size;
+        let count = (|| -> Result<i64, StorageError> {
+            workspace::ensure_project_id(&project.id)?;
+            let path = workspace::project_db(root, &project.id);
+            workspace::ensure_database(root, &path)?;
+            let conn = open_read_only(&path, DatabaseKind::Project)?;
+            conn.query_row(
+                "SELECT count(*) FROM notes WHERE deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)
+        })()
+        .unwrap_or(0);
+        if project.status == "archived" {
+            archived += 1
+        }
+        rows.push(
+            json!({"id":project.id,"name":project.name,"bytes":size,"attachmentBytes":attachments,
+            "noteCount":count,"archived":project.status=="archived"}),
+        );
+    }
+    session.ensure_generation(id)?;
+    Ok(json!({
+        "info":{"root":scan.root,"freeBytes":scan.free_bytes.unwrap_or_default(),"totalBytes":fs2::total_space(root).unwrap_or_default(),
+            "dbBytes":scan.db_bytes,"libraryBytes":scan.library_bytes,"exportsBytes":exports,"projectCount":projects.len(),"archivedCount":archived},
+        "footprint":{"projects":rows,"libraryBytes":scan.library_bytes,"exportsBytes":exports,"totalBytes":total}
+    }))
+}
+
+fn sql_error(error: rusqlite::Error) -> StorageError {
+    StorageError::new(super::StorageCode::WorkspaceCorrupt, error.to_string())
+}
+
+/// Read only the registered paths. Git worktrees may have a .git file
+/// instead of a directory. An availability check never runs Git or writes
+/// the result back to external_refs.
+fn probe(kind: &str, path: &Path) -> Option<String> {
+    if !path.is_absolute() {
+        return Some("路径必须为绝对路径".into());
+    }
+    let metadata = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => {
+            return Some(match e.kind() {
+                std::io::ErrorKind::NotFound => "不存在".into(),
+                std::io::ErrorKind::PermissionDenied => "权限拒绝".into(),
+                _ => e.to_string(),
+            })
+        }
+    };
+    match kind {
+        "directory" | "git_repository" if !metadata.is_dir() => Some("不是目录".into()),
+        "git_repository" if !path.join(".git").exists() => Some("不是 git 仓库".into()),
+        "file" if !metadata.is_file() => Some("不是文件".into()),
+        "directory" | "git_repository" | "file" => None,
+        _ => Some("未知引用类型".into()),
+    }
+}
+pub(super) fn external_refs(
+    session: &WorkspaceSession,
+    id: &WorkspaceId,
+    project: &str,
+    refs: &[String],
+) -> Result<serde_json::Value, StorageError> {
+    use serde_json::json;
+    let global = session.handle(id, DatabaseKind::Global)?;
+    let root = global.path().parent().ok_or_else(|| {
+        StorageError::new(super::StorageCode::NotWorkspace, "missing workspace root")
+    })?;
+    workspace::ensure_project_id(project)?;
+    if global
+        .with(|conn| workspace::project_name(conn, project))?
+        .is_none()
+    {
+        return Err(StorageError::new(
+            super::StorageCode::NotFound,
+            "项目不存在",
+        ));
+    }
+    let file = workspace::project_db(root, project);
+    workspace::ensure_database(root, &file)?;
+    let conn = open_read_only(&file, DatabaseKind::Project)?;
+    let query = "SELECT id,owner_type,owner_id,field,ref_kind,path FROM external_refs
+        WHERE ?1='[]' OR id IN(SELECT value FROM json_each(?1)) ORDER BY created_at,id";
+    let mut stmt = conn.prepare(query).map_err(sql_error)?;
+    let mut rows = stmt.query([json!(refs).to_string()]).map_err(sql_error)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let get = |col: usize| row.get::<_, String>(col).map_err(sql_error);
+        let kind = get(4)?;
+        let path = get(5)?;
+        let detail = probe(&kind, Path::new(&path));
+        out.push(json!({"id":get(0)?,"ownerType":get(1)?,"ownerId":get(2)?,"field":get(3)?,"kind":kind,"path":path,
+            "status":if detail.is_some(){"broken"}else{"ok"},"detail":detail}));
+    }
+    session.ensure_generation(id)?;
+    Ok(serde_json::Value::Array(out))
+}

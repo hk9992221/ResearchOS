@@ -50,16 +50,22 @@ struct PreferencesFile {
     preferences: Option<AppPreferences>,
     #[serde(default)]
     config: Option<AppConfig>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    recent: std::collections::BTreeMap<String, Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PreferencesStore {
     path: PathBuf,
+    updates: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 impl PreferencesStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            updates: Default::default(),
+        }
     }
 
     /// `%APPDATA%\ResearchOS\preferences.json` on Windows,
@@ -108,6 +114,7 @@ impl PreferencesStore {
     /// Replaces the preferences document with validated values. Only used once
     /// a caller owns a real edit; the pilot `app.preferences.get` is read-only.
     pub fn set_preferences(&self, preferences: AppPreferences) -> Result<AppPreferences, AppError> {
+        let _guard = self.updates.lock().unwrap_or_else(|e| e.into_inner());
         validate_preferences(&preferences)?;
         let mut file = self.load()?;
         file.preferences = Some(preferences.clone());
@@ -116,11 +123,39 @@ impl PreferencesStore {
     }
 
     pub fn set_config(&self, config: AppConfig) -> Result<AppConfig, AppError> {
+        let _guard = self.updates.lock().unwrap_or_else(|e| e.into_inner());
         validate_config(&config)?;
         let mut file = self.load()?;
         file.config = Some(config.clone());
         self.save(&file)?;
         Ok(config)
+    }
+
+    pub fn recent(&self) -> Result<serde_json::Value, AppError> {
+        let mut file = self.load()?;
+        let key = file
+            .config
+            .and_then(|c| c.workspace_root)
+            .unwrap_or_default();
+        Ok(serde_json::json!(file
+            .recent
+            .remove(&key)
+            .unwrap_or_default()))
+    }
+    pub fn remember_project(&self, key: &str, name: &str) -> Result<(), AppError> {
+        let _guard = self.updates.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.load()?;
+        let Some(root) = file.config.as_ref().and_then(|c| c.workspace_root.clone()) else {
+            return Ok(());
+        };
+        let items = file.recent.entry(root).or_default();
+        items.retain(|v| v["projectId"] != key);
+        items.insert(
+            0,
+            serde_json::json!({"projectId":key,"name":name,"openedAt":super::time::now_iso8601()}),
+        );
+        items.truncate(25);
+        self.save(&file)
     }
 
     fn load(&self) -> Result<PreferencesFile, AppError> {

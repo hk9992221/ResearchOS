@@ -1,4 +1,4 @@
-//! The ten pilot commands A1 owns.
+//! Workspace lifecycle, project settings, diagnostics and relocation.
 //!
 //! Every one is a real implementation over the workspace session. Channels this
 //! module does not own stay unregistered, so an unexpected `workspace.*`,
@@ -22,9 +22,20 @@ use super::session::{
 use super::workspace;
 use super::StorageError;
 
-/// Channels this module implements. Everything else in the shared catalog is a
-/// declared gap, listed in `docs/tauri/runs/r01/A1/report.md`.
+/// Workspace and settings commands registered with the dispatcher.
 pub const CHANNELS: &[&str] = &[
+    "workspace.create",
+    "workspace.migrate.plan",
+    "workspace.migrate.start",
+    "workspace.migrate.cancel",
+    "workspace.migrate.progress",
+    "settings.workspace.list",
+    "settings.workspace.set",
+    "settings.workspace.delete",
+    "settings.project.list",
+    "settings.project.set",
+    "settings.project.delete",
+    "settings.priority.resolve",
     "workspace.status",
     "workspace.open",
     "workspace.close",
@@ -35,6 +46,8 @@ pub const CHANNELS: &[&str] = &[
     "settings.workspace.get",
     "settings.project.get",
     "diagnostics.integrity",
+    "diagnostics.storage",
+    "diagnostics.externalRefs",
 ];
 
 /// Why a `app.flush` handshake is being started before A1 drops handles.
@@ -67,7 +80,14 @@ pub trait FlushPort: Send + Sync {
     fn confirm(&self, reason: FlushReason) -> Result<(), AppError>;
 }
 
+pub(super) type ValidateTarget =
+    Arc<dyn Fn(&std::path::Path) -> Result<(), AppError> + Send + Sync>;
+pub(super) type RememberRoot = Arc<dyn Fn(&WorkspaceSession) -> Result<(), AppError> + Send + Sync>;
+
 pub struct StorageHandlers {
+    migrations: super::relocate::Jobs,
+    validate_target: Option<ValidateTarget>,
+    remember_root: Option<RememberRoot>,
     session: Arc<WorkspaceSession>,
     flush: Option<Arc<dyn FlushPort>>,
 }
@@ -77,6 +97,9 @@ impl StorageHandlers {
         Self {
             session,
             flush: None,
+            migrations: Default::default(),
+            validate_target: None,
+            remember_root: None,
         }
     }
 
@@ -84,6 +107,17 @@ impl StorageHandlers {
     /// refused, because neither may drop handles unconfirmed.
     pub fn with_flush(mut self, flush: Arc<dyn FlushPort>) -> Self {
         self.flush = Some(flush);
+        self
+    }
+
+    /// Apply the same host path rules and startup setting used by workspace.open.
+    pub fn with_migration_profile(
+        mut self,
+        validate: impl Fn(&std::path::Path) -> Result<(), AppError> + Send + Sync + 'static,
+        remember: impl Fn(&WorkspaceSession) -> Result<(), AppError> + Send + Sync + 'static,
+    ) -> Self {
+        self.validate_target = Some(Arc::new(validate));
+        self.remember_root = Some(Arc::new(remember));
         self
     }
 
@@ -102,6 +136,130 @@ impl StorageHandlers {
                 ),
             )),
         }
+    }
+
+    fn create(&self, root: &std::path::Path) -> Result<CommandOutcome, AppError> {
+        use std::fs;
+        let conflict = |m: &str| AppError::new(ErrorCode::Conflict, m);
+        let io = |e: std::io::Error| AppError::new(ErrorCode::Internal, e.to_string());
+        if !root.is_absolute()
+            || root.parent().is_none()
+            || root
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidArgument,
+                "Expected an absolute workspace directory",
+            ));
+        }
+        if !workspace::is_dir_empty(root).map_err(|e| to_app_error(&e))? {
+            return Err(conflict("Choose an empty directory for the new workspace"));
+        }
+        if self.session.current().is_some() {
+            self.confirm_flush(FlushReason::SwitchWorkspace)?;
+        }
+        fs::create_dir_all(root).map_err(io)?;
+        let root = workspace::normalize_root(root).map_err(|e| to_app_error(&e))?;
+        for name in ["projects", "library", "library/papers", "exports"] {
+            fs::create_dir(root.join(name)).map_err(io)?;
+        }
+        super::initialize_database(&workspace::global_db(&root), super::DatabaseKind::Global)
+            .map_err(|e| to_app_error(&e))?;
+        workspace::write_marker(&root).map_err(|e| to_app_error(&e))?;
+        let status = self.session.open(&root).map_err(|e| to_app_error(&e))?;
+        Ok(CommandOutcome::data(json!(status)))
+    }
+
+    fn settings(
+        &self,
+        channel: &str,
+        input: &Map<String, Value>,
+    ) -> Result<CommandOutcome, AppError> {
+        use super::{DatabaseKind, StorageCode};
+        let id = self.current_id()?;
+        let key = if channel.ends_with(".list") {
+            String::new()
+        } else {
+            let key = require_string(input, "key")?;
+            if !is_valid_setting_key(&key) {
+                return Err(AppError::new(
+                    ErrorCode::InvalidSettingKey,
+                    "Invalid settings key",
+                ));
+            }
+            key
+        };
+        let project = if channel.starts_with("settings.workspace.") {
+            None
+        } else {
+            Some(require_string(input, "projectId")?)
+        };
+        if channel == "settings.priority.resolve" {
+            if let Some(pid) = &project {
+                if let Some(row) = self
+                    .session
+                    .project_setting(&id, pid, &key)
+                    .map_err(|e| to_app_error(&e))?
+                {
+                    return Ok(CommandOutcome::data(
+                        json!({"source":"project","value":row.value}),
+                    ));
+                }
+            }
+            let row = self
+                .session
+                .workspace_setting(&id, &key)
+                .map_err(|e| to_app_error(&e))?;
+            return Ok(CommandOutcome::data(match row {
+                Some(row) => json!({"source":"workspace","value":row.value}),
+                None => json!({"source":"default","value":null}),
+            }));
+        }
+        let (db, table) = if let Some(pid) = project {
+            self.session
+                .open_project(&id, &pid)
+                .map_err(|e| to_app_error(&e))?;
+            (
+                self.session
+                    .project_handle(&id, &pid)
+                    .map_err(|e| to_app_error(&e))?,
+                "project_settings",
+            )
+        } else {
+            (
+                self.session
+                    .handle(&id, DatabaseKind::Global)
+                    .map_err(|e| to_app_error(&e))?,
+                "settings",
+            )
+        };
+        let prefix = optional_string(input, "prefix")?.unwrap_or_default();
+        let err = |e: rusqlite::Error| StorageError::new(StorageCode::Internal, e.to_string());
+        let invalid = || AppError::new(ErrorCode::InvalidArgument, "Invalid settings value");
+        if channel.ends_with(".set") && !input.contains_key("value") {
+            return Err(invalid());
+        }
+        let stamp = crate::services::now_timestamp();
+        let data=db.with(|db|{
+            if channel.ends_with(".list") {
+                let mut stmt=db.prepare(&format!("SELECT key,value,updated_at FROM {table} WHERE substr(key,1,length(?1))=?1 ORDER BY key")).map_err(err)?;
+                let rows=stmt.query_map([&prefix],|r|{
+                    let text:String=r.get(1)?;
+                    let value=serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    Ok(json!({"key":r.get::<_,String>(0)?,"value":value,"updatedAt":r.get::<_,String>(2)?}))
+                }).map_err(err)?.collect::<Result<Vec<_>,_>>().map_err(err)?;
+                return Ok(Value::Array(rows));
+            }
+            if channel.ends_with(".delete"){
+                let changed=db.execute(&format!("DELETE FROM {table} WHERE key=?1"),[&key]).map_err(err)?;
+                return Ok(json!({"deleted":changed>0}));
+            }
+            let value=&input["value"];
+            db.execute(&format!("INSERT INTO {table}(key,value,updated_at) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at"),rusqlite::params![key,value.to_string(),stamp]).map_err(err)?;
+            Ok(json!({"key":key,"value":value,"updatedAt":stamp}))
+        }).map_err(|e|to_app_error(&e))?;
+        Ok(CommandOutcome::data(data))
     }
 
     fn current_id(&self) -> Result<WorkspaceId, AppError> {
@@ -126,6 +284,33 @@ impl DomainHandler for StorageHandlers {
         channel: &str,
         payload: Payload,
     ) -> Result<CommandOutcome, AppError> {
+        let _transition = if matches!(
+            channel,
+            "workspace.open" | "workspace.close" | "workspace.create"
+        ) {
+            Some(self.migrations.reserve()?)
+        } else {
+            None
+        };
+        // Job polling continues after the session has switched generations.
+        if matches!(
+            channel,
+            "workspace.migrate.progress" | "workspace.migrate.cancel"
+        ) {
+            let input = payload.object()?;
+            if input.len() != 1 {
+                return Err(AppError::new(ErrorCode::InvalidArgument, "只能指定 jobId"));
+            }
+            let cancel = channel == "workspace.migrate.cancel";
+            let data = self
+                .migrations
+                .lookup(&require_string(input, "jobId")?, cancel)?;
+            return Ok(if cancel {
+                CommandOutcome::Empty
+            } else {
+                CommandOutcome::data(data)
+            });
+        }
         // A request tagged with a generation that has been replaced must not
         // reach the new workspace.
         if let Some(id) = ctx.workspace() {
@@ -134,6 +319,45 @@ impl DomainHandler for StorageHandlers {
                 .map_err(|error| to_app_error(&error))?;
         }
         match channel {
+            "workspace.migrate.plan" | "workspace.migrate.start" => {
+                let input = payload.object()?;
+                if input.len() != 1 {
+                    return Err(AppError::new(
+                        ErrorCode::InvalidArgument,
+                        "只能指定 targetRoot",
+                    ));
+                }
+                let target = require_string(input, "targetRoot")?;
+                let host = super::relocate::Host {
+                    session: self.session.clone(),
+                    flush: self.flush.clone(),
+                    validate: self.validate_target.clone(),
+                    remember: self.remember_root.clone(),
+                };
+                let id = ctx
+                    .workspace()
+                    .cloned()
+                    .map(Ok)
+                    .unwrap_or_else(|| self.current_id())?;
+                let data = self.migrations.prepare(
+                    host,
+                    id,
+                    std::path::Path::new(&target),
+                    channel == "workspace.migrate.start",
+                )?;
+                Ok(CommandOutcome::data(data))
+            }
+            "workspace.create" => self.create(std::path::Path::new(&require_string(
+                payload.object()?,
+                "root",
+            )?)),
+            "settings.workspace.list"
+            | "settings.workspace.set"
+            | "settings.workspace.delete"
+            | "settings.project.list"
+            | "settings.project.set"
+            | "settings.project.delete"
+            | "settings.priority.resolve" => self.settings(channel, payload.object()?),
             "workspace.status" => {
                 let status = self
                     .session
@@ -265,6 +489,34 @@ impl DomainHandler for StorageHandlers {
                     .project_setting(&id, &project_id, &key)
                     .map_err(|error| to_app_error(&error))?;
                 Ok(CommandOutcome::data(entry_json(entry)))
+            }
+            "diagnostics.storage" => {
+                let data = diagnostics::storage(&self.session, &self.current_id()?)
+                    .map_err(|e| to_app_error(&e))?;
+                Ok(CommandOutcome::data(data))
+            }
+            "diagnostics.externalRefs" => {
+                let input = payload.object()?;
+                let project = require_string(input, "projectId")?;
+                let refs = optional_string_array(input, "refIds")?.unwrap_or_default();
+                let valid = |id: &str| !id.is_empty() && id.chars().count() <= 64;
+                if !valid(&project)
+                    || refs.len() > 500
+                    || refs.iter().any(|id| !valid(id))
+                    || input
+                        .keys()
+                        .any(|k| !matches!(k.as_str(), "projectId" | "refIds"))
+                    || input.get("refIds").is_some_and(Value::is_null)
+                {
+                    return Err(AppError::new(
+                        ErrorCode::InvalidArgument,
+                        "无效的引用筛选条件",
+                    ));
+                }
+                let data =
+                    diagnostics::external_refs(&self.session, &self.current_id()?, &project, &refs)
+                        .map_err(|e| to_app_error(&e))?;
+                Ok(CommandOutcome::data(data))
             }
             "diagnostics.integrity" => {
                 let (project_ids, include_file_scan) = match &payload {

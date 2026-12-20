@@ -1,9 +1,7 @@
 /**
  * Tauri transport for the renderer-side application bridge.
  *
- * The renderer keeps talking to `window.researchos` exactly as it did under
- * Electron: `packages/desktop/src/renderer/lib/ipc.ts` only ever reads that
- * global. This module installs the same surface on top of Tauri:
+ * Installs the renderer API on window.researchos.
  *
  *   invoke -> __TAURI_INTERNALS__.invoke('dispatch', { channel, payload? })
  *   on/off -> one Tauri event listener per channel, fanned out to subscribers
@@ -16,9 +14,7 @@
  * - An omitted payload and an explicit `null` are different wire values. A
  *   `void` command sends no `payload` key at all; `null` is preserved.
  *
- * `platform` and `versions` are reported from the WebView itself. There is no
- * Electron runtime, so `versions.electron` is empty instead of a fabricated
- * version string.
+ * The legacy runtime version field stays empty for older clients.
  */
 
 import {
@@ -48,7 +44,7 @@ export interface TauriInternals {
   transformCallback(callback: (payload: unknown) => void, once?: boolean): number
 }
 
-/** `void` channels may be invoked without a payload, as under the Electron preload. */
+/** `void` channels may be invoked without a payload. */
 type InvokeArgs<C extends CommandChannel> = CommandMap[C]['req'] extends void
   ? [] | [request?: CommandMap[C]['req']]
   : [request: CommandMap[C]['req']]

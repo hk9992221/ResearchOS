@@ -6,9 +6,7 @@ import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
-// A dedicated entry: the Electron build keeps its own config, and this one only
-// has to produce the static tree Tauri packages. `base: './'` because the
-// window loads the bundle through the Tauri asset protocol, not an origin.
+// Relative assets are served through the Tauri asset protocol.
 const sharedSource = fileURLToPath(new URL('../../shared/src/index.ts', import.meta.url))
 // `native/tauri.conf.json` sets `build.frontendDist` to `out/tauri/ui`; a real
 // build writes directly to the directory embedded by the native application.
@@ -23,12 +21,7 @@ const outDir = fileURLToPath(new URL('../../../out/tauri/ui', import.meta.url))
  */
 const PDFJS_ASSET_KINDS = ['wasm', 'cmaps', 'standard_fonts', 'iccs'] as const
 
-/**
- * A2-owned renderer code builds `ros-asset://workspace/…` URLs (Electron's
- * protocol). WebView2 can only intercept `http://ros-asset.localhost/…`, so the
- * Tauri bundle rewrites the prefix at build time; the Electron build keeps its
- * original URLs. This is a build-time adapter, not a runtime monkey patch.
- */
+// Map workspace and plugin URLs to the platform WebView protocols.
 function rosAssetLocalhost(): Plugin {
   return {
     name: 'researchos:ros-asset-localhost',

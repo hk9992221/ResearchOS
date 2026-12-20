@@ -147,7 +147,11 @@ jobs:
           cache-dependency-path: source/pnpm-lock.yaml
       - name: Install Linux packaging tools
         if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libssl-dev
+      - name: Set up Rust
+        run: rustup default stable
       - name: Install dependencies from tagged source
         working-directory: source
         run: pnpm install --frozen-lockfile
@@ -167,18 +171,9 @@ jobs:
           else
             echo 'No test files are tracked in this release tag; typecheck still runs.'
           fi
-      - name: Build app and package native platform formats
+      - name: Build and package the native desktop application
         working-directory: source
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          set -euo pipefail
-          pnpm build
-          case '${{ matrix.platform }}' in
-            win) pnpm exec electron-builder --config ../tooling/electron-builder.yml --win nsis portable --x64 --publish never ;;
-            mac) pnpm exec electron-builder --config ../tooling/electron-builder.yml --mac dmg zip --${{ matrix.arch }} --publish never ;;
-            linux) pnpm exec electron-builder --config ../tooling/electron-builder.yml --linux deb rpm AppImage --x64 --publish never ;;
-          esac
+        run: pnpm dist
       - name: Verify expected files and stage only distribution assets
         working-directory: source
         env:

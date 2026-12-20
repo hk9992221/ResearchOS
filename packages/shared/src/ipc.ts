@@ -137,7 +137,7 @@ export function appEventChannel(type: AppEventType): string {
 
 /* --------------------------------------------------------------- bridge */
 
-/** Shape exposed as `window.researchos` by the preload script. */
+/** Shape exposed as `window.researchos` by the Tauri bridge. */
 export interface ResearchOsBridge {
   invoke<C extends CommandChannel>(
     channel: C,

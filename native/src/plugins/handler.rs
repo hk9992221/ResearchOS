@@ -1,5 +1,4 @@
-//! `plugins.*` for the P1 pilot: list, host context, enable, disable, RPC,
-//! command list and prompt answers.
+//! Workspace plugin commands.
 //!
 //! Nothing here invents a second contract: the payload is three-state and is
 //! validated key by key, identity comes from [`RequestContext::window`], and
@@ -31,10 +30,36 @@ use super::rpc::RpcRouter;
 use super::storage::PluginStorage;
 use super::store::{to_info, PluginRecord, PluginStore};
 
-/// The pilot command surface. Every other `plugins.*` channel stays
-/// unregistered and therefore answers `UNSUPPORTED` on purpose.
+#[path = "lifecycle.rs"]
+mod lifecycle;
+#[path = "market.rs"]
+mod market;
+#[path = "registry.rs"]
+mod registry;
+#[path = "reload.rs"]
+mod reload;
+#[path = "validate.rs"]
+mod validate;
 pub const CHANNELS: &[&str] = &[
     "plugins.list",
+    "plugins.market.install",
+    "plugins.market.previewGithub",
+    "plugins.market.installFromGithub",
+    "plugins.market.detail",
+    "plugins.market.update",
+    "plugins.market.checkUpdates",
+    "plugins.registries.list",
+    "plugins.registries.add",
+    "plugins.registries.remove",
+    "plugins.market.settings.get",
+    "plugins.market.settings.update",
+    "plugins.market.search",
+    "plugins.market.refresh",
+    "plugins.install",
+    "plugins.update",
+    "plugins.uninstall",
+    "plugins.grants.set",
+    "plugins.setAutoUpdate",
     "plugins.host.context.set",
     "plugins.enable",
     "plugins.disable",
@@ -96,6 +121,19 @@ fn event(kind: &str, plugin_id: &str, enabled: Option<bool>) -> Option<AppEvent>
 }
 
 pub struct PluginHandler {
+    core: Arc<PluginState>,
+    market: Arc<dyn super::MarketTransport>,
+}
+impl std::ops::Deref for PluginHandler {
+    type Target = PluginState;
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+#[doc(hidden)]
+pub struct PluginState {
+    watching: Arc<Mutex<std::collections::BTreeMap<String, std::sync::mpsc::Sender<()>>>>,
+    scheduler: Mutex<Option<(WorkspaceId, std::sync::mpsc::Sender<()>)>>,
     session: Arc<WorkspaceSession>,
     events: Arc<dyn EventPort>,
     store: Arc<PluginStore>,
@@ -103,6 +141,7 @@ pub struct PluginHandler {
     context: HostContextState,
     router: Arc<RpcRouter>,
     host: Mutex<Option<Arc<PluginHost>>>,
+    operation: Mutex<()>,
     host_config: Mutex<Option<HostConfig>>,
 }
 
@@ -134,14 +173,20 @@ impl PluginHandler {
             rpc_deps,
         ));
         Self {
-            session,
-            events,
-            store,
-            prompts,
-            context,
-            router,
-            host: Mutex::new(None),
-            host_config: Mutex::new(None),
+            market: Arc::new(super::http::HttpMarket),
+            core: Arc::new(PluginState {
+                watching: Default::default(),
+                scheduler: Default::default(),
+                session,
+                events,
+                store,
+                prompts,
+                context,
+                router,
+                host: Mutex::new(None),
+                operation: Mutex::new(()),
+                host_config: Mutex::new(None),
+            }),
         }
     }
 
@@ -158,6 +203,12 @@ impl PluginHandler {
         self.host.lock().ok().and_then(|host| host.clone())
     }
 
+    pub fn set_shell(&self, shell: Arc<dyn crate::shell::host::ShellHost>) {
+        let _ = self.router.shell.set(shell);
+    }
+    pub fn set_market_transport(&mut self, transport: Arc<dyn super::MarketTransport>) {
+        self.market = transport;
+    }
     pub fn prompt_broker(&self) -> Arc<PromptBroker> {
         Arc::clone(&self.prompts)
     }
@@ -186,10 +237,16 @@ impl PluginHandler {
         let events = Arc::clone(&self.events);
         let event_sink = Arc::clone(&self.events);
         let prompts = Arc::clone(&self.prompts);
+        let watchers = Arc::clone(&self.watching);
+        let watches = Arc::clone(&self.router.watches);
         let on_crash: CrashSink = Arc::new(
             move |workspace: &WorkspaceId, plugin_id: &str, reason: &str| {
                 // A dead script can never answer its dialog; release the waiting
                 // RPC instead of leaving it parked for the full interactive timeout.
+                if let Ok(mut listeners) = watchers.lock() {
+                    listeners.remove(plugin_id);
+                }
+                watches.release(Some(plugin_id), None, None);
                 let _ = prompts.cancel_all(plugin_id);
                 let _ = store.set_enabled(workspace, plugin_id, false, Some(reason));
                 if let Some(event) = event(CHANGED, plugin_id, Some(false)) {
@@ -198,6 +255,7 @@ impl PluginHandler {
             },
         );
         let host = Arc::new(PluginHost::new(config, rpc, events, on_crash));
+        self.router.watches.bind(&host);
         *guard = Some(Arc::clone(&host));
         Ok(host)
     }
@@ -219,6 +277,12 @@ impl PluginHandler {
         let record = self.store.get(workspace, plugin_id)?;
         let dir = self.store.plugin_dir(plugin_id, &record)?;
         let installed = manifest::load(&dir)?;
+        if installed.manifest.id != plugin_id {
+            return Err(invalid(
+                "installed plugin id differs from the folder",
+                "pluginId",
+            ));
+        }
         Ok((record, installed))
     }
 
@@ -281,7 +345,34 @@ impl PluginHandler {
             }
             Some(_) => return Err(invalid("locale must be a short language tag", "locale")),
         };
+        let previous = self.context.snapshot();
         self.context.set(project_id.clone(), theme, locale);
+        let next = self.context.snapshot();
+        let broadcast = |kind: &str, payload: Value| -> Result<(), AppError> {
+            let relay = serde_json::json!({"type":kind,"payload":payload});
+            if let Some(host) = self.host_instance() {
+                for id in host.running_ids() {
+                    host.emit_event(&id, &relay);
+                }
+            }
+            self.events.emit(&AppEvent::new(
+                "plugins.event",
+                Map::from_iter([
+                    ("pluginId".into(), Value::String(String::new())),
+                    ("event".into(), relay),
+                ]),
+            )?);
+            Ok(())
+        };
+        if next.active_project_id != previous.active_project_id {
+            broadcast(
+                "project.changed",
+                serde_json::json!({"projectId":next.active_project_id}),
+            )?;
+        }
+        if next.theme != previous.theme {
+            broadcast("theme.changed", serde_json::json!({"theme":next.theme}))?;
+        }
         let mut out = Map::new();
         out.insert(
             "activeProjectId".into(),
@@ -300,8 +391,11 @@ impl PluginHandler {
             return Err(invalid("pluginId must be a safe plugin id", "pluginId"));
         }
         let (record, installed) = self.load(workspace, &plugin_id)?;
-        let host = self.ensure_host()?;
-        if record.enabled && host.is_running(&plugin_id) {
+        if record.enabled
+            && self
+                .host_instance()
+                .is_some_and(|host| host.is_running(&plugin_id))
+        {
             return Ok(CommandOutcome::data(to_info(&record)));
         }
         let manifest = installed.manifest.clone();
@@ -310,82 +404,9 @@ impl PluginHandler {
                 .set_renderer(workspace, &plugin_id, manifest.renderer.as_deref())?;
         }
 
-        let requested = optional_string_array(map, "permissions")?;
-        let granted = match requested {
-            Some(requested) => normalize_granted(&manifest.permissions, &requested)?,
-            None => {
-                let missing: Vec<String> = manifest
-                    .permissions
-                    .iter()
-                    .filter(|scope| !record.granted.iter().any(|item| item == *scope))
-                    .cloned()
-                    .collect();
-                if !missing.is_empty() {
-                    return Err(AppError::new(
-                        ErrorCode::UserConfirmationRequired,
-                        format!(
-                            "plugin {plugin_id} needs permission approval: {}",
-                            missing.join(", ")
-                        ),
-                    )
-                    .detail("pluginId", plugin_id.clone())
-                    .detail(
-                        "missing",
-                        Value::Array(missing.into_iter().map(Value::String).collect()),
-                    )
-                    .detail(
-                        "permissions",
-                        Value::Array(
-                            manifest
-                                .permissions
-                                .iter()
-                                .cloned()
-                                .map(Value::String)
-                                .collect(),
-                        ),
-                    ));
-                }
-                record.granted.clone()
-            }
-        };
-        let network_domains = match optional_string_array(map, "networkDomains")? {
-            Some(domains) => normalize_network_domains(Some(&domains))?,
-            None => record.network_domains.clone(),
-        };
-        if granted.iter().any(|scope| scope == "network") && network_domains.is_empty() {
-            return Err(AppError::new(
-                ErrorCode::InvalidArgument,
-                "network permission needs at least one allowed domain",
-            )
-            .detail("field", "networkDomains"));
-        }
-        let new_writes = newly_granted_write_scopes(&record.granted, &granted);
-        if !new_writes.is_empty() {
-            let confirmed = optional_bool(map, "confirmWriteScopes")?.unwrap_or(false);
-            if !confirmed {
-                return Err(AppError::new(
-                    ErrorCode::UserConfirmationRequired,
-                    format!(
-                        "granting write scopes needs an explicit confirmation: {}",
-                        new_writes.join(", ")
-                    ),
-                )
-                .detail("pluginId", plugin_id.clone())
-                .detail(
-                    "writeScopes",
-                    Value::Array(new_writes.into_iter().map(Value::String).collect()),
-                )
-                .detail("field", "confirmWriteScopes"));
-            }
-            if map.contains_key("confirmationToken") {
-                return Err(AppError::new(
-                    ErrorCode::ConfirmationScopeMismatch,
-                    "confirmationToken is not issued by the native host yet; pass confirmWriteScopes",
-                )
-                .detail("field", "confirmationToken"));
-            }
-        }
-
+        let (granted, network_domains) =
+            lifecycle::grants(&record, &manifest.permissions, map, true)?;
+        let host = self.ensure_host()?;
         self.store
             .set_grants(workspace, &plugin_id, &granted, &network_domains)?;
         // Enabled before start: the script's first RPC must not see a
@@ -398,14 +419,15 @@ impl PluginHandler {
             &manifest.version,
         );
         match started {
-            Ok(_report) => {
+            Ok(report) => {
                 self.store.set_runtime_state(
                     workspace,
                     &plugin_id,
                     None,
                     Some(&manifest.contributes),
-                    None,
+                    Some(&[]),
                 )?;
+                self.watch(ctx, &installed, report.pid);
                 if let Some(event) = event(CHANGED, &plugin_id, Some(true)) {
                     self.events.emit(&event);
                 }
@@ -436,11 +458,14 @@ impl PluginHandler {
         let map = payload.object()?;
         let plugin_id = required_string(map, "pluginId")?;
         self.store.get(workspace, &plugin_id)?;
-        let _ = self.prompts.cancel_all(&plugin_id);
-        if let Some(host) = self.host_instance() {
-            let _ = host.stop(&plugin_id, "disabled");
-        }
         self.store.set_enabled(workspace, &plugin_id, false, None)?;
+        self.unwatch(&plugin_id);
+        self.router.drain()?;
+        self.router.watches.release(Some(&plugin_id), None, None);
+        self.prompts.cancel_all(&plugin_id)?;
+        if let Some(host) = self.host_instance() {
+            host.stop(&plugin_id, "disabled")?;
+        }
         if let Some(event) = event(CHANGED, &plugin_id, Some(false)) {
             self.events.emit(&event);
         }
@@ -531,6 +556,11 @@ impl PluginHandler {
 }
 
 impl DomainHandler for PluginHandler {
+    fn attach_registry(&self, r: std::sync::Weak<crate::dispatch::DomainRegistry>) {
+        if let Ok(mut slot) = self.router.registry.write() {
+            *slot = r;
+        }
+    }
     fn name(&self) -> &'static str {
         "plugins"
     }
@@ -546,8 +576,67 @@ impl DomainHandler for PluginHandler {
         payload: Payload,
     ) -> Result<CommandOutcome, AppError> {
         ctx.check_cancelled()?;
+        validate::request(channel, &payload)?;
+        let _operation = if matches!(channel, "plugins.rpc.call" | "plugins.prompt.respond") {
+            None
+        } else {
+            Some(self.operation.lock().map_err(|_| {
+                AppError::new(ErrorCode::Internal, "plugin lifecycle lock unavailable")
+            })?)
+        };
+        let workspace = self.workspace(ctx)?;
+        self.session
+            .ensure_generation(workspace)
+            .map_err(super::store::storage_error)?;
+        self.router.check_workspace(workspace)?;
         match channel {
-            "plugins.list" => self.list(ctx),
+            "plugins.list" => {
+                self.schedule(ctx, false);
+                self.list(ctx)
+            }
+            "plugins.market.install"
+            | "plugins.market.previewGithub"
+            | "plugins.market.installFromGithub"
+            | "plugins.market.detail"
+            | "plugins.market.update"
+            | "plugins.market.checkUpdates" => self.remote_command(ctx, channel, &payload),
+            "plugins.market.settings.get" => {
+                Ok(CommandOutcome::data(self.market_settings(workspace)?))
+            }
+            "plugins.market.settings.update" => {
+                let settings = self.update_settings(workspace, payload.object()?)?;
+                self.schedule(ctx, true);
+                Ok(CommandOutcome::data(settings))
+            }
+            "plugins.market.search" => Ok(CommandOutcome::data(
+                self.search_market(workspace, payload.object()?)?,
+            )),
+            "plugins.registries.list" => Ok(CommandOutcome::data(Value::Array(
+                self.registries(workspace)?
+                    .iter()
+                    .map(registry::Registry::info)
+                    .collect(),
+            ))),
+            "plugins.registries.remove" => Ok(CommandOutcome::data(
+                self.remove_registry(workspace, &required_string(payload.object()?, "id")?)?,
+            )),
+            "plugins.registries.add" | "plugins.market.refresh" => {
+                let settings = self.market_settings(workspace)?;
+                let mirror = settings["mirrorPrefix"].as_str().unwrap_or("");
+                let map = payload.object()?;
+                Ok(CommandOutcome::data(
+                    if channel == "plugins.registries.add" {
+                        self.add_registry(workspace, map, mirror)?
+                    } else {
+                        self.refresh(ctx, optional_bool(map, "force")?.unwrap_or(false), mirror)?
+                    },
+                ))
+            }
+            "plugins.install"
+            | "plugins.update"
+            | "plugins.uninstall"
+            | "plugins.grants.set"
+            | "plugins.setAutoUpdate" => self.local(ctx, channel, &payload),
             "plugins.host.context.set" => self.set_host_context(ctx, &payload),
             "plugins.enable" => self.enable(ctx, &payload),
             "plugins.disable" => self.disable(ctx, &payload),
@@ -565,5 +654,59 @@ impl DomainHandler for PluginHandler {
                 format!("plugins does not serve {other}"),
             )),
         }
+    }
+}
+struct PluginFlush {
+    inner: Arc<dyn crate::storage::FlushPort>,
+    plugins: Arc<PluginHandler>,
+}
+impl crate::storage::FlushPort for PluginFlush {
+    fn confirm(&self, reason: crate::storage::FlushReason) -> Result<(), AppError> {
+        self.inner.confirm(reason)?;
+        self.plugins.shutdown()
+    }
+}
+impl PluginHandler {
+    pub fn wrap_flush(
+        self: Arc<Self>,
+        inner: Arc<dyn crate::storage::FlushPort>,
+    ) -> Arc<dyn crate::storage::FlushPort> {
+        Arc::new(PluginFlush {
+            inner,
+            plugins: self,
+        })
+    }
+
+    /// Stop only after the renderer saved its edits. Keep enabled flags for reopen.
+    pub fn shutdown(&self) -> Result<(), AppError> {
+        let _operation = self
+            .operation
+            .lock()
+            .map_err(|_| AppError::new(ErrorCode::Internal, "plugin lifecycle lock unavailable"))?;
+        if let Some(workspace) = self.session.current() {
+            self.router.suspend(&workspace)?;
+        }
+        if let Ok(mut w) = self.watching.lock() {
+            w.clear()
+        }
+        if let Ok(mut s) = self.scheduler.lock() {
+            s.take();
+        }
+        self.router.drain()?;
+        self.router.watches.release(None, None, None);
+        self.prompts.cancel_pending()?;
+        if let Some(host) = self.host_instance() {
+            for id in host.running_ids() {
+                host.stop(&id, "shutdown")?;
+            }
+        }
+        self.host
+            .lock()
+            .map_err(|_| AppError::new(ErrorCode::Internal, "plugin host lock unavailable"))?
+            .take();
+        self.context
+            .set(None, Some("light".to_owned()), Some("zh".to_owned()));
+        self.context.set_workspace_name(String::new());
+        Ok(())
     }
 }

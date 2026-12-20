@@ -1,7 +1,7 @@
 /**
  * Typed IPC client.
  *
- * The preload script exposes one bridge, `window.researchos`, whose `invoke`
+ * Tauri exposes one bridge, `window.researchos`, whose `invoke`
  * always resolves to the `IpcResult` envelope. This module turns that envelope
  * into the command's response type on success and a reconstructed `AppError`
  * on failure, so an error code survives the crossing and the UI can branch on
@@ -26,14 +26,14 @@ import {
 } from '@researchos/shared'
 
 const BRIDGE_UNAVAILABLE_MESSAGE =
-  'The Electron IPC bridge is unavailable. Run the renderer inside the desktop app.'
+  'The Tauri IPC bridge is unavailable. Run the renderer inside the desktop app.'
 
 export interface BridgeVersions {
   readonly electron: string
   readonly chrome: string
 }
 
-/** getBridge returns the preload bridge, or null outside Electron (dev/tests). */
+/** getBridge returns the native bridge, or null outside Tauri (dev/tests). */
 export function getBridge(): ResearchOsBridge | null {
   if (typeof window === 'undefined') return null
   return window.researchos ?? null
@@ -43,7 +43,7 @@ export function hasBridge(): boolean {
   return getBridge() !== null
 }
 
-/** isBridgeUnavailable separates "not running in Electron" from a command error. */
+/** isBridgeUnavailable separates "not running in Tauri" from a command error. */
 export function isBridgeUnavailable(error: unknown): boolean {
   return (
     error instanceof AppError &&

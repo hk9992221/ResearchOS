@@ -230,7 +230,7 @@ pub(super) fn preflight_workspace(root: &Path) -> Result<Plans> {
 
 /// Lock every source for the whole snapshot and rehearsal. Never switch
 /// journal modes or checkpoint a source, even when an operation fails.
-fn freeze(root: &Path, plans: &Plans) -> Result<Vec<Connection>> {
+pub(super) fn freeze(root: &Path, plans: &Plans) -> Result<Vec<Connection>> {
     let mut guards = Vec::with_capacity(plans.len());
     for (relative, plan) in plans {
         let path = root.join(relative);

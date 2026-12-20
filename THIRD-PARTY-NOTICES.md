@@ -261,8 +261,6 @@ ResearchOS bundles the following third-party packages in production builds. The 
 | zustand | 5.1.0 | MIT |
 | zwitch | 2.0.4 | MIT |
 
-Electron 45.3.4 (MIT) and its Chromium/Node runtimes ship under their own licenses with the Electron distribution.
-
 ### pdfjs-dist (Apache-2.0)
 
 See the installed package for the full Apache-2.0 LICENSE and NOTICE attribution.

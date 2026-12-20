@@ -64,8 +64,7 @@ export interface FileFilter {
 }
 
 /**
- * Result of exercising the native stack (better-sqlite3 + FTS5 + sqlite-vec +
- * drizzle) in the Electron main process.
+ * Result of checking native database capabilities. Field names are stable across upgrades.
  */
 export interface DbSmokeResult {
   ok: boolean

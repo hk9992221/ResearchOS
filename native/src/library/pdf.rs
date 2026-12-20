@@ -349,8 +349,15 @@ impl PdfObject {
         let Some(at) = self.dict.find(key) else {
             return out;
         };
-        let rest = &self.dict[at + key.len()..];
-        let end = rest.find(">>").map_or(rest.len(), |value| value);
+        let rest = self.dict[at + key.len()..].trim_start();
+        // A later dictionary key may refer to a font or resource, not a page stream.
+        let end = if rest.starts_with('[') {
+            rest.find(']').unwrap_or(rest.len())
+        } else if matches!(key, "/Contents" | "/Pages") {
+            rest.find('/').unwrap_or(rest.len())
+        } else {
+            rest.find(">>").unwrap_or(rest.len())
+        };
         let tokens = tokenize(&rest[..end]);
         let mut index = 0usize;
         while index + 2 < tokens.len() {
@@ -422,6 +429,17 @@ fn direct_stream_length(dict: &str) -> Option<usize> {
     let end = rest
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
+    // A reference such as /Length 6 0 R is not a six-byte stream.
+    let mut tail = rest[end..].split_whitespace();
+    if tail
+        .next()
+        .is_some_and(|value| value.parse::<u32>().is_ok())
+        && tail
+            .next()
+            .is_some_and(|value| value == "R" || value.starts_with("R>") || value.starts_with("R/"))
+    {
+        return None;
+    }
     rest[..end].parse().ok()
 }
 
@@ -480,7 +498,7 @@ fn find_objects(data: &[u8]) -> HashMap<u32, PdfObject> {
                 let scan_end = find_subslice(&body[from..], b"endstream")
                     .map_or(body.len(), |offset| from + offset);
                 let declared = direct_stream_length(&dict)
-                    .filter(|length| *length > 0 && from + length <= body.len());
+                    .filter(|length| *length > 0 && *length <= body.len().saturating_sub(from));
                 let to = declared.map_or(scan_end, |length| from + length);
                 let mut stop = to;
                 if declared.is_none() {
@@ -548,7 +566,7 @@ fn decode_two_byte(hex: &str) -> String {
             _ => byte - b'A' + 10,
         })
         .collect();
-    let mut out = String::new();
+    let mut units = Vec::new();
     for pair in digits.chunks(4) {
         if pair.len() < 4 {
             continue;
@@ -557,11 +575,9 @@ fn decode_two_byte(hex: &str) -> String {
             | (u16::from(pair[1]) << 8)
             | (u16::from(pair[2]) << 4)
             | u16::from(pair[3]);
-        if let Some(c) = char::from_u32(u32::from(code)) {
-            out.push(c);
-        }
+        units.push(code);
     }
-    out
+    String::from_utf16_lossy(&units)
 }
 
 fn decode_literal_text(raw: &str) -> String {
@@ -616,16 +632,11 @@ fn decode_show_operand(operand: &str, two_byte: bool) -> String {
     if let Some(literal) = operand.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
         if two_byte {
             let bytes = literal.as_bytes();
-            let mut out = String::new();
-            for pair in bytes.chunks(2) {
-                if pair.len() == 2 {
-                    let code = (u16::from(pair[0]) << 8) | u16::from(pair[1]);
-                    if let Some(c) = char::from_u32(u32::from(code)) {
-                        out.push(c);
-                    }
-                }
-            }
-            return out;
+            let units = bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>();
+            return String::from_utf16_lossy(&units);
         }
         return decode_literal_text(literal);
     }
@@ -818,10 +829,17 @@ fn page_two_byte_fonts(objects: &HashMap<u32, PdfObject>, page: &PdfObject) -> V
             }
         }
     }
-    for resource in resources {
-        let Some(object) = objects.get(&resource) else {
-            continue;
-        };
+    // Inline page resources contain the font bindings themselves. Follow
+    // indirect resources as well, without treating font numbers as names.
+    let inline = page
+        .dict
+        .split_once("/Resources")
+        .is_some_and(|(_, dict)| dict.trim_start().starts_with("<<"));
+    let dictionaries = inline
+        .then_some(page)
+        .into_iter()
+        .chain(resources.iter().filter_map(|id| objects.get(id)));
+    for object in dictionaries {
         let region_start = object.dict.find("/Font").unwrap_or(0);
         let region = &object.dict[region_start..];
         let region = &region[..region.find(">>").map_or(region.len(), |v| v)];
@@ -885,17 +903,19 @@ impl ParsedPdf {
 
 /// Counts pages without extracting text (`/Type /Pages /Count`).
 pub fn page_count(data: &[u8]) -> u32 {
-    let objects = find_objects(data);
+    count_pages(&find_objects(data))
+}
+fn count_pages(objects: &HashMap<u32, PdfObject>) -> u32 {
     objects
         .values()
-        .filter(|object| object.has("/Type/Pages") || object.has("/Type /Pages"))
+        .filter(|object| object.name("/Type").as_deref() == Some("Pages"))
         .filter_map(|object| object.number("/Count"))
         .map(|value| value as u32)
         .max()
         .unwrap_or_else(|| {
             objects
                 .values()
-                .filter(|object| object.has("/Type/Page"))
+                .filter(|object| object.name("/Type").as_deref() == Some("Page"))
                 .count() as u32
         })
 }
@@ -903,7 +923,7 @@ pub fn page_count(data: &[u8]) -> u32 {
 fn page_order(objects: &HashMap<u32, PdfObject>) -> Vec<u32> {
     let mut root = None;
     for (number, object) in objects {
-        if object.has("/Type/Catalog") || object.has("/Type /Catalog") {
+        if object.name("/Type").as_deref() == Some("Catalog") {
             let pages = object.refs("/Pages");
             if let Some(first) = pages.first() {
                 root = Some(*first);
@@ -917,7 +937,7 @@ fn page_order(objects: &HashMap<u32, PdfObject>) -> Vec<u32> {
     let Some(root) = root else {
         let mut pages: Vec<u32> = objects
             .iter()
-            .filter(|(_, object)| object.has("/Type/Page") && !object.has("/Type/Pages"))
+            .filter(|(_, object)| object.name("/Type").as_deref() == Some("Page"))
             .map(|(number, _)| *number)
             .collect();
         pages.sort_unstable();
@@ -934,7 +954,7 @@ fn page_order(objects: &HashMap<u32, PdfObject>) -> Vec<u32> {
         let Some(object) = objects.get(&number) else {
             continue;
         };
-        if object.has("/Type/Page") && !object.has("/Type/Pages") {
+        if object.name("/Type").as_deref() == Some("Page") {
             out.push(number);
             continue;
         }
@@ -1030,6 +1050,57 @@ fn push_block(page_no: u32, blocks: &mut Vec<PdfBlock>, text: &str) {
     });
 }
 
+/// Preserve display order and distinguish a failed stream from a valid blank page.
+/// Synthetic line breaks between text runs never occupy a selection offset.
+pub(crate) struct ReaderPage {
+    pub number: u32,
+    pub lines: Option<Vec<String>>,
+}
+pub(crate) fn reader_pages(
+    data: &[u8],
+    start: u32,
+    count: u32,
+) -> Result<(u32, Vec<ReaderPage>), String> {
+    if !data.starts_with(b"%PDF-") {
+        return Err("not a PDF file".into());
+    }
+    let objects = find_objects(data);
+    if objects.is_empty() {
+        return Err("no readable objects".into());
+    }
+    let order = page_order(&objects);
+    let total = count_pages(&objects).max(order.len() as u32);
+    let mut pages = Vec::new();
+    let end = start.saturating_add(count).min(total.saturating_add(1));
+    for number in start..end {
+        let lines = order
+            .get(number.saturating_sub(1) as usize)
+            .and_then(|id| objects.get(id))
+            .and_then(|page| {
+                if !page.has("/Contents") {
+                    return Some(Vec::new());
+                }
+                let content = composite_content(&objects, page)?;
+                let fonts = page_two_byte_fonts(&objects, page);
+                let mut previous_y = None::<f64>;
+                let mut lines = Vec::<String>::new();
+                for item in page_text_items(&content, &fonts) {
+                    if previous_y.is_some_and(|y| (y - item.y).abs() <= 2.) {
+                        if let Some(line) = lines.last_mut() {
+                            line.push_str(&item.text);
+                        }
+                    } else {
+                        lines.push(item.text);
+                    }
+                    previous_y = Some(item.y);
+                }
+                Some(lines)
+            });
+        pages.push(ReaderPage { number, lines });
+    }
+    Ok((total, pages))
+}
+
 /// Extracts text blocks from a PDF. `Err` means "not a PDF this build can read".
 pub fn parse(data: &[u8]) -> Result<ParsedPdf, String> {
     if !data.starts_with(b"%PDF-") {
@@ -1041,7 +1112,7 @@ pub fn parse(data: &[u8]) -> Result<ParsedPdf, String> {
     }
     let pages = page_order(&objects);
     let mut blocks = Vec::new();
-    let page_count = page_count(data).max(pages.len() as u32);
+    let page_count = count_pages(&objects).max(pages.len() as u32);
     for (index, number) in pages.iter().enumerate() {
         let Some(page) = objects.get(number) else {
             continue;

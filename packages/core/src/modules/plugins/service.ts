@@ -131,8 +131,7 @@ interface LoadedPlugin {
 }
 
 /**
- * Owns the plugin registry and lifecycle (plan §3.7). It is independent of
- * Electron: the desktop utility-process host implements `PluginRuntime`, and
+ * Owns the plugin registry and lifecycle. The host implements `PluginRuntime` and
  * weekly/experiments contributions arrive through narrow sinks.
  */
 export class PluginService {

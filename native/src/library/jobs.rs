@@ -246,6 +246,7 @@ pub fn start(
         job_id: job_id.clone(),
         token,
         reparse_pdf: request.reparse_pdf,
+        rebuild_vector: request.rebuild_vector,
         root,
     };
     std::thread::Builder::new()
@@ -329,6 +330,7 @@ struct Worker {
     job_id: String,
     token: CancellationToken,
     reparse_pdf: bool,
+    rebuild_vector: bool,
     root: Option<PathBuf>,
 }
 
@@ -337,14 +339,26 @@ impl Worker {
         let outcome = self.run_inner();
         let (state, error) = match outcome {
             Ok(Outcome::Cancelled) => (JobState::Cancelled, None),
-            Ok(Outcome::Finished { failed }) if failed > 0 => (
+            Ok(Outcome::Finished { failed, .. }) if failed > 0 => (
                 JobState::Failed,
                 Some(AppError::new(
                     ErrorCode::Internal,
                     "some documents failed to index",
                 )),
             ),
-            Ok(Outcome::Finished { .. }) => (JobState::Succeeded, None),
+            Ok(Outcome::Finished { processed, failed }) => {
+                // The MCP job and the index row share one identifier. Persist
+                // it with the result so clients can retrieve its exact status.
+                if let Some(progress) = &self.services.progress {
+                    let result = json!({"job_id":self.job_id,"scope":self.scope.kind(),
+                        "project_id":self.scope.project_id(),"state":"done",
+                        "processed":processed,"failed":failed,"last_error":null});
+                    let _ = progress.complete_with_result(&self.job_id, result);
+                    self.registry.release(&self.job_id);
+                    return;
+                }
+                (JobState::Succeeded, None)
+            }
             Err(error) => (JobState::Failed, Some(error)),
         };
         if self.services.progress.is_some() {
@@ -396,6 +410,11 @@ impl Worker {
 
         let mut processed = 0i64;
         let mut failed = 0i64;
+        let library = super::literature::Literature {
+            session: &self.session,
+            workspace: &self.workspace,
+        };
+        let mut profile = super::semantic::profile(&library)?;
         for unit in &units {
             let mut seen: HashSet<String> = HashSet::with_capacity(unit.docs.len());
             for doc in &unit.docs {
@@ -404,6 +423,41 @@ impl Worker {
                 }
                 seen.insert(doc.doc_id.clone());
                 self.apply(&unit.handle, unit.partition, doc)?;
+                if let Some(profile_id) = profile.as_deref() {
+                    let result = super::semantic::build(
+                        &library,
+                        &unit.handle,
+                        unit.partition,
+                        doc,
+                        profile_id,
+                        || {
+                            if self.cancelled(owner, &unit.handle)? {
+                                return Err(AppError::new(ErrorCode::Interrupted, "索引已取消"));
+                            }
+                            Ok(())
+                        },
+                    );
+                    if let Err(error) = result {
+                        if error.code() == ErrorCode::Interrupted {
+                            return self.finish_cancelled(owner, processed, failed);
+                        }
+                        if self.rebuild_vector {
+                            failed += 1;
+                        }
+                        profile = None;
+                        unit.handle
+                            .with(|c| {
+                                store::mark_doc_error(
+                                    c,
+                                    unit.partition,
+                                    &doc.doc_id,
+                                    "dirty",
+                                    error.message(),
+                                )
+                            })
+                            .map_err(internal)?;
+                    }
+                }
                 processed += 1;
                 self.tick(owner, processed, failed, total)?;
             }
@@ -450,7 +504,7 @@ impl Worker {
         owner
             .with(|conn| store::finish_job(conn, partition, &self.job_id, "done", None, &now))
             .map_err(internal)?;
-        Ok(Outcome::Finished { failed })
+        Ok(Outcome::Finished { processed, failed })
     }
 
     /// Every registered project as its own indexing unit (notes only).
@@ -479,7 +533,7 @@ impl Worker {
             let project_id = project.project_id.clone();
             let root = root.to_path_buf();
             let result: ExtractResult = handle
-                .with(|conn| Ok(extract::note_docs(conn, &root, &project_id)))
+                .with(|conn| extract::project_docs(conn, &root, &project_id))
                 .map_err(internal)?;
             units.push(Unit {
                 partition: Partition::Project,
@@ -598,7 +652,7 @@ impl Worker {
                 let project_id = project_id.clone();
                 let root = root.to_path_buf();
                 let result: ExtractResult = handle
-                    .with(|conn| Ok(extract::note_docs(conn, &root, &project_id)))
+                    .with(|conn| extract::project_docs(conn, &root, &project_id))
                     .map_err(internal)?;
                 Ok((
                     result.docs,
@@ -636,7 +690,7 @@ impl Worker {
 }
 
 enum Outcome {
-    Finished { failed: i64 },
+    Finished { processed: i64, failed: i64 },
     Cancelled,
 }
 

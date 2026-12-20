@@ -330,8 +330,7 @@ export function wireAppEvents(client: QueryClient, source: AppEventSource = ipc)
   detach.push(
     source.on('app.flush', (event) => {
       void (async () => {
-        // Electron sends an unnumbered close. The native shell requires
-        // confirmation of the exact ticket for close, switch and backup.
+        // Confirm the exact native ticket for close, switch and backup.
         const confirm = event.requestId !== undefined || event.reason === 'backup'
         let failed = false
         try {

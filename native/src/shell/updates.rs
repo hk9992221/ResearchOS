@@ -99,8 +99,16 @@ fn client(seconds: u64) -> ureq::Agent {
 }
 
 pub fn check() -> Value {
+    let latest = LATEST.to_string();
+    #[cfg(feature = "qa-fixtures")]
+    let latest = super::fixtures::port()
+        .map(|port| format!("http://127.0.0.1:{port}/releases/latest"))
+        .unwrap_or(latest);
+    if std::env::var_os("RESEARCHOS_ISOLATED_ROOT").is_some() && latest == LATEST {
+        return empty("failed");
+    }
     let Ok(mut response) = client(15)
-        .get(LATEST)
+        .get(&latest)
         .header("Accept", "application/vnd.github+json")
         .call()
     else {
@@ -151,6 +159,14 @@ pub fn allowed_url(url: &str) -> bool {
 
 fn package(mut url: String) -> Option<impl Read> {
     let agent = client(15 * 60);
+    #[cfg(feature = "qa-fixtures")]
+    if let Some(port) = super::fixtures::port() {
+        let response = agent
+            .get(format!("http://127.0.0.1:{port}/installer"))
+            .call()
+            .ok()?;
+        return (response.status().as_u16() == 200).then(|| response.into_body().into_reader());
+    }
     for _ in 0..=4 {
         if !allowed_url(&url) {
             return None;

@@ -1,21 +1,34 @@
 //! A4 domain: literature library and search.
 //!
-//! Nine pilot channels are registered here; every other `literature.*` /
-//! `search.*` command stays unregistered on purpose (see
-//! `docs/tauri/runs/r01/A4/requests.md`). Reads and writes go through A1's
+//! Reads and writes go through the generation-checked
 //! [`WorkspaceSession`]; index rebuilds run as real jobs with
 //! `job.progress` / `job.done` events through the injected [`EventPort`].
 
+mod automation;
+mod bibliography;
+mod catalog;
 pub mod chunk;
+mod common;
+mod discovery;
 pub mod extract;
+mod folders;
 pub mod ids;
+mod imports;
 pub mod jobs;
 pub mod literature;
+mod matrix;
 pub mod model;
+mod notes;
+mod organization;
 pub mod pdf;
+mod preferences;
 pub mod resource;
 pub mod search;
+mod semantic;
 pub mod store;
+mod sync;
+mod transfer;
+mod zotero;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,9 +47,65 @@ use jobs::{JobRegistry, JobServices, ReindexRequest, Scope};
 use literature::{CreateAnnotation, Literature, PaperFilters};
 use store::Partition;
 
-/// The exact pilot surface. Anything else must fail as an unknown channel so a
-/// missing command can never look like a successful empty result.
+/// All literature and search IPC commands from the shared contracts.
 pub const CHANNELS: &[&str] = &[
+    "literature.import.preview",
+    "literature.import.start",
+    "literature.import.report",
+    "literature.folders.import",
+    "literature.sync.check",
+    "literature.sync.apply",
+    "literature.sync.refreshMetadata",
+    "literature.paperNote.create",
+    "literature.paperNote.saveFields",
+    "literature.paperNote.saveBody",
+    "literature.annotations.update",
+    "literature.annotations.delete",
+    "literature.overview.get",
+    "literature.overview.save",
+    "literature.papers.bibtex",
+    "literature.library.organization",
+    "literature.library.organize",
+    "literature.library.saveSmart",
+    "literature.library.deleteSmart",
+    "literature.library.merge",
+    "literature.library.unmerge",
+    "literature.library.duplicates",
+    "literature.library.parseBib",
+    "literature.library.importEntries",
+    "literature.library.updateEntry",
+    "literature.matrix.configure",
+    "literature.matrix.get",
+    "literature.matrix.save",
+    "literature.matrix.extract",
+    "literature.overview.comparison",
+    "search.preferences.get",
+    "search.preferences.update",
+    "search.policy.get",
+    "search.policy.set",
+    "literature.library.metadata",
+    "literature.library.discover",
+    "literature.library.subscriptions",
+    "literature.library.subscriptionResults",
+    "literature.library.subscriptionState",
+    "literature.library.subscriptionSeen",
+    "literature.library.subscribe",
+    "literature.library.unsubscribe",
+    "literature.library.refreshFeed",
+    "literature.library.watches",
+    "literature.library.watch",
+    "literature.library.unwatch",
+    "literature.zotero.status",
+    "literature.zotero.libraries",
+    "literature.zotero.collections",
+    "literature.zotero.items",
+    "literature.folders.list",
+    "literature.folders.create",
+    "literature.folders.update",
+    "literature.folders.file",
+    "literature.folders.delete",
+    "literature.papers.link",
+    "literature.papers.unlink",
     "literature.papers.list",
     "literature.papers.get",
     "literature.annotations.list",
@@ -51,6 +120,7 @@ pub const CHANNELS: &[&str] = &[
 /// Event and job ports handed to this domain by the composition root. A6's
 /// tracker is optional: without it the rebuild still runs and is polled through
 /// `search.index.status`, it just cannot publish its terminal state upward.
+#[derive(Clone)]
 pub struct LibraryServices {
     pub events: Arc<dyn EventPort>,
     pub jobs: Option<Arc<dyn JobPort>>,
@@ -59,7 +129,17 @@ pub struct LibraryServices {
     pub job_progress: Option<Arc<dyn JobProgressPort>>,
 }
 
+#[derive(Clone)]
 pub struct LibraryHandlers {
+    host: Option<Arc<dyn crate::shell::host::ShellHost>>,
+    preferences: Option<crate::shell::preferences::PreferencesStore>,
+    zotero_port: u16,
+    discovery_port: Option<u16>,
+    lifetime: Arc<()>,
+    automation: Arc<automation::Automation>,
+    initialized: Arc<std::sync::Mutex<Option<WorkspaceId>>>,
+    reports: Arc<std::sync::Mutex<sync::Reports>>,
+    transfer_lock: Arc<std::sync::Mutex<()>>,
     registry: Arc<JobRegistry>,
     session: Arc<WorkspaceSession>,
     services: LibraryServices,
@@ -72,10 +152,41 @@ impl LibraryHandlers {
         services: LibraryServices,
     ) -> Self {
         Self {
+            host: None,
+            preferences: None,
+            zotero_port: 23119,
+            discovery_port: None,
+            lifetime: Default::default(),
+            automation: Default::default(),
+            initialized: Default::default(),
+            reports: Default::default(),
+            transfer_lock: Default::default(),
             registry,
             session,
             services,
         }
+    }
+
+    pub fn with_shell(
+        mut self,
+        host: Arc<dyn crate::shell::host::ShellHost>,
+        store: crate::shell::preferences::PreferencesStore,
+    ) -> Self {
+        self.host = Some(host);
+        self.preferences = Some(store);
+        self
+    }
+
+    /// Port zero disables the loopback API for an explicitly offline reader.
+    pub fn with_zotero_port(mut self, port: u16) -> Self {
+        self.zotero_port = port;
+        self
+    }
+
+    /// A local provider is selected by the trusted host, never by a webview.
+    pub fn with_discovery_port(mut self, port: u16) -> Self {
+        self.discovery_port = Some(port);
+        self
     }
 
     fn literature<'a>(&'a self, workspace: &'a WorkspaceId) -> Literature<'a> {
@@ -230,11 +341,11 @@ impl LibraryHandlers {
             let kinds = string_array(value, "kinds")?;
             for kind in kinds {
                 let entity = match kind.as_str() {
-                    "paper_metadata" | "paper_fulltext" => "paper",
+                    "paper" | "paper_metadata" | "paper_fulltext" => "paper",
                     "note" => "note",
                     "db_record" => "db_record",
                     "idea" => "idea",
-                    "experiment_outline" | "experiment_results" => "experiment",
+                    "experiment" | "experiment_outline" | "experiment_results" => "experiment",
                     other => return Err(invalid(format!("未知的 kinds 值：{other}"), "kinds")),
                 };
                 if !filters
@@ -268,15 +379,7 @@ impl LibraryHandlers {
                 ],
                 "search.query.filters",
             )?;
-            if filters_map.contains_key("yearMin")
-                || filters_map.contains_key("yearMax")
-                || filters_map.contains_key("authors")
-            {
-                return Err(invalid(
-                    "filters.yearMin/yearMax/authors 尚未在 native 检索中实现",
-                    "filters",
-                ));
-            }
+            preferences::validate(filters_map)?;
             if let Some(value) = filters_map.get("sources") {
                 for source in string_array(value, "sources")? {
                     if !model::is_source_type(&source) {
@@ -396,6 +499,12 @@ impl LibraryHandlers {
             restricted,
         });
 
+        let l = self.literature(workspace);
+        if let Some(filters_map) = request_body {
+            preferences::restrict(&l, &mut targets, filters_map)?;
+            filters.paper_ids.clear();
+        }
+        let ranking = semantic::Ranking::prepare(&l, &map, &normalized.raw)?;
         let request = search::QueryRequest {
             normalized,
             project_id: request_project,
@@ -406,7 +515,11 @@ impl LibraryHandlers {
             offset,
             include_deleted,
         };
-        search::run(&global, &targets, &request)
+        let result = search::run(&global, &targets, &request, ranking)?;
+        self.session
+            .ensure_generation(workspace)
+            .map_err(|e| to_app_error(&e))?;
+        Ok(result)
     }
 
     fn search_status(&self, workspace: &WorkspaceId, payload: Payload) -> Result<Value, AppError> {
@@ -438,11 +551,13 @@ impl LibraryHandlers {
                 )
             }
         };
-        handle
+        let mut status = handle
             .with(|conn| store::index_status(conn, partition, partition.scope_kind(), &scope_id))
             .map_err(|error| {
                 AppError::new(ErrorCode::Internal, format!("读取索引状态失败：{error}"))
-            })
+            })?;
+        semantic::status(&self.literature(workspace), &mut status)?;
+        Ok(status)
     }
 
     fn search_reindex(&self, ctx: &RequestContext, payload: Payload) -> Result<Value, AppError> {
@@ -546,7 +661,18 @@ impl DomainHandler for LibraryHandlers {
         channel: &str,
         payload: Payload,
     ) -> Result<CommandOutcome, AppError> {
+        ctx.check_cancelled()?;
         let workspace = workspace(ctx)?;
+        self.session
+            .ensure_generation(workspace)
+            .map_err(|e| to_app_error(&e))?;
+        if self.preferences.is_some() {
+            let mut initialized = self.initialized.lock().map_err(common::db)?;
+            if initialized.as_ref() != Some(workspace) {
+                automation::resume(self, &self.literature(workspace));
+                *initialized = Some(workspace.clone());
+            }
+        }
         let value = match channel {
             "literature.papers.list" => self.papers_list(workspace, payload)?,
             "literature.papers.get" => self.papers_get(workspace, payload)?,
@@ -557,6 +683,73 @@ impl DomainHandler for LibraryHandlers {
             "search.index.status" => self.search_status(workspace, payload)?,
             "search.index.reindex" => self.search_reindex(ctx, payload)?,
             "search.index.cancel" => self.search_cancel(ctx, payload)?,
+            ch if CHANNELS.contains(&ch) => {
+                let m = match payload {
+                    Payload::Absent | Payload::Null
+                        if matches!(ch, "literature.zotero.libraries" | "search.policy.get") =>
+                    {
+                        Map::new()
+                    }
+                    _ => object(payload, ch)?,
+                };
+                match ch {
+                    name if name.starts_with("literature.zotero.") => {
+                        zotero::dispatch(self, ch, &m)?
+                    }
+                    name if name.starts_with("literature.import.")
+                        || name.starts_with("literature.sync.")
+                        || name == "literature.folders.import" =>
+                    {
+                        transfer::dispatch(self, ctx, ch, &m)?
+                    }
+                    name if name.starts_with("literature.matrix.")
+                        || name == "literature.overview.comparison" =>
+                    {
+                        matrix::dispatch(&self.literature(workspace), ch, &m, ctx.actor())?
+                    }
+                    name if name.starts_with("literature.paperNote.")
+                        || name.starts_with("literature.annotations.")
+                        || name.starts_with("literature.overview.") =>
+                    {
+                        notes::dispatch(self, ctx, ch, &m)?
+                    }
+                    "literature.papers.bibtex"
+                    | "literature.library.parseBib"
+                    | "literature.library.importEntries"
+                    | "literature.library.updateEntry" => {
+                        catalog::dispatch(&self.literature(workspace), ch, &m, ctx.actor())?
+                    }
+                    "literature.library.metadata"
+                    | "literature.library.discover"
+                    | "literature.library.subscriptions"
+                    | "literature.library.subscriptionResults"
+                    | "literature.library.subscriptionState"
+                    | "literature.library.subscriptionSeen"
+                    | "literature.library.subscribe"
+                    | "literature.library.unsubscribe"
+                    | "literature.library.refreshFeed"
+                    | "literature.library.watches"
+                    | "literature.library.watch"
+                    | "literature.library.unwatch" => {
+                        automation::dispatch(self, &self.literature(workspace), ch, &m)?
+                    }
+                    name if name.starts_with("literature.library.") => {
+                        organization::dispatch(&self.literature(workspace), ch, &m)?
+                    }
+                    name if name.starts_with("search.") => {
+                        preferences::dispatch(&self.literature(workspace), ch, &m)?
+                    }
+                    "literature.folders.list"
+                        if matches!(
+                            ctx.mcp_principal(),
+                            Some((_, "paper_folder_delete", false))
+                        ) && m.contains_key("previewDeleteId") =>
+                    {
+                        folders::preview(&self.literature(workspace), &m)?
+                    }
+                    _ => folders::dispatch(&self.literature(workspace), ch, &m, ctx.actor())?,
+                }
+            }
             other => {
                 return Err(AppError::new(
                     ErrorCode::InvalidArgument,

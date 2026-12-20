@@ -1,14 +1,10 @@
-//! External services of the native build: jobs, MCP status, local backups and
-//! the secret-store naming rules.
-//!
-//! P1 mounts this module from `native/src/lib.rs` (A0 owns the line) and A0
-//! composes [`commands::ServicesHandlers`] in `compose_handlers()`. The handler
-//! registers only commands that are implemented; see [`commands::SERVICES_CHANNELS`]
-//! and the gaps in `docs/tauri/runs/r01/A6/report.md`.
-
+//! Native model gateway, MCP, jobs, exports, and backups.
+pub mod ai;
 pub mod backup;
 pub mod commands;
 pub mod credentials;
+mod db;
+pub mod export;
 pub mod jobs;
 pub mod mcp;
 

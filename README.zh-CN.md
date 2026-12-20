@@ -46,7 +46,7 @@ ResearchOS 希望把分散在多个工具中的科研活动组织进统一的工
 
 ## 本地开发
 
-**环境要求：** Node.js 22+、pnpm 10.11.0，以及适配操作系统的原生编译工具链。项目依赖 `better-sqlite3` 等原生模块，部分环境需要额外的编译依赖。
+开发环境需要 Node.js 22+、pnpm 10.11.0、稳定版 Rust 和系统对应的 Tauri 2 构建依赖。桌面程序使用系统 WebView。仅脚本插件和命令行客户端需要本机 Node.js。
 
 ```bash
 git clone https://github.com/hk9992221/ResearchOS.git
@@ -58,7 +58,9 @@ pnpm dev
 常用命令：
 
 ```bash
-pnpm build        # 编译 shared/core 包与桌面应用
+pnpm build        # 构建 Tauri 应用和 React 界面
+pnpm dist         # 为当前系统打包到 release/
+pnpm test:native  # 运行 Rust 测试
 pnpm typecheck    # TypeScript 类型检查
 pnpm test         # 存在测试文件时执行测试
 ```
@@ -69,12 +71,13 @@ pnpm test         # 存在测试文件时执行测试
 packages/
   shared/        公共契约、实体、IPC 与插件 API
   core/          工作空间、数据层、科研模块与服务
-  desktop/       Electron 主进程/预加载脚本和 React 界面
+  desktop/       React 界面和 Tauri 通信层
+native/          Rust 桌面服务、工作区、MCP 和插件宿主
 resources/       应用图标等资源
 scripts/         开发与校验工具
 ```
 
-主要技术包括 Electron、TypeScript、React、pnpm Workspace、SQLite；构建工具为 electron-vite 与 electron-builder。
+应用和 MCP 服务共用同一个工作区及 SQLite 数据库。修改工具定义后运行 `pnpm generate:mcp`，构建时会检查工具清单与当前定义是否一致。
 
 ## 版本发布
 

@@ -24,7 +24,6 @@ use serde_json::{Map, Value};
 
 use crate::contracts::{AppError, AppEvent, ErrorCode, EventPort, WorkspaceId};
 
-/// `PLUGIN_STARTUP_TIMEOUT_MS` in `packages/desktop/src/main/plugins/host.ts`.
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// `PLUGIN_MEMORY_MB`: passed as `--max-old-space-size` at spawn time.
@@ -54,15 +53,32 @@ pub struct HostConfig {
     pub script: PathBuf,
     pub startup_timeout: Duration,
     pub shutdown_timeout: Duration,
+    // Portable copies survive every clone and are deleted when the last host drops.
+    embedded_host: Option<Arc<tempfile::TempPath>>,
 }
 
 impl HostConfig {
     /// Detects the Node runtime and the host script. A missing runtime is an
     /// honest `EXTERNAL_UNAVAILABLE`, never a silent fallback.
     pub fn detect() -> Result<Self, AppError> {
+        let node = detect_node()?;
+        let (script, embedded_host) = match detect_script() {
+            Ok(path) => (path, None),
+            Err(_) => {
+                let script = materialize_host().map_err(|error| {
+                    AppError::new(
+                        ErrorCode::ExternalUnavailable,
+                        format!("cannot prepare the bundled plugin host: {error}"),
+                    )
+                    .detail("dependency", "plugin-host")
+                })?;
+                (script.to_path_buf(), Some(Arc::new(script)))
+            }
+        };
         Ok(Self {
-            node: detect_node()?,
-            script: detect_script()?,
+            node,
+            script,
+            embedded_host,
             startup_timeout: STARTUP_TIMEOUT,
             shutdown_timeout: SHUTDOWN_TIMEOUT,
         })
@@ -74,7 +90,11 @@ impl HostConfig {
     }
 
     pub fn with_script(mut self, script: impl Into<PathBuf>) -> Self {
-        self.script = script.into();
+        let path = script.into();
+        if self.script != path {
+            self.embedded_host = None;
+            self.script = path;
+        }
         self
     }
 
@@ -144,8 +164,19 @@ pub fn detect_node() -> Result<PathBuf, AppError> {
     })
 }
 
-/// Location of `host.mjs`: an explicit override, the packaged resource folder
-/// next to the executable, or the development checkout.
+/// Single-file distributions may not have a sibling resources tree. Write only
+/// when a plugin actually needs the helper. Keep a private, unique .mjs file.
+fn materialize_host() -> std::io::Result<tempfile::TempPath> {
+    let mut file = tempfile::Builder::new()
+        .prefix("researchos-plugin-host-")
+        .suffix(".mjs")
+        .tempfile()?;
+    file.write_all(include_bytes!("../../../plugin-host/host.mjs"))?;
+    file.flush()?;
+    Ok(file.into_temp_path())
+}
+
+/// Prefer an explicit override or an installed resource next to the executable.
 pub fn detect_script() -> Result<PathBuf, AppError> {
     let mut tried: Vec<String> = Vec::new();
     if let Ok(value) = std::env::var("RESEARCHOS_PLUGIN_HOST") {
@@ -174,13 +205,6 @@ pub fn detect_script() -> Result<PathBuf, AppError> {
             }
         }
     }
-    let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("plugin-host")
-        .join("host.mjs");
-    if dev.is_file() {
-        return Ok(dev);
-    }
-    tried.push(dev.display().to_string());
     Err(AppError::new(
         ErrorCode::ExternalUnavailable,
         "the plugin host script (plugin-host/host.mjs) was not found",
@@ -254,7 +278,7 @@ impl ChildHandle {
     fn is_alive(&self) -> bool {
         self.state
             .lock()
-            .map(|state| !state.exited && state.error.is_none())
+            .map(|state| !state.stopping && !state.exited && state.error.is_none())
             .unwrap_or(false)
     }
 }
@@ -401,7 +425,7 @@ impl PluginHost {
                 drop(state);
                 let startup_ms = handle.started.elapsed().as_millis() as u64;
                 handle.startup_ms.store(startup_ms, Ordering::Relaxed);
-                return Ok(self.report(plugin_id, startup_ms));
+                return Ok(self.snapshot(plugin_id, startup_ms));
             }
             if let Some(reason) = state.error.clone() {
                 drop(state);
@@ -453,6 +477,7 @@ impl PluginHost {
                 .lock()
                 .map_err(|_| AppError::new(ErrorCode::Internal, "plugin host state is poisoned"))?;
             state.stopping = true;
+            handle.woken.notify_all();
         }
         let began = Instant::now();
         let frame = serde_json::json!({ "op": "shutdown" });
@@ -575,6 +600,11 @@ impl PluginHost {
     }
 
     pub fn report(&self, plugin_id: &str, startup_ms: u64) -> HostReport {
+        let mut report = self.snapshot(plugin_id, startup_ms);
+        report.rss_bytes = resident_bytes(report.pid);
+        report
+    }
+    fn snapshot(&self, plugin_id: &str, startup_ms: u64) -> HostReport {
         let (pid, ready, logs) = self
             .running
             .lock()
@@ -597,7 +627,7 @@ impl PluginHost {
             pid,
             ready,
             startup_ms,
-            rss_bytes: resident_bytes(pid),
+            rss_bytes: None,
             logs,
         }
     }
@@ -716,7 +746,7 @@ fn pump(
         state.exited = !exiting;
     }
     handle.woken.notify_all();
-    if !exiting {
+    if !exiting && handle.state.lock().is_ok_and(|s| s.ready && !s.stopping) {
         on_crash(
             &handle.workspace,
             &plugin_id,
@@ -748,6 +778,21 @@ fn answer_request(
     if request_id.is_empty() {
         handle.log("warn", "plugin RPC frame without a requestId");
         return;
+    }
+    // Defer startup requests until evaluation succeeds. If a script hangs
+    // or throws, it never receives write authority for this process.
+    {
+        let Ok(state) = handle.state.lock() else {
+            return;
+        };
+        let Ok(state) = handle.woken.wait_while(state, |s| {
+            !s.ready && !s.stopping && !s.exited && s.error.is_none()
+        }) else {
+            return;
+        };
+        if !state.ready || state.stopping || state.exited || state.error.is_some() {
+            return;
+        }
     }
     let response = match rpc.call(&handle.workspace, &handle.plugin_id, &method, params) {
         Ok(result) => serde_json::json!({

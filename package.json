@@ -2,28 +2,30 @@
   "name": "researchos",
   "version": "2.0.0",
   "private": true,
-  "description": "ResearchOS desktop application (Electron + TypeScript monorepo)",
+  "description": "ResearchOS desktop application for Tauri 2, Rust and React",
   "packageManager": "pnpm@10.11.0",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "researchos": "node packages/core/dist/cli/researchos.js",
-    "dev": "pnpm run build:libs && pnpm --filter @researchos/desktop dev",
-    "build": "pnpm run build:libs && pnpm --filter @researchos/desktop build",
-    "dist": "pnpm run build && electron-builder --win --x64 --publish never",
-    "dist:dir": "pnpm run build && electron-builder --win --x64 --dir --publish never",
-    "build:tauri:ui": "pnpm run build:libs && pnpm --dir packages/desktop exec vite build --config tauri/vite.config.ts",
+    "dev": "pnpm run build:tauri:ui && cargo run --locked --manifest-path native/Cargo.toml --target-dir out/tauri/target",
+    "build": "pnpm run build:tauri",
+    "dist": "pnpm run build && pnpm run bundle:tauri",
+    "dist:dir": "pnpm run build",
+    "build:tauri:ui": "pnpm run build:libs && node scripts/tauri-build/gen-mcp.mjs --check && pnpm --dir packages/desktop exec vite build --config tauri/vite.config.ts",
     "build:tauri": "pnpm run build:tauri:ui && cargo build --locked --release --manifest-path native/Cargo.toml --target-dir out/tauri/target",
     "build:libs": "pnpm --filter @researchos/shared build && pnpm --filter @researchos/core build",
     "typecheck": "pnpm run build:libs && pnpm --filter @researchos/shared typecheck && pnpm --filter @researchos/core typecheck && pnpm --filter @researchos/desktop typecheck",
     "test": "vitest run",
-    "rebuild": "pnpm --filter @researchos/desktop run rebuild",
-    "rebuild:node": "pnpm rebuild better-sqlite3"
+    "rebuild": "pnpm run rebuild:node",
+    "rebuild:node": "pnpm rebuild better-sqlite3",
+    "bundle:tauri": "node scripts/tauri-build/bundle.mjs",
+    "generate:mcp": "pnpm run build:libs && node scripts/tauri-build/gen-mcp.mjs",
+    "test:native": "cargo test --locked --manifest-path native/Cargo.toml --target-dir out/tauri/target"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
-    "electron-builder": "^26.18.0",
     "typescript": "5.9.3",
     "vitest": "3.2.7"
   }

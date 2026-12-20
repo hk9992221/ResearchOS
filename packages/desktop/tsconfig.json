@@ -8,5 +8,5 @@
     "types": ["node", "vite/client"],
     "noEmit": true
   },
-  "include": ["electron.vite.config.ts", "src/**/*.ts", "src/**/*.tsx"]
+  "include": ["tauri/**/*.ts", "tauri/**/*.tsx", "src/**/*.ts", "src/**/*.tsx"]
 }

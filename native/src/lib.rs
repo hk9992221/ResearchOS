@@ -11,6 +11,7 @@ pub mod plugins;
 pub mod services;
 pub mod shell;
 pub mod storage;
+pub mod workflows;
 
 use std::sync::Arc;
 
@@ -96,7 +97,10 @@ pub fn compose_handlers(
         Arc::clone(&deps.shell),
         Arc::clone(&deps.host),
     ));
-    let storage = StorageHandlers::new(Arc::clone(&session)).with_flush(flush);
+    let plugins = Arc::new(PluginHandler::new(session.clone(), events.clone()));
+    plugins.set_shell(deps.host.clone());
+    let storage =
+        StorageHandlers::new(Arc::clone(&session)).with_flush(plugins.clone().wrap_flush(flush));
     let storage: Arc<dyn DomainHandler> = Arc::new(deps.profile.bind(storage));
     // A6 owns the job tracker and the backup runner; its job port is what A4
     // uses to start an index rebuild, so it is created before the handlers.
@@ -105,39 +109,58 @@ pub fn compose_handlers(
             services::ShellBackupFlush::new(Arc::clone(&deps.shell), Arc::clone(&deps.host)),
         )),
     ));
+    if let Some(dashboard) = deps.host.dashboard() {
+        services.set_dashboard(dashboard)
+    }
     let jobs = Some(services.job_port());
     // A6's tracker is the only id authority: A4 reports progress and completion
     // through it instead of inventing ids and emitting its own job events.
     let job_progress = Some(services.job_progress());
+    let workflows: Arc<dyn DomainHandler> = Arc::new(
+        workflows::WorkflowHandler::new(Arc::clone(&session)).with_services(
+            Arc::clone(&events),
+            jobs.clone(),
+            job_progress.clone(),
+        ),
+    );
+    let knowledge_jobs = services.job_tracker();
     let services: Arc<dyn DomainHandler> = services;
+    let library = LibraryHandlers::new(
+        Arc::new(library::jobs::JobRegistry::new()),
+        session.clone(),
+        LibraryServices {
+            events: events.clone(),
+            jobs,
+            job_progress,
+        },
+    )
+    .with_shell(deps.host.clone(), deps.store.clone());
+    #[cfg(feature = "qa-fixtures")]
+    let library = if let Some(port) = shell::fixtures::port() {
+        library.with_zotero_port(0).with_discovery_port(port)
+    } else {
+        library
+    };
     vec![
-        Arc::new(shell::app_handlers::AppHandlers::new(
-            deps.host,
-            deps.store,
-            Arc::clone(&deps.shell),
-        )),
+        Arc::new(
+            shell::app_handlers::AppHandlers::new(
+                Arc::clone(&deps.host),
+                deps.store.clone(),
+                Arc::clone(&deps.shell),
+            )
+            .with_plugins(plugins.clone()),
+        ),
         storage,
+        workflows.clone(),
         // A3 publishes `entity.changed` after a committed write, so it owns the
         // same event port the dispatcher hands to everyone else.
-        Arc::new(KnowledgeHandler::new(
-            Arc::clone(&session),
-            Arc::clone(&events),
-        )),
-        // A5 keeps the remaining `plugins.*` channels unregistered on purpose;
-        // the `Unwired` ports answer honestly until the domains land.
-        Arc::new(PluginHandler::new(
-            Arc::clone(&session),
-            Arc::clone(&events),
-        )),
-        Arc::new(LibraryHandlers::new(
-            Arc::new(library::jobs::JobRegistry::new()),
-            session,
-            LibraryServices {
-                events,
-                jobs,
-                job_progress,
-            },
-        )),
+        Arc::new(
+            KnowledgeHandler::new(Arc::clone(&session), Arc::clone(&events))
+                .with_workflows(workflows)
+                .with_jobs(knowledge_jobs),
+        ),
+        plugins,
+        Arc::new(library),
         services,
     ]
 }
@@ -209,6 +232,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let script = profile.handoff_script(&session, std::path::Path::new(&path))?;
         builder = builder.append_invoke_initialization_script(script);
     }
+    #[cfg(all(debug_assertions, feature = "qa-fixtures"))]
+    if shell::fixtures::pipe_enabled() {
+        builder = builder.append_invoke_initialization_script(shell::fixtures::BRIDGE.to_string());
+    }
     asset_protocol::register(builder)
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -216,6 +243,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 app: app.handle().clone(),
             });
             let host: Arc<dyn ShellHost> = Arc::new(TauriShellHost::new(app.handle().clone()));
+            if let Ok(prefs) = store.get_preferences() {
+                if prefs.theme != "system" {
+                    host.set_theme(&prefs.theme)?;
+                }
+            }
             let shell = Arc::new(ShellState::new());
             // Managed as `Arc<ShellState>`: the close hook and `app.flush`
             // retrieve this exact type; a bare `ShellState` would not resolve.
@@ -238,6 +270,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 coverage.missing_count()
             );
             app.manage(state);
+            #[cfg(all(debug_assertions, feature = "qa-fixtures"))]
+            if shell::fixtures::pipe_enabled() {
+                shell::fixtures::pipe(app.handle().clone())
+            }
             Ok(())
         })
         // A close without a confirmed `app.flush` is prevented, not guessed:

@@ -145,6 +145,11 @@ pub trait JobProgressPort: Send + Sync {
     /// `CONFLICT`, an unknown id is `NOT_FOUND`.
     fn report(&self, job_id: &str, percent: f32, stage: &str) -> Result<JobSnapshot, AppError>;
 
+    /// Persist the delegated operation's payload together with the terminal state.
+    fn complete_with_result(&self, job_id: &str, _value: Value) -> Result<(), AppError> {
+        self.complete(job_id, JobState::Succeeded, None)
+    }
+
     /// Ends a delegated job. Only `Succeeded`/`Failed`/`Cancelled` are accepted.
     fn complete(
         &self,
@@ -313,14 +318,16 @@ impl Inner {
             .with(|conn| {
                 conn.execute(
                     "INSERT INTO mcp_job (id, tool, project_id, client_id, state, progress, stage, read_only, params_json, created_at) \
-                     VALUES (?1, ?2, ?3, 'desktop', 'queued', 0, ?4, 0, ?5, ?6)",
+                     VALUES (?1, ?2, ?3, ?7, 'queued', 0, ?4, ?8, ?5, ?6)",
                     params![
                         entry.job_id,
-                        job_request.kind,
+                        ctx.mcp_principal().map(|p|p.1).unwrap_or(&job_request.kind),
                         project,
                         "等待执行",
                         params_json,
-                        created
+                        created,
+                        ctx.mcp_principal().map_or("desktop",|p|p.0),
+                        ctx.mcp_principal().is_some_and(|p|p.2)
                     ],
                 )
                 .map(|_| ())
@@ -697,6 +704,27 @@ impl JobPort for JobTracker {
 }
 
 impl JobProgressPort for JobTracker {
+    fn complete_with_result(&self, job_id: &str, value: Value) -> Result<(), AppError> {
+        let entry = self.entry(job_id)?;
+        if is_terminal(
+            entry
+                .snapshot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .state,
+        ) {
+            return Err(AppError::new(ErrorCode::Conflict, "Job already finished"));
+        }
+        finish_entry(
+            &self.inner,
+            &entry,
+            JobState::Succeeded,
+            None,
+            Some(Ok(value)),
+        );
+        Ok(())
+    }
+
     fn report(&self, job_id: &str, percent: f32, stage: &str) -> Result<JobSnapshot, AppError> {
         let entry = self.entry(job_id)?;
         let snapshot = {
@@ -838,6 +866,9 @@ fn finish_entry(
     };
     let snapshot = {
         let mut snapshot = entry.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if is_terminal(snapshot.state) {
+            return;
+        }
         snapshot.state = state;
         if state == JobState::Succeeded {
             snapshot.percent = 100.0;

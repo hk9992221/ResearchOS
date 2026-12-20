@@ -46,7 +46,7 @@ Each published release will include `SHA256SUMS.txt` for file integrity checks. 
 
 ## Development
 
-**Requirements:** Node.js 22+, pnpm 10.11.0, and the native build toolchain appropriate to your operating system. The application uses native Node addons (including `better-sqlite3`), so platform-specific build prerequisites may apply.
+Development requires Node.js 22+, pnpm 10.11.0, stable Rust and the Tauri 2 build prerequisites for your OS. ResearchOS uses the system WebView. Script plugins and the command-line client require a local Node.js runtime.
 
 ```bash
 git clone https://github.com/hk9992221/ResearchOS.git
@@ -58,7 +58,9 @@ pnpm dev
 Other scripts:
 
 ```bash
-pnpm build        # Build shared/core packages and the desktop app
+pnpm build        # Build the Tauri app and React UI
+pnpm dist         # Package for this OS in release/
+pnpm test:native  # Run Rust tests
 pnpm typecheck    # TypeScript verification
 pnpm test         # Run tests, when test files are present
 ```
@@ -69,12 +71,13 @@ pnpm test         # Run tests, when test files are present
 packages/
   shared/        Shared contracts, entities, IPC and plugin API
   core/          Workspace, data, research modules and services
-  desktop/       Electron main/preload process and React UI
+  desktop/       React UI and Tauri bridge
+native/          Rust desktop services, workspace storage, MCP and plugin host
 resources/       Application artwork
 scripts/         Development and verification tools
 ```
 
-The project uses Electron, TypeScript, React, pnpm workspaces, SQLite, and related libraries. The build is handled with electron-vite and electron-builder.
+The app and MCP server share one workspace and SQLite databases. Run `pnpm generate:mcp` after changing tool definitions. The build verifies that the catalog is current.
 
 ## Releases
 

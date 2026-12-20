@@ -1,7 +1,5 @@
 //! Command dispatch: the single entry point every renderer request goes
-//! through. Mirrors `packages/desktop/src/main/ipc/router.ts` check order so
-//! the Electron build and the native build reject the same requests the same
-//! way.
+//! through. Validate the request before routing it to a domain handler.
 
 mod registry;
 
@@ -22,6 +20,9 @@ use crate::contracts::ports::EventPort;
 /// One domain module's command surface. Implementations are owned by the
 /// module (`native/src/<domain>/`), never by this crate root.
 pub trait DomainHandler: Send + Sync {
+    /// Resolve internal calls only after all domains have registered successfully.
+    fn attach_registry(&self, _registry: std::sync::Weak<DomainRegistry>) {}
+    fn workspace_changed(&self) {}
     /// Stable module name used in startup errors and logs.
     fn name(&self) -> &'static str;
 
@@ -124,7 +125,8 @@ impl fmt::Display for IpcResult {
 }
 
 pub struct Dispatcher {
-    registry: DomainRegistry,
+    registry: Arc<DomainRegistry>,
+    domains: Vec<Arc<dyn DomainHandler>>,
     events: Arc<dyn EventPort>,
     workspace: Option<Arc<dyn crate::contracts::ports::WorkspacePort>>,
     policy: WindowPolicy,
@@ -149,11 +151,16 @@ impl Dispatcher {
         handlers: Vec<Arc<dyn DomainHandler>>,
     ) -> Result<Self, RegistryError> {
         let mut registry = DomainRegistry::new();
-        for handler in handlers {
-            registry.register(handler)?;
+        for handler in &handlers {
+            registry.register(Arc::clone(handler))?;
+        }
+        let registry = Arc::new(registry);
+        for handler in &handlers {
+            handler.attach_registry(Arc::downgrade(&registry));
         }
         Ok(Self {
             registry,
+            domains: handlers,
             events,
             workspace: None,
             policy: WindowPolicy::default(),
@@ -227,7 +234,17 @@ impl Dispatcher {
             return IpcResult::fail(error);
         }
         match handler.handle(ctx, channel, payload) {
-            Ok(outcome) => outcome.into(),
+            Ok(outcome) => {
+                if matches!(
+                    channel,
+                    "workspace.create" | "workspace.open" | "workspace.close" | "workspace.switch"
+                ) {
+                    for domain in &self.domains {
+                        domain.workspace_changed();
+                    }
+                }
+                outcome.into()
+            }
             Err(error) => IpcResult::fail(error),
         }
     }

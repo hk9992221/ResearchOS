@@ -58,8 +58,7 @@ export interface ExperimentDetailPageProps {
 }
 
 /**
- * Experiment detail (ui-inventory §3.10, reorganised into the tabs the Electron
- * port exposes). The page reads the experiment, binds its folder and runs the
+ * The page reads the experiment, binds its folder and runs the
  * deterministic scan/AI flows; every tab keeps the read-only promise.
  */
 export default function ExperimentDetailPage({

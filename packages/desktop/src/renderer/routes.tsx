@@ -6,7 +6,7 @@
  * Go title key, icon and sidebar group, so the sidebar, breadcrumb and command
  * palette cannot drift from the reference UI.
  *
- * Two destinations are additions of the Electron port:
+ * Two additional destinations:
  *   - `plugin_market` was a hidden RouteKind in the Go shell and is now the
  *     real `/plugins` route.
  *   - `pdf` is the paper viewer detail route (plan §3.4).

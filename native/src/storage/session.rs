@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
@@ -54,6 +54,7 @@ pub struct DbHandle {
     kind: DatabaseKind,
     path: PathBuf,
     connection: Mutex<Connection>,
+    suspended: AtomicBool,
 }
 
 impl DbHandle {
@@ -62,6 +63,7 @@ impl DbHandle {
             kind,
             path,
             connection: Mutex::new(connection),
+            suspended: AtomicBool::new(false),
         }
     }
 
@@ -80,6 +82,9 @@ impl DbHandle {
         f: impl FnOnce(&Connection) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
         let guard = self.lock()?;
+        if self.suspended.load(Ordering::Acquire) {
+            return Err(StorageError::new(StorageCode::NotWorkspace, "工作区已切换"));
+        }
         f(&guard)
     }
 
@@ -123,6 +128,51 @@ pub struct WorkspaceSession {
     state: Mutex<Option<OpenWorkspace>>,
     generation: AtomicU64,
     options: SessionOptions,
+}
+
+/// Temporarily withdraw a generation after the renderer and plugins have
+/// flushed. A failed copy reinstates the same handles and generation. Handles
+/// retained by a background worker refuse access while suspended or retired.
+pub(super) struct Suspended<'a> {
+    session: &'a WorkspaceSession,
+    saved: Option<OpenWorkspace>,
+}
+impl Drop for Suspended<'_> {
+    fn drop(&mut self) {
+        if let Some(old) = self.saved.take() {
+            let mut state = self.session.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.is_none() {
+                for handle in std::iter::once(&old.global).chain(old.projects.values()) {
+                    handle.suspended.store(false, Ordering::Release);
+                }
+                *state = Some(old);
+            }
+        }
+    }
+}
+impl WorkspaceSession {
+    pub(super) fn suspend(&self, id: &WorkspaceId) -> Result<Suspended<'_>, StorageError> {
+        let mut state = self.lock()?;
+        if state.as_ref().map(|w| &w.id) != Some(id) {
+            return Err(StorageError::new(StorageCode::NotWorkspace, "工作区已切换"));
+        }
+        let suspended = Suspended {
+            session: self,
+            saved: state.take(),
+        };
+        drop(state);
+        if let Some(old) = suspended.saved.as_ref() {
+            for handle in std::iter::once(&old.global).chain(old.projects.values()) {
+                handle.suspended.store(true, Ordering::Release);
+                // Refuse to race with an in-flight transaction or wait on a
+                // worker which is attempting to reenter the workspace.
+                let _guard = handle.connection.try_lock().map_err(|_| {
+                    StorageError::new(StorageCode::Conflict, "数据库仍在使用，请稍后重试")
+                })?;
+            }
+        }
+        Ok(suspended)
+    }
 }
 
 impl Default for WorkspaceSession {

@@ -1,10 +1,7 @@
 packages:
   - 'packages/*'
 
-# pnpm 10 blocks lifecycle scripts by default. Electron downloads its binary in
-# postinstall and better-sqlite3 fetches/builds its native addon, so both must
-# be allowed to run.
+# The native application uses Rust. Node tests still load the SQLite addon.
 onlyBuiltDependencies:
-  - electron
   - better-sqlite3
   - esbuild

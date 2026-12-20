@@ -177,6 +177,14 @@ pub fn apply_doc(
     )
     .map_err(|error| storage_error(error))?;
     tx.execute(
+        &format!(
+            "DELETE FROM {} WHERE doc_id=?",
+            super::semantic::table(partition)
+        ),
+        params![doc.doc_id],
+    )
+    .map_err(storage_error)?;
+    tx.execute(
         &format!("DELETE FROM {chunks} WHERE doc_id = ?"),
         params![doc.doc_id],
     )
@@ -269,6 +277,14 @@ pub fn delete_doc(
         params![doc_id],
     )
     .map_err(|error| storage_error(error))?;
+    conn.execute(
+        &format!(
+            "DELETE FROM {} WHERE doc_id=?",
+            super::semantic::table(partition)
+        ),
+        [doc_id],
+    )
+    .map_err(storage_error)?;
     conn.execute(
         &format!("DELETE FROM {chunks} WHERE doc_id = ?"),
         params![doc_id],

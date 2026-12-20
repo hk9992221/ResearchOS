@@ -2,7 +2,7 @@
  * ResearchOS design tokens (docs/ui_plan.md Parts A/B).
  *
  * Values are ported verbatim from the Go implementation
- * (internal/ui/tokens/tokens.go) so the Electron shell and the reference UI
+ * (internal/ui/tokens/tokens.go) so the desktop shell and the reference UI
  * paint the same system. Business components never hardcode a color, size or
  * duration: they read these custom properties through CSS Modules.
  *

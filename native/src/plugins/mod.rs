@@ -1,8 +1,4 @@
-//! `plugins.*` for the native host (P1 pilot).
-//!
-//! The module owns seven real commands — [`handler::CHANNELS`] — and nothing
-//! else: the remaining `plugins.*` channels stay unregistered so the dispatcher
-//! answers `UNSUPPORTED` instead of pretending.
+//! Native plugin management, script host and panel bridge.
 //!
 //! Layout:
 //! - [`store`] reads and writes the global `plugins` table through A1's session;
@@ -22,14 +18,17 @@
 pub mod commands;
 pub mod handler;
 pub mod host;
+mod http;
 pub mod manifest;
 pub mod panel;
 pub mod permissions;
 pub mod ports;
 pub mod prompt;
 pub mod rpc;
+mod source;
 pub mod storage;
 pub mod store;
+pub use http::{MarketReply, MarketTransport};
 
 pub use handler::{PluginHandler, CHANNELS};
 pub use host::{ExitRecord, HostConfig, HostReport, PluginHost};

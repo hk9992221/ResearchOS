@@ -1,11 +1,3 @@
-/**
- * Tauri renderer entry.
- *
- * This is a separate Vite entry from `packages/desktop/src/renderer` so the
- * Electron build keeps working unchanged. It reuses the original App, theme and
- * locale bundles; only the transport below differs.
- */
-
 import { StrictMode, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 

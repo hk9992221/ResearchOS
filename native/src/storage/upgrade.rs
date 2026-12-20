@@ -119,7 +119,7 @@ pub(super) fn upgrade_staged(
     Ok(outcome)
 }
 
-fn apply_one(
+pub(super) fn apply_one(
     conn: &Connection,
     kind: DatabaseKind,
     path: &Path,

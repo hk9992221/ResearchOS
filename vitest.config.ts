@@ -27,8 +27,6 @@ export default defineConfig({
             'packages/shared/src/**/*.test.ts',
             'packages/shared/test/**/*.test.ts',
             'packages/core/**/*.test.ts',
-            'packages/desktop/src/main/**/*.test.ts',
-            'packages/desktop/src/preload/**/*.test.ts',
             'scripts/**/*.test.ts'
           ],
           environment: 'node',

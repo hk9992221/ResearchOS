@@ -2,7 +2,7 @@
  * Icon registry.
  *
  * Every icon is a Lucide outline, as in internal/ui/icons: the Go registry
- * embeds 42 Lucide SVGs, and the Electron shell takes the same glyphs from
+ * embeds 42 Lucide SVGs, and the desktop shell takes the same glyphs from
  * `lucide-react` under the same semantics. Modules take icons from here, never
  * from an ad-hoc import, so the stroke, size and meaning stay consistent.
  */

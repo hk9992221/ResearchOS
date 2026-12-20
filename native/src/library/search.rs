@@ -1,10 +1,4 @@
-//! The hybrid query pipeline, keyword half.
-//!
-//! Mirrors `runSearch` in `packages/core/src/modules/search/search.ts` with the
-//! vector and rerank halves absent: those need an embedding profile this build
-//! does not ship, so every response reports `vector_unavailable` and callers
-//! keep the keyword ranking. Fusion, phrase must-conditions, snippets, browse
-//! and the jump target are the same algorithms.
+//! Project-scoped FTS and vector recall, reciprocal-rank fusion and reranking.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -118,7 +112,7 @@ fn highlight_terms(text: &str, phrases: &[String]) -> Vec<String> {
     out
 }
 
-/// NFKC is approximated by trimming and lowercasing; the query cap is exact.
+/// The input cap applies before normalization.
 pub fn normalize_query(raw: &str) -> Result<NormalizedQuery, AppError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -131,7 +125,8 @@ pub fn normalize_query(raw: &str) -> Result<NormalizedQuery, AppError> {
             format!("search query is {runes} runes (limit {MAX_QUERY_RUNES})"),
         ));
     }
-    let folded = trimmed.to_lowercase();
+    use unicode_normalization::UnicodeNormalization;
+    let folded = trimmed.nfkc().collect::<String>().to_lowercase();
     let (text, phrases) = split_phrases(&folded);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let lang = super::extract::detect_lang(&format!("{text} {}", phrases.join(" ")));
@@ -269,6 +264,7 @@ struct DocAgg {
     chunks: Vec<(ChunkHit, u32)>,
     score: f64,
     keyword_rank: u32,
+    vector_rank: u32,
 }
 
 fn paper_ids_restriction(filters: &Filters) -> Option<Vec<String>> {
@@ -346,10 +342,11 @@ fn meta_from_value(value: &Value) -> DocMeta {
 }
 
 /// Runs one search request and returns the `SearchResponse` object.
-pub fn run(
+pub(super) fn run(
     global: &Arc<DbHandle>,
     targets: &[Target],
     request: &QueryRequest,
+    mut ranking: super::semantic::Ranking,
 ) -> Result<Value, AppError> {
     let started = std::time::Instant::now();
     if request.normalized.text.is_empty() && request.normalized.phrases.is_empty() {
@@ -374,7 +371,8 @@ pub fn run(
         if allowed.as_ref().is_some_and(Vec::is_empty) {
             continue;
         }
-        let recalled = match recall(target, request, allowed) {
+        let semantic = ranking.recall(target, allowed.as_deref())?;
+        let recalled = match recall(target, request, allowed, semantic) {
             Ok(value) => value,
             Err(error) => {
                 if request.project_id.is_empty() {
@@ -386,8 +384,10 @@ pub fn run(
         };
         let (hits, metas) = recalled;
         let mut by_doc: HashMap<String, usize> = HashMap::new();
-        for (index, hit) in hits.iter().enumerate() {
-            let rank = (index + 1) as u32;
+        let mut rank_by_source = [0u32; 2];
+        for (hit, vector) in &hits {
+            rank_by_source[*vector as usize] += 1;
+            let rank = rank_by_source[*vector as usize];
             let contribution = KEYWORD_WEIGHT / (RRF_K + f64::from(rank));
             let slot = match by_doc.get(&hit.doc_id).copied() {
                 Some(slot) => slot,
@@ -412,6 +412,7 @@ pub fn run(
                         chunks: Vec::new(),
                         score: 0.0,
                         keyword_rank: 0,
+                        vector_rank: 0,
                     });
                     let slot = aggregated.len() - 1;
                     by_doc.insert(hit.doc_id.clone(), slot);
@@ -419,19 +420,38 @@ pub fn run(
                 }
             };
             let doc = &mut aggregated[slot];
-            doc.chunks.push((hit.clone(), rank));
-            if contribution > doc.score {
-                doc.score = contribution;
-            }
-            if doc.keyword_rank == 0 || rank < doc.keyword_rank {
-                doc.keyword_rank = rank;
+            let score = if let Some((chunk, prior)) = doc
+                .chunks
+                .iter_mut()
+                .find(|(chunk, _)| chunk.chunk_id == hit.chunk_id)
+            {
+                *prior = (*prior).min(rank);
+                chunk.score += contribution;
+                chunk.score
+            } else {
+                let mut chunk = hit.clone();
+                chunk.score = contribution;
+                doc.chunks.push((chunk, rank));
+                contribution
+            };
+            doc.score = doc.score.max(score);
+            let best = if *vector {
+                &mut doc.vector_rank
+            } else {
+                &mut doc.keyword_rank
+            };
+            if *best == 0 || rank < *best {
+                *best = rank;
             }
         }
     }
     for doc in &mut aggregated {
         doc.chunks.sort_by(|left, right| {
-            left.1
-                .cmp(&right.1)
+            right
+                .0
+                .score
+                .total_cmp(&left.0.score)
+                .then(left.1.cmp(&right.1))
                 .then(left.0.chunk_id.cmp(&right.0.chunk_id))
         });
         doc.chunks.truncate(3);
@@ -499,19 +519,25 @@ pub fn run(
 
     let total = merged.len();
     let mut hits: Vec<Value> = Vec::new();
-    for entry in merged.iter().skip(request.offset).take(request.limit) {
+    for entry in merged.iter().take((request.offset + request.limit).max(30)) {
         let docs: Vec<&DocAgg> = entry.3.iter().map(|index| &aggregated[*index]).collect();
         if let Some(hit) = assemble(global, targets, &docs, request, entry.1, entry.0)? {
             hits.push(serde_json::to_value(&hit).unwrap_or(Value::Null));
         }
     }
+    ranking.rerank(&request.normalized.raw, &mut hits);
+    let hits = hits
+        .into_iter()
+        .skip(request.offset)
+        .take(request.limit)
+        .collect::<Vec<_>>();
     let has_more = request.offset + hits.len() < total;
     Ok(json!({
         "hits": hits,
         "total": total,
         "hasMore": has_more,
         "partial": partial,
-        "degraded": ["vector_unavailable", "rerank_unavailable"],
+        "degraded": ranking.degraded,
         "tookMs": started.elapsed().as_millis() as u64,
         "timings": {"normalize": 0, "total": started.elapsed().as_millis() as u64},
         "indexEpoch": "",
@@ -522,7 +548,8 @@ fn recall(
     target: &Target,
     request: &QueryRequest,
     doc_restriction: Option<Vec<String>>,
-) -> Result<(Vec<ChunkHit>, Map<String, Value>), AppError> {
+    semantic: Vec<ChunkHit>,
+) -> Result<(Vec<(ChunkHit, bool)>, Map<String, Value>), AppError> {
     let text = retrieval_text(&request.normalized);
     let phrases = request.normalized.phrases.clone();
     let filters = request.filters.clone();
@@ -551,8 +578,18 @@ fn recall(
                 .filter(|hit| contains_phrases(&fold_runes(&hit.text), &phrases))
                 .collect()
         };
+        let hits = hits
+            .into_iter()
+            .map(|v| (v, false))
+            .chain(
+                semantic
+                    .into_iter()
+                    .filter(|h| contains_phrases(&fold_runes(&h.text), &phrases))
+                    .map(|v| (v, true)),
+            )
+            .collect::<Vec<_>>();
         let mut doc_ids: Vec<String> = Vec::new();
-        for hit in &hits {
+        for (hit, _) in &hits {
             if !doc_ids.iter().any(|id| id == &hit.doc_id) {
                 doc_ids.push(hit.doc_id.clone());
             }
@@ -567,7 +604,7 @@ fn recall(
     })?;
     let hits = hits
         .into_iter()
-        .filter(|hit| {
+        .filter(|(hit, _)| {
             metas
                 .get(&hit.doc_id)
                 .map(|meta| allows_meta(&meta_from_value(meta), &filters, include_deleted))
@@ -656,7 +693,12 @@ fn assemble(
         locator: locator.clone(),
         score: ScoreBreakdown {
             keyword_rank,
-            vector_rank: 0,
+            vector_rank: docs
+                .iter()
+                .map(|d| d.vector_rank)
+                .filter(|v| *v > 0)
+                .min()
+                .unwrap_or(0),
             fusion,
             rerank: None,
         },
@@ -776,7 +818,12 @@ fn browse(
             Ok(out)
         })?;
         for doc in docs {
-            if !allows_meta(&doc, &filters, include_deleted) {
+            if target
+                .restricted
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&doc.doc_id))
+                || !allows_meta(&doc, &filters, include_deleted)
+            {
                 continue;
             }
             rows.push((doc.updated_at.clone(), doc, index));
@@ -833,6 +880,7 @@ fn browse(
             "archived": target.archived,
             "deleted": doc.status == "deleted",
             "title": doc.title,
+            "snippet":"",
             "snippets": [],
             "locator": locator.to_value(),
             "score": {"keywordRank": 0, "vectorRank": 0, "fusion": 0.0, "rerank": null},
@@ -845,7 +893,7 @@ fn browse(
         "total": total,
         "hasMore": request.offset + hits.len() < total,
         "partial": false,
-        "degraded": ["vector_unavailable"],
+        "degraded": [],
         "tookMs": started.elapsed().as_millis() as u64,
         "timings": {"normalize": 0, "total": started.elapsed().as_millis() as u64},
         "indexEpoch": "",

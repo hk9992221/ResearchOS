@@ -1,32 +1,12 @@
-//! Local-destination backups: capture, manifest, verification, restore.
-//!
-//! The frozen `backup.*` contract in `packages/shared` models an S3 remote
-//! (`bucket/prefix/region/profile/endpoint`). The native build implements the
-//! *local* destination leg only, by reading `endpoint` as an absolute local
-//! path and `bucket`/`prefix` as sub-directories under it. An `https://`
-//! endpoint is refused with `UNSUPPORTED`; no cloud client and no network code
-//! exists here. This mapping is recorded in
-//! `docs/tauri/runs/r01/A6/requests.md` as a contract clarification for A0.
-//!
-//! Semantics deliberately mirror the Electron build
-//! (`packages/core/src/modules/backup/`):
-//!
-//! * a backup starts only after the renderer confirmed an `app.flush`
-//!   (`FlushReason::Backup`, exact `requestId`, see [`BackupFlush`]);
-//! * every registered project database is captured, and a failure on any one
-//!   of them aborts the whole backup — there is no "skip this database" path,
-//!   which is exactly the `db/backup.ts` bug `29-数据兼容与回退.md` forbids;
-//! * a snapshot is published only after every file's SHA-256 was written to a
-//!   manifest and the staged copy passed marker/database verification;
-//! * database copies are sanitized like `capture.ts` (`prepareCopy`): MCP,
-//!   plugin and provider rows and non-weekly settings are removed, so a normal
-//!   backup is not a credential or runtime-state leak.
-//!
-//! Unlike the Electron archive the local snapshot is **not encrypted**: no
-//! AES-GCM implementation exists in this crate without a new dependency, so a
-//! recovery key is only used as an authorization hash in the manifest. That
-//! limitation is reported to A0; upgrade rollback points are separate (A1's
-//! `storage::snapshot`) and remain the authoritative pre-migration fallback.
+//! Workspace capture, local snapshots, and encrypted v1 S3 archives.
+//! All registered databases and managed files are verified before publication.
+//! Device settings, active jobs, plugin data and provider credentials are removed.
+//! Local snapshots retain the original on-disk format for existing users.
+mod engine;
+mod s3;
+mod schedule;
+mod vault;
+pub use s3::ObjectStore;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -199,8 +179,11 @@ pub struct FileEntry {
     pub sha256: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct RunState {
+    owner: Option<WorkspaceId>,
+    pending: Option<(String, vault::Vault)>,
+    cancel: Option<crate::contracts::CancellationToken>,
     active: Option<String>,
     done: u64,
     total: u64,
@@ -319,6 +302,11 @@ impl BackupCore {
     fn finish_run(&self, created: Option<String>, failed: bool) {
         let mut state = self.lock();
         state.active = None;
+        state.cancel = None;
+        state.pending = None;
+        if !failed && state.total != 0 {
+            state.done = state.total;
+        }
         if let Some(created) = created {
             state.last = Some(created);
         }
@@ -361,6 +349,7 @@ impl BackupCore {
 
         let backup_id = unique_id();
         let staging = destination.join(format!(".partial-{backup_id}"));
+        let previously_open = self.open_projects(&id)?;
         let outcome = self.write_backup(
             ctx,
             &staging,
@@ -372,6 +361,7 @@ impl BackupCore {
             recovery_hash,
             &backup_id,
         );
+        self.close_projects(&id, &previously_open);
         let summary = match outcome {
             Ok(summary) => summary,
             Err(error) => {
@@ -415,9 +405,11 @@ impl BackupCore {
 
         let total = self.lock().total.max(1);
         let mut done = 0u64;
-        let percent = |done: u64| -> f32 { 1.0 + 88.0 * (done as f64 / total as f64) as f32 };
+        let cloud = ctx.payload().contains_key("transfer");
+        let percent = |done: u64| -> f32 {
+            1.0 + (if cloud { 42.0 } else { 88.0 }) * (done as f64 / total as f64) as f32
+        };
 
-        let previously_open = self.open_projects(id)?;
         let mut databases = Vec::new();
         let mut capture = vec![("global.db".to_owned(), DatabaseKind::Global, None::<String>)];
         for project in projects {
@@ -489,6 +481,8 @@ impl BackupCore {
                     backup_error(format!("backup cannot write {logical}: {error}"))
                 })?;
             }
+            storage::workspace::ensure_inside(root, &root.join(logical))
+                .map_err(|_| backup_error("Unsafe backup path"))?;
             fs::copy(root.join(logical), &target)
                 .map_err(|error| backup_error(format!("backup cannot copy {logical}: {error}")))?;
             self.fault.after_copy(logical);
@@ -510,7 +504,7 @@ impl BackupCore {
             self.add_done(*size);
         }
 
-        ctx.stage("验证备份", 92.0)?;
+        ctx.stage("验证备份", if cloud { 45.0 } else { 92.0 })?;
         verify_workspace(&staging.join("files"), &databases, &|database| {
             staging.join(&database.entry)
         })?;
@@ -540,13 +534,15 @@ impl BackupCore {
             entries,
             excluded: EXCLUDED.iter().map(|name| (*name).to_owned()).collect(),
         };
-        ctx.stage("写入清单", 96.0)?;
+        ctx.stage("写入清单", if cloud { 47.0 } else { 96.0 })?;
         let manifest_path = staging.join("manifest.json");
         let encoded = serde_json::to_vec(&manifest)
             .map_err(|error| backup_error(format!("backup manifest cannot be encoded: {error}")))?;
         write_synced(&manifest_path, &encoded)?;
-        ctx.stage("备份完成", 99.0)?;
-        self.close_projects(id, &previously_open);
+        ctx.stage("完成快照", if cloud { 49.0 } else { 99.0 })?;
+        self.session
+            .ensure_generation(id)
+            .map_err(|e| to_app_error(&e))?;
 
         Ok(json!({
             "id": manifest.id,
@@ -606,8 +602,9 @@ pub struct BackupEngine {
     core: Arc<BackupCore>,
     tracker: Arc<JobTracker>,
     flush: Option<Arc<dyn BackupFlush>>,
+    store: Arc<dyn ObjectStore>,
+    schedule: Arc<schedule::Schedule>,
 }
-
 impl BackupEngine {
     pub fn new(
         session: Arc<WorkspaceSession>,
@@ -615,7 +612,7 @@ impl BackupEngine {
         flush: Option<Arc<dyn BackupFlush>>,
         fault: Arc<dyn BackupFault>,
     ) -> Self {
-        Self {
+        let engine = Self {
             core: Arc::new(BackupCore {
                 session,
                 fault,
@@ -623,100 +620,17 @@ impl BackupEngine {
             }),
             tracker,
             flush,
-        }
+            store: Arc::new(s3::Aws),
+            schedule: Arc::new(schedule::Schedule::new()),
+        };
+        engine.start_timer();
+        engine
     }
-
-    /// The object the `backup.save` job runner uses; registered by
-    /// `ServicesHandlers::new`.
     pub fn core(&self) -> Arc<BackupCore> {
         self.core.clone()
     }
 
-    pub fn save(
-        &self,
-        ctx: &RequestContext,
-        payload: &Map<String, Value>,
-    ) -> Result<Value, AppError> {
-        let (access, days) = parse_save(payload)?;
-        if days.is_some() {
-            return Err(AppError::new(
-                ErrorCode::Unsupported,
-                "scheduled backups are not implemented in the native build; omit days",
-            ));
-        }
-        let destination = resolve_destination(&access.remote)?;
-        let flush = self.flush.as_ref().ok_or_else(|| {
-            AppError::new(
-                ErrorCode::Unsupported,
-                "app.flush is not wired for this build; refusing to back up without a confirmed flush",
-            )
-        })?;
-        if self.core.lock().active.is_some() {
-            return Err(backup_error("Backup busy"));
-        }
-
-        // Electron's `backup.save` asks the renderer to flush before it touches
-        // anything, so nothing is created for a backup that will not run.
-        flush.confirm_backup()?;
-        ctx.check_cancelled()?;
-
-        self.core.prepare_destination(&destination)?;
-        let (id, root, _) = self.core.workspace()?;
-        let projects = self.core.project_ids(&id)?;
-        let files = collect_files(&root, &projects)?;
-        let mut source_bytes = files.values().copied().sum::<u64>();
-        source_bytes = source_bytes.saturating_add(file_len(&root.join("global.db")));
-        for project in &projects {
-            source_bytes = source_bytes.saturating_add(file_len(
-                &root.join("projects").join(project).join("project.db"),
-            ));
-        }
-        self.core.check_space(&destination, source_bytes)?;
-
-        let mut job_payload = Map::new();
-        job_payload.insert(
-            "destination".to_owned(),
-            Value::String(destination.to_string_lossy().into_owned()),
-        );
-        job_payload.insert(
-            "recoveryHash".to_owned(),
-            Value::String(access.recovery_hash.clone()),
-        );
-        let job_request = JobRequest {
-            kind: BACKUP_JOB.to_owned(),
-            payload: job_payload,
-        };
-        let job = self.tracker.start(ctx, job_request)?;
-        self.core.lock().active = Some(job.as_str().to_owned());
-        let terminal = self.tracker.wait(job.as_str());
-        let result = match terminal {
-            Ok(terminal) => match terminal.value() {
-                Ok(value) => {
-                    let total = self.core.lock().total;
-                    self.core.lock().done = total;
-                    self.core.finish_run(
-                        value
-                            .get("created")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        false,
-                    );
-                    Ok(value)
-                }
-                Err(error) => {
-                    self.core.finish_run(None, true);
-                    Err(error)
-                }
-            },
-            Err(error) => {
-                self.core.finish_run(None, true);
-                Err(error)
-            }
-        };
-        result
-    }
-
-    pub fn list(&self, payload: &Map<String, Value>) -> Result<Value, AppError> {
+    fn list_local(&self, payload: &Map<String, Value>) -> Result<Value, AppError> {
         let access = parse_access(payload, &[])?;
         let destination = resolve_destination(&access.remote)?;
         if !destination.is_dir() {
@@ -764,7 +678,7 @@ impl BackupEngine {
         Ok(Value::Array(points))
     }
 
-    pub fn restore(&self, payload: &Map<String, Value>) -> Result<Value, AppError> {
+    fn restore_local(&self, payload: &Map<String, Value>) -> Result<Value, AppError> {
         let access = parse_access(payload, &["id", "target"])?;
         let id = payload
             .get("id")
@@ -772,7 +686,7 @@ impl BackupEngine {
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .ok_or_else(|| AppError::new(ErrorCode::InvalidArgument, "id is required"))?;
-        if id.contains('/') || id.contains('\\') || id.contains("..") {
+        if id.len() != 36 || uuid::Uuid::parse_str(id).is_err() {
             return Err(AppError::new(ErrorCode::InvalidArgument, "id is invalid"));
         }
         let target_text = payload
@@ -804,56 +718,61 @@ impl BackupEngine {
         {
             return Err(backup_error("Choose an empty directory"));
         }
+        check_path(&target)?;
+        let real = target.canonicalize().map_err(engine::io_error)?;
+        if real.starts_with(destination.canonicalize().map_err(engine::io_error)?) {
+            return Err(backup_error("Choose a separate empty directory"));
+        }
         if let Some(active) = self.core.session.root() {
-            if target.starts_with(&active)
-                || active.starts_with(&target)
-                || target.starts_with(&destination)
-            {
+            let active = active.canonicalize().map_err(engine::io_error)?;
+            if real.starts_with(&active) || active.starts_with(&real) {
                 return Err(backup_error("Choose a separate empty directory"));
             }
         }
         self.core.check_space(&target, manifest.bytes)?;
-
-        let temp = target.join(format!(".restoring-{id}"));
-        let restored = self.extract(&source, &temp, &manifest);
-        match restored {
-            Ok(()) => {}
-            Err(error) => {
-                let _ = fs::remove_dir_all(&temp);
-                return Err(error);
-            }
-        }
-        verify_workspace(&temp, &manifest.databases, &|database| {
-            temp.join(&database.logical)
-        })
-        .map_err(|error| {
-            let _ = fs::remove_dir_all(&temp);
-            error
+        self.core.set_total(manifest.bytes);
+        let temp = tempfile::Builder::new()
+            .prefix(".restoring-")
+            .tempdir_in(&target)
+            .map_err(engine::io_error)?;
+        self.extract(&source, temp.path(), &manifest)?;
+        verify_workspace(temp.path(), &manifest.databases, &|database| {
+            temp.path().join(&database.logical)
         })?;
         let root = target.join(format!("ResearchOS-{id}"));
-        if root.exists() {
-            let _ = fs::remove_dir_all(&temp);
+        self.check_transfer()?;
+        if root.exists() || fs::read_dir(&target).map_err(engine::io_error)?.count() != 1 {
             return Err(backup_error("Choose a separate empty directory"));
         }
-        if let Err(error) = fs::rename(&temp, &root) {
-            let _ = fs::remove_dir_all(&temp);
-            return Err(backup_error(format!(
-                "restore cannot be published: {error}"
-            )));
+        fs::rename(temp.path(), &root).map_err(engine::io_error)?;
+        Ok(json!({"root":root}))
+    }
+    fn check_transfer(&self) -> Result<(), AppError> {
+        let owner = self.core.session.current();
+        let state = self.core.lock();
+        if state.owner != owner || state.cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(engine::interrupted());
         }
-        Ok(json!({ "root": root.to_string_lossy() }))
+        Ok(())
     }
 
     fn extract(&self, source: &Path, temp: &Path, manifest: &Manifest) -> Result<(), AppError> {
         for database in &manifest.databases {
+            self.check_transfer()?;
             let from = source.join(&database.entry);
             let to = temp.join(&database.logical);
             copy_verified(&from, &to, database.bytes, &database.sha256)?;
+            let kind = kind_of(&database.kind)?;
+            verify_database(&to, kind)?;
+            sanitize_copy(&to, kind)?;
+            self.core.add_done(database.bytes);
         }
         for entry in &manifest.entries {
+            self.check_transfer()?;
             let from = source.join(&entry.entry);
             let to = temp.join(&entry.logical);
             copy_verified(&from, &to, entry.bytes, &entry.sha256)?;
+            self.core.add_done(entry.bytes);
         }
         let projects = manifest
             .databases
@@ -879,34 +798,6 @@ impl BackupEngine {
         }
         Ok(())
     }
-
-    pub fn cancel(&self) -> Result<(), AppError> {
-        let active = self.core.lock().active.clone();
-        let Some(job_id) = active else {
-            return Ok(());
-        };
-        match self.tracker.cancel(&job_id) {
-            Ok(()) => Ok(()),
-            // The job finished between the check and the cancel; nothing to do.
-            Err(error) if error.code() == ErrorCode::Conflict => Ok(()),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub fn status(&self) -> Value {
-        let state = self.core.lock();
-        let running = state.active.is_some();
-        let mut status = Map::new();
-        status.insert("running".to_owned(), Value::Bool(running));
-        status.insert("done".to_owned(), Value::from(state.done));
-        status.insert("total".to_owned(), Value::from(state.total));
-        status.insert("days".to_owned(), Value::from(0));
-        if let Some(last) = &state.last {
-            status.insert("last".to_owned(), Value::String(last.clone()));
-        }
-        status.insert("failed".to_owned(), Value::Bool(state.failed));
-        Value::Object(status)
-    }
 }
 
 /// Registers the `backup.save` job kind. Kept separate so A4/A6 can register
@@ -927,6 +818,20 @@ impl JobRunner for BackupRunner {
     }
 
     fn run(&self, ctx: &JobRunContext) -> Result<Value, AppError> {
+        if let Some(ticket) = ctx.payload().get("transfer").and_then(Value::as_str) {
+            let vault = {
+                let mut state = self.core.lock();
+                if !state.pending.as_ref().is_some_and(|(id, _)| id == ticket) {
+                    return Err(backup_error("Backup transfer has expired"));
+                }
+                state
+                    .pending
+                    .take()
+                    .ok_or_else(|| backup_error("Missing backup transfer"))?
+                    .1
+            };
+            return vault.capture(&self.core, ctx);
+        }
         let destination = ctx
             .payload()
             .get("destination")
@@ -988,7 +893,7 @@ fn parse_access(payload: &Map<String, Value>, extra: &[&str]) -> Result<Access, 
 
 fn parse_save(payload: &Map<String, Value>) -> Result<(Access, Option<u32>), AppError> {
     check_keys(payload, &["remote", "recovery", "days"])?;
-    let access = parse_access(payload, &[])?;
+    let access = parse_access(payload, &["days"])?;
     let days = match payload.get("days") {
         None | Some(Value::Null) => None,
         Some(value) => match value.as_u64() {
@@ -1055,12 +960,10 @@ fn parse_remote(value: Option<&Value>) -> Result<Remote, AppError> {
     let region = field("region")?;
     let profile = field("profile")?;
     let endpoint = field("endpoint")?;
-    if endpoint.is_empty() {
-        return Err(AppError::new(
-            ErrorCode::InvalidArgument,
-            "remote.endpoint is required (absolute local path in the native build)",
-        ));
+    if region.eq_ignore_ascii_case("local") && endpoint.is_empty() {
+        return Err(backup_error("backup destination must be an absolute path"));
     }
+
     Ok(Remote {
         bucket,
         prefix,
@@ -1077,10 +980,7 @@ fn resolve_destination(remote: &Remote) -> Result<PathBuf, AppError> {
         .or_else(|| raw.strip_prefix("file:"))
         .unwrap_or(raw);
     if text.contains("://") {
-        return Err(AppError::new(
-            ErrorCode::Unsupported,
-            "S3 backups are not implemented in the native build; set remote.endpoint to an absolute local path",
-        ));
+        return Err(backup_error("Invalid backup destination"));
     }
     let base = Path::new(text);
     if !base.is_absolute() {
@@ -1112,6 +1012,7 @@ fn resolve_destination(remote: &Remote) -> Result<PathBuf, AppError> {
             destination.push(segment);
         }
     }
+    check_path(&destination)?;
     Ok(destination)
 }
 
@@ -1150,6 +1051,8 @@ fn walk(
 ) -> Result<(), AppError> {
     managed(name)?;
     let path = root.join(name);
+    storage::workspace::ensure_inside(root, &path)
+        .map_err(|_| backup_error("Unsafe backup path"))?;
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if optional && error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -1245,8 +1148,31 @@ fn managed(name: &str) -> Result<(), AppError> {
 
 /// `cleanCopy()` from `capture.ts`: drop runtime/credential tables and the
 /// settings that are device state, then compact the file.
-fn sanitize_copy(path: &Path, kind: DatabaseKind) -> Result<(), AppError> {
-    let conn = storage::open_for_write(path, kind).map_err(|error| to_app_error(&error))?;
+pub(super) fn sanitize_copy(path: &Path, kind: DatabaseKind) -> Result<(), AppError> {
+    let migration = storage::preflight(path, kind)
+        .and_then(|report| report.plan())
+        .map_err(|e| to_app_error(&e))?;
+    let conn = storage::open_for_write(path, kind).map_err(|e| to_app_error(&e))?;
+    // An old archive can predate the settings or job tables. Upgrade only
+    // the verified staging copy, keeping rollback files outside user snapshots.
+    if !migration.is_empty() {
+        let scratch = tempfile::Builder::new()
+            .prefix(".upgrade-")
+            .tempdir_in(
+                path.parent()
+                    .ok_or_else(|| backup_error("Invalid staging path"))?,
+            )
+            .map_err(engine::io_error)?;
+        storage::upgrade::upgrade_database(
+            &conn,
+            path,
+            kind,
+            &migration,
+            Some(scratch.path()),
+            None,
+        )
+        .map_err(|e| to_app_error(&e))?;
+    }
     let cleanup = (|| -> Result<(), StorageError> {
         // The copies are disposable, so nothing here waits on another
         // connection; foreign keys are off only while the sanitized tables are
@@ -1296,7 +1222,7 @@ fn sanitize_copy(path: &Path, kind: DatabaseKind) -> Result<(), AppError> {
     Ok(())
 }
 
-fn verify_database(path: &Path, kind: DatabaseKind) -> Result<(), AppError> {
+pub(super) fn verify_database(path: &Path, kind: DatabaseKind) -> Result<(), AppError> {
     storage::preflight(path, kind).map_err(|error| to_app_error(&error))?;
     let conn = storage::open_read_only(path, kind).map_err(|error| to_app_error(&error))?;
     let integrity: String = conn
@@ -1334,110 +1260,224 @@ fn verify_workspace(
     databases: &[DatabaseEntry],
     db_path: &dyn Fn(&DatabaseEntry) -> PathBuf,
 ) -> Result<(), AppError> {
-    let marker =
-        storage::workspace::read_marker(files_root).map_err(|error| to_app_error(&error))?;
-    if marker.state != storage::workspace::MarkerState::Present {
+    if storage::workspace::read_marker(files_root)
+        .map_err(|e| to_app_error(&e))?
+        .state
+        != storage::workspace::MarkerState::Present
+    {
         return Err(backup_error("Invalid workspace marker"));
     }
-    for database in databases {
-        let path = db_path(database);
-        verify_database(&path, kind_of(&database.kind)?)?;
+    for db in databases {
+        verify_database(&db_path(db), kind_of(&db.kind)?)?;
     }
-    let global = databases
+    let entry = databases
         .iter()
-        .find(|database| database.logical == "global.db")
+        .find(|db| db.logical == "global.db")
         .ok_or_else(|| backup_error("Backup is missing global.db"))?;
-    let global_conn = storage::open_read_only(&db_path(global), DatabaseKind::Global)
-        .map_err(|error| to_app_error(&error))?;
-    let mut papers = Vec::new();
-    {
-        let mut statement = global_conn
-            .prepare("SELECT file_path, file_hash FROM papers WHERE COALESCE(file_path, '') <> ''")
-            .map_err(storage_internal)
-            .map_err(|error| to_app_error(&error))?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+    let global = storage::open_read_only(&db_path(entry), DatabaseKind::Global)
+        .map_err(|e| to_app_error(&e))?;
+    let registry = |_: rusqlite::Error| backup_error("Invalid backup registry");
+    let projects = global
+        .prepare("SELECT id FROM projects")
+        .map_err(registry)?
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(registry)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(registry)?;
+    if databases.len() != projects.len() + 1 {
+        return Err(backup_error("Unexpected project database count"));
+    }
+    let mut statement = global
+        .prepare("SELECT file_path,file_hash FROM papers WHERE COALESCE(file_path,'')<>''")
+        .map_err(registry)?;
+    let papers = statement
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(registry)?;
+    for row in papers {
+        let (path, hash) = row.map_err(registry)?;
+        check_content(files_root, &path, "library/papers/", hash.as_deref())?;
+    }
+    let graph = regex::Regex::new(r"!?\[[^\]]*\]\(\s*<?([^)>\s]+)>?[^)]*\)")
+        .map_err(|_| backup_error("Invalid attachment pattern"))?;
+    for id in projects {
+        let logical = format!("projects/{id}/project.db");
+        managed(&logical)?;
+        let db = databases
+            .iter()
+            .find(|db| db.logical == logical)
+            .ok_or_else(|| backup_error("Backup is missing a registered project database"))?;
+        let project = storage::open_read_only(&db_path(db), DatabaseKind::Project)
+            .map_err(|e| to_app_error(&e))?;
+        let mut linked = project
+            .prepare("SELECT project_id,paper_id FROM project_papers")
+            .map_err(registry)?;
+        for row in linked
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(registry)?
+        {
+            let (owner, paper) = row.map_err(registry)?;
+            if owner != id
+                || !global
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM papers WHERE id=?)",
+                        [paper],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(registry)?
+            {
+                return Err(backup_error("Unresolved paper reference"));
+            }
+        }
+        let mut notes = project
+            .prepare("SELECT id,file_path,file_hash FROM notes")
+            .map_err(registry)?;
+        let rows = notes
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             })
-            .map_err(storage_internal)
-            .map_err(|error| to_app_error(&error))?;
+            .map_err(registry)?;
         for row in rows {
-            let (file_path, hash) = row
-                .map_err(storage_internal)
-                .map_err(|error| to_app_error(&error))?;
-            managed(&file_path)?;
-            if !files_root.join(&file_path).is_file() {
-                return Err(backup_error(format!(
-                    "Missing or changed managed content: {file_path}"
-                )));
-            }
-            if let Some(hash) = hash {
-                let (_, digest) = sha256_file(&files_root.join(&file_path))?;
-                if digest != hash {
-                    return Err(backup_error(format!(
-                        "Missing or changed managed content: {file_path}"
-                    )));
+            let (note, path, hash) = row.map_err(registry)?;
+            check_content(
+                files_root,
+                &path,
+                &format!("projects/{id}/notes/"),
+                hash.as_deref(),
+            )?;
+            let text = fs::read_to_string(files_root.join(&path)).map_err(engine::io_error)?;
+            let marker = format!("attachments/{note}/");
+            for capture in graph.captures_iter(&text) {
+                let raw = capture[1]
+                    .replace('+', "%2B")
+                    .replace('&', "%26")
+                    .replace('=', "%3D");
+                let decoded = url::form_urlencoded::parse(raw.as_bytes())
+                    .next()
+                    .map(|(value, _)| value.into_owned())
+                    .unwrap_or_default();
+                let Some((_, name)) = decoded.split_once(&marker) else {
+                    continue;
+                };
+                if name.starts_with('.') || name.contains(['\\', '/']) || name.is_empty() {
+                    return Err(backup_error("Invalid attachment reference"));
                 }
+                let reference = format!("projects/{id}/{marker}{name}");
+                check_content(
+                    files_root,
+                    &reference,
+                    &format!("projects/{id}/attachments/"),
+                    None,
+                )?;
             }
-            papers.push(file_path);
         }
     }
-    drop(global_conn);
-    for database in databases {
-        if database.kind != "project" {
-            continue;
-        }
-        let path = db_path(database);
-        if !database.logical.starts_with("projects/") {
-            return Err(backup_error("Backup project path is invalid"));
-        }
-        let conn = storage::open_read_only(&path, DatabaseKind::Project)
-            .map_err(|error| to_app_error(&error))?;
-        let mut statement = conn
-            .prepare("SELECT file_path, file_hash FROM notes WHERE COALESCE(file_path, '') <> ''")
-            .map_err(storage_internal)
-            .map_err(|error| to_app_error(&error))?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })
-            .map_err(storage_internal)
-            .map_err(|error| to_app_error(&error))?;
-        for row in rows {
-            let (file_path, hash) = row
-                .map_err(storage_internal)
-                .map_err(|error| to_app_error(&error))?;
-            // `notes.file_path` is already workspace-relative
-            // (`projects/<id>/notes/<note>.md`), as `capture.ts` records it.
-            let logical = file_path;
-            managed(&logical)?;
-            if !files_root.join(&logical).is_file() {
-                return Err(backup_error(format!(
-                    "Missing or changed managed content: {logical}"
-                )));
-            }
-            if let Some(hash) = hash {
-                let (_, digest) = sha256_file(&files_root.join(&logical))?;
-                if digest != hash {
-                    return Err(backup_error(format!(
-                        "Missing or changed managed content: {logical}"
-                    )));
-                }
-            }
+    Ok(())
+}
+fn check_content(
+    root: &Path,
+    logical: &str,
+    prefix: &str,
+    hash: Option<&str>,
+) -> Result<(), AppError> {
+    managed(logical)?;
+    if !logical.starts_with(prefix) {
+        return Err(backup_error("Invalid managed file reference"));
+    }
+    let file = root.join(logical);
+    storage::workspace::ensure_inside(root, &file)
+        .map_err(|_| backup_error("Unsafe backup path"))?;
+    let missing = || backup_error(format!("Missing or changed managed content: {logical}"));
+    if !file.is_file() {
+        return Err(missing());
+    }
+    if let Some(hash) = hash.filter(|h| !h.is_empty()) {
+        if !sha256_file(&file)?
+            .1
+            .eq_ignore_ascii_case(hash.trim_start_matches("sha256:"))
+        {
+            return Err(missing());
         }
     }
-    let _ = papers;
     Ok(())
 }
 
+fn check_path(path: &Path) -> Result<(), AppError> {
+    let root = path
+        .ancestors()
+        .filter(|p| p.is_absolute())
+        .last()
+        .ok_or_else(|| backup_error("Expected an absolute path"))?;
+    storage::workspace::ensure_inside(root, path).map_err(|_| backup_error("Unsafe backup path"))
+}
 fn read_manifest(path: &Path) -> Result<Manifest, AppError> {
-    let raw = fs::read(path).map_err(|_| backup_error("No verified restore point"))?;
-    let manifest: Manifest =
-        serde_json::from_slice(&raw).map_err(|_| backup_error("No verified restore point"))?;
-    if manifest.format != MANIFEST_FORMAT {
-        return Err(backup_error("No verified restore point"));
+    use unicode_normalization::UnicodeNormalization;
+    let error = || backup_error("No verified restore point");
+    check_path(path)?;
+    let raw = fs::File::open(path).map_err(|_| error())?;
+    if raw.metadata().map_err(|_| error())?.len() > 32 * 1024 * 1024 {
+        return Err(error());
     }
-    Ok(manifest)
+    let m: Manifest = serde_json::from_reader(raw).map_err(|_| error())?;
+    if m.format != MANIFEST_FORMAT
+        || m.files != m.entries.len() + m.databases.len()
+        || m.files > 250000
+        || path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|v| v.to_str())
+            != Some(m.id.as_str())
+        || uuid::Uuid::parse_str(&m.id).is_err()
+    {
+        return Err(error());
+    }
+    let mut names = std::collections::HashSet::new();
+    let mut total = 0u64;
+    let mut check = |logical: &str, entry: &str, size: u64, digest: &str| -> Result<(), AppError> {
+        managed(logical)?;
+        if !names.insert(logical.nfc().collect::<String>().to_lowercase())
+            || digest.len() != 64
+            || !digest.bytes().all(|x| x.is_ascii_hexdigit())
+        {
+            return Err(error());
+        }
+        total = total.checked_add(size).ok_or_else(error)?;
+        check_path(&path.parent().ok_or_else(error)?.join(entry))
+    };
+    for (i, d) in m.databases.iter().enumerate() {
+        if d.entry != format!("db/db-{i}.sqlite")
+            || !match d.kind.as_str() {
+                "global" => d.logical == "global.db",
+                "project" => {
+                    d.logical.starts_with("projects/")
+                        && d.logical.ends_with("/project.db")
+                        && d.logical.split('/').count() == 3
+                }
+                _ => false,
+            }
+        {
+            return Err(error());
+        }
+        check(&d.logical, &d.entry, d.bytes, &d.sha256)?
+    }
+    for f in &m.entries {
+        if f.entry != format!("files/{}", f.logical)
+            || f.logical == "global.db"
+            || f.logical.ends_with("/project.db")
+        {
+            return Err(error());
+        }
+        check(&f.logical, &f.entry, f.bytes, &f.sha256)?
+    }
+    if total != m.bytes || !names.contains("global.db") || !names.contains(".researchos") {
+        return Err(error());
+    }
+    Ok(m)
 }
 
 fn copy_verified(from: &Path, to: &Path, bytes: u64, digest: &str) -> Result<(), AppError> {

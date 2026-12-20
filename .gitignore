@@ -19,7 +19,7 @@ tmp_*.exe
 
 # GitHub Actions release tooling is intentionally tracked.
 
-# electron-rewrite (pnpm monorepo)
+# pnpm workspace
 node_modules/
 out/
 *.tsbuildinfo
@@ -29,5 +29,5 @@ out/
 /native/target/
 /native/gen/schemas/
 
-# electron-builder output
+# Tauri distribution files
 release/

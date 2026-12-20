@@ -17,13 +17,12 @@ use crate::storage::clock::{format_timestamp, now_ms};
 use crate::storage::{DbHandle, StorageCode, StorageError};
 
 use super::domain::{field_error, sql_error, with_db, Args, Domain, ProjectMeta};
-use super::ids::new_id;
 use super::markdown;
 use super::write;
 
 /// The body limit shared with the Electron create/save paths.
-const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
-const NOTE_KINDS: &[&str] = &["scratchpad", "paper_note", "db_record", "overview"];
+pub(super) const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
+pub(super) const NOTE_KINDS: &[&str] = &["scratchpad", "paper_note", "db_record", "overview"];
 
 /* -------------------------------------------------------------------- list */
 
@@ -61,13 +60,35 @@ pub fn list(domain: &Domain, args: &Args) -> Result<Value, AppError> {
         if !include_deleted {
             where_parts.push("deleted_at IS NULL".to_owned());
         }
+        if let Some(filter) = args.get("lecture") {
+            let filter = Args::object(filter, "lecture")?;
+            let source = "CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END";
+            where_parts.push(format!("json_type({source},'$.lecture')='object'"));
+            if let Some(course) = filter.opt_str("course")?.filter(|v| !v.trim().is_empty()) {
+                where_parts.push(format!(
+                    "instr(lower(json_extract({source},'$.lecture.course')),lower(?))>0"
+                ));
+                values.push(course.trim().to_string().into());
+            }
+            if let Some(date) = filter.opt_str("date")? {
+                if !super::support::valid_date(&date) {
+                    return Err(super::support::invalid("date"));
+                }
+                where_parts.push(format!("json_extract({source},'$.lecture.date')=?"));
+                values.push(date.into());
+            }
+            if let Some(reviewed) = filter.opt_bool("reviewed")? {
+                where_parts.push(format!("json_extract({source},'$.lecture.reviewed')=?"));
+                values.push(i64::from(reviewed).into());
+            }
+        }
         let tag_values: Vec<&String> = tags.iter().filter(|tag| !tag.is_empty()).collect();
         if !tag_values.is_empty() {
             let mut clauses = Vec::with_capacity(tag_values.len());
             for tag in &tag_values {
                 clauses.push(
                     "EXISTS (SELECT 1 FROM entity_tags et JOIN tags t ON t.id = et.tag_id \
-                     WHERE et.entity_type = 'note' AND et.entity_id = notes.id \
+                     WHERE et.entity_type = 'note' AND et.entity_id = notes.id AND t.deleted_at IS NULL \
                      AND (et.tag_id = ? OR lower(t.name) = lower(?)))"
                         .to_owned(),
                 );
@@ -107,7 +128,7 @@ pub fn list(domain: &Domain, args: &Args) -> Result<Value, AppError> {
         let mut tag_statement = conn
             .prepare(
                 "SELECT t.name FROM entity_tags et JOIN tags t ON t.id = et.tag_id
-                  WHERE et.entity_type = 'note' AND et.entity_id = ? ORDER BY t.name",
+                  WHERE et.entity_type = 'note' AND et.entity_id = ? AND t.deleted_at IS NULL ORDER BY t.name",
             )
             .map_err(sql_error)?;
         let mut items = Vec::with_capacity(rows.len());
@@ -137,10 +158,10 @@ pub fn get(domain: &Domain, args: &Args) -> Result<Value, AppError> {
 pub fn body(domain: &Domain, args: &Args) -> Result<Value, AppError> {
     let (project, note) = load_live(domain, args)?;
     let handle = domain.project_handle(&project.id)?;
-    let path = write::abs_path(domain.root(), &note.file_path)?;
+    let path = write::note_path(domain.root(), &project.id, &note.file_path)?;
     match write::read_bytes(&path)? {
         None => {
-            if note.file_state != "missing" {
+            if !project.archived && note.file_state != "missing" {
                 with_db(&handle, |conn| {
                     conn.execute(
                         "UPDATE notes SET file_state = 'missing' WHERE id = ? AND file_state <> 'missing'",
@@ -221,8 +242,14 @@ pub fn save_body(domain: &Domain, args: &Args) -> Result<Value, AppError> {
         ));
     }
 
-    let path = write::abs_path(domain.root(), &note.file_path)?;
+    let path = write::note_path(domain.root(), &project.id, &note.file_path)?;
     let previous = write::read_bytes(&path)?;
+    if previous.is_none() && markdown.is_empty() && base_hash.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::NoteFileMissing,
+            "cannot save an empty draft over a missing body",
+        ));
+    }
     let disk_text = previous
         .as_deref()
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
@@ -268,6 +295,7 @@ pub fn save_body(domain: &Domain, args: &Args) -> Result<Value, AppError> {
     let outcome = handle.with(|conn| {
         match write_and_record(
             conn,
+            domain.actor,
             &note,
             &path,
             previous.as_deref(),
@@ -324,6 +352,7 @@ struct SaveOutcome {
 #[allow(clippy::too_many_arguments)]
 fn write_and_record(
     conn: &Connection,
+    actor: &str,
     note: &NoteRow,
     path: &Path,
     previous: Option<&[u8]>,
@@ -332,7 +361,21 @@ fn write_and_record(
     failure: &mut Option<AppError>,
     restored: &mut Option<AppError>,
 ) -> Result<SaveOutcome, Fail> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let latest = load_note(&tx, &note.id)?.ok_or_else(|| note_not_found(&note.id))?;
+    if latest.deleted_at.is_some() {
+        return Err(AppError::new(ErrorCode::EntityDeleted, "note is deleted").into());
+    }
+    let current = write::read_bytes(path)?;
+    if latest.updated_at != note.updated_at || current.as_deref() != previous {
+        let hash = current.as_deref().map(write::hash_of).unwrap_or_default();
+        return Err(
+            AppError::new(ErrorCode::Conflict, "note changed during save")
+                .detail("currentHash", hash.clone())
+                .detail("diskHash", hash)
+                .into(),
+        );
+    }
     if let Some((body, saved_at)) = version {
         tx.execute(
             "INSERT INTO note_versions(note_id, markdown, saved_at) VALUES (?, ?, ?)",
@@ -375,34 +418,17 @@ fn write_and_record(
         }
     }
 
-    let at = saved_at.clone();
-    let day = &at[..10];
-    let activity_id = new_id();
-    let merge_key = format!("note.updated:{}:{day}", note.id);
-    let summary = json!({
-        "entity_type": "note",
-        "entity_id": note.id,
-        "summary": "更新笔记",
-        "actor": "user",
-        "save_count": 1,
-        "last_saved_at": at,
-    })
-    .to_string();
-    let recorded = tx.execute(
-        "INSERT INTO activities(id, event_type, entity_type, entity_id, payload, actor,
-                                merge_key, created_at)
-         VALUES (?, 'note.updated', 'note', ?, ?, 'user', ?, ?)
-         ON CONFLICT(merge_key) WHERE merge_key IS NOT NULL DO UPDATE SET
-           payload = json_set(activities.payload,
-                              '$.save_count', json_extract(activities.payload, '$.save_count') + 1,
-                              '$.last_saved_at', excluded.created_at,
-                              '$.actor', excluded.actor,
-                              '$.summary', json_extract(excluded.payload, '$.summary'))",
-        params![activity_id, note.id, summary, merge_key, at],
-    );
-    if let Err(error) = recorded {
+    if let Err(error) = super::support::activity(
+        &tx,
+        "note.updated",
+        "note",
+        &note.id,
+        "更新笔记",
+        json!({}),
+        (actor, &saved_at),
+    ) {
         restore(path, previous, restored);
-        return Err(Fail::Sql(error));
+        return Err(Fail::App(error));
     }
 
     if let Err(error) = tx.commit() {
@@ -505,7 +531,7 @@ pub struct NoteRow {
 }
 
 impl NoteRow {
-    fn to_json(&self, tags: &[String]) -> Value {
+    pub(super) fn to_json(&self, tags: &[String]) -> Value {
         json!({
             "id": self.id,
             "title": self.title,
@@ -557,7 +583,7 @@ fn read_note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
     })
 }
 
-fn load_note(conn: &Connection, note_id: &str) -> Result<Option<NoteRow>, AppError> {
+pub(super) fn load_note(conn: &Connection, note_id: &str) -> Result<Option<NoteRow>, AppError> {
     conn.query_row(
         "SELECT id, title, description, file_path, kind, created_at, updated_at,
                 deleted_at, file_hash, file_mtime, file_state, paper_id, meta_json
@@ -588,7 +614,7 @@ fn load(domain: &Domain, args: &Args) -> Result<(ProjectMeta, NoteRow), AppError
 }
 
 /// `requireNoteRow`: a soft-deleted note is `ENTITY_DELETED`, not `NOT_FOUND`.
-fn load_live(domain: &Domain, args: &Args) -> Result<(ProjectMeta, NoteRow), AppError> {
+pub(super) fn load_live(domain: &Domain, args: &Args) -> Result<(ProjectMeta, NoteRow), AppError> {
     let (project, note) = load(domain, args)?;
     if note.deleted_at.is_some() {
         return Err(AppError::new(
@@ -610,7 +636,7 @@ fn tags_of(handle: &DbHandle, note_id: &str) -> Result<Vec<String>, AppError> {
         let mut statement = conn
             .prepare(
                 "SELECT t.name FROM entity_tags et JOIN tags t ON t.id = et.tag_id
-                  WHERE et.entity_type = 'note' AND et.entity_id = ? ORDER BY t.name",
+                  WHERE et.entity_type = 'note' AND et.entity_id = ? AND t.deleted_at IS NULL ORDER BY t.name",
             )
             .map_err(sql_error)?;
         let rows = statement

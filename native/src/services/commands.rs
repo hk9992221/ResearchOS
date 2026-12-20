@@ -1,21 +1,4 @@
-//! The `services` domain handler: jobs, MCP status and local backups.
-//!
-//! P1 registers exactly the commands that are really implemented:
-//!
-//! * `ai.secrets.status` — only availability and the public provider reference;
-//! * `jobs.list`, `jobs.get` — read the `mcp_job` audit rows of the open
-//!   workspace (the same rows Electron shows), never a synthetic list;
-//! * `mcp.status` — configuration from `global.db`, `running: false`, a real
-//!   `lastError` (see [`super::mcp`]);
-//! * `backup.save|list|restore|cancel|status` — the local destination leg with
-//!   the shared flush handshake (see [`super::backup`]).
-//!
-//! Everything else in `ai.*`, `mcp.*`, `export.*` and `backup.disable` stays
-//! unregistered on purpose: the dispatcher answers `UNSUPPORTED` with
-//! `details.reason = "not_registered"`, which is the honest answer for a build
-//! that has no AI client, no MCP server, no exporter and no scheduler. The gap
-//! list is recorded in `docs/tauri/runs/r01/A6/report.md`.
-
+//! Workspace services exposed to the desktop dispatcher.
 use std::sync::Arc;
 
 use rusqlite::{params, OptionalExtension};
@@ -32,10 +15,60 @@ use crate::storage::{DatabaseKind, StorageCode, StorageError, WorkspaceSession};
 
 /// Channels this handler answers. A0 passes this to `Dispatcher::build`.
 pub const SERVICES_CHANNELS: &'static [&'static str] = &[
+    "ai.availability",
+    "ai.chat",
+    "ai.models.addManual",
+    "ai.models.list",
+    "ai.models.refresh",
+    "ai.models.remove",
+    "ai.outputs.confirm",
+    "ai.outputs.discard",
+    "ai.outputs.get",
+    "ai.outputs.list",
+    "ai.outputs.update",
+    "ai.probe",
+    "ai.providers.create",
+    "ai.providers.delete",
+    "ai.providers.list",
+    "ai.providers.test",
+    "ai.providers.update",
+    "ai.roles.clear",
+    "ai.roles.list",
+    "ai.roles.set",
+    "ai.secrets.delete",
+    "ai.secrets.set",
     "ai.secrets.status",
+    "export.import.inspect",
+    "export.import.start",
+    "export.cancel",
+    "export.import.status",
+    "export.project.plan",
+    "export.project.start",
+    "export.project.status",
     "jobs.list",
     "jobs.get",
+    "mcp.cli.install",
+    "mcp.clients.create",
+    "mcp.clients.delete",
+    "mcp.clients.list",
+    "mcp.clients.update",
+    "mcp.confirmations.approve",
+    "mcp.confirmations.cancel",
+    "mcp.confirmations.get",
+    "mcp.confirmations.list",
+    "mcp.confirmations.reject",
+    "mcp.jobs.cancel",
+    "mcp.jobs.get",
+    "mcp.jobs.list",
+    "mcp.probe",
+    "mcp.retention.get",
+    "mcp.retention.set",
+    "mcp.settings.update",
+    "mcp.start",
     "mcp.status",
+    "mcp.stop",
+    "mcp.tools.list",
+    "backup.disable",
     "backup.save",
     "backup.list",
     "backup.restore",
@@ -82,6 +115,8 @@ pub struct ServicesHandlers {
     session: Arc<WorkspaceSession>,
     tracker: Arc<JobTracker>,
     backup: BackupEngine,
+    export: super::export::ExportEngine,
+    mcp: Arc<super::mcp::Host>,
 }
 
 impl ServicesHandlers {
@@ -90,10 +125,16 @@ impl ServicesHandlers {
     pub fn new(deps: ServicesDeps) -> Self {
         let workspace: Arc<dyn WorkspacePort> = deps.session.clone();
         let tracker = Arc::new(JobTracker::new(
-            deps.events,
+            deps.events.clone(),
             Some(workspace),
             Some(deps.session.clone()),
         ));
+        let export = super::export::ExportEngine::new(
+            deps.session.clone(),
+            tracker.clone(),
+            deps.events.clone(),
+            deps.flush.clone(),
+        );
         let backup = BackupEngine::new(
             deps.session.clone(),
             tracker.clone(),
@@ -104,9 +145,11 @@ impl ServicesHandlers {
             .register_runner(Arc::new(BackupRunner::new(backup.core())))
             .expect("a fresh job tracker cannot already have a backup runner");
         Self {
+            mcp: super::mcp::Host::new(deps.session.clone(), deps.events, tracker.clone()),
             session: deps.session,
             tracker,
             backup,
+            export,
         }
     }
 
@@ -122,6 +165,9 @@ impl ServicesHandlers {
     }
 
     /// The concrete tracker, for domains that also wait on a job's value.
+    pub fn set_dashboard(&self, port: Arc<dyn crate::contracts::DashboardPort>) {
+        let _ = self.mcp.dashboard.set(port);
+    }
     pub fn job_tracker(&self) -> Arc<JobTracker> {
         self.tracker.clone()
     }
@@ -235,6 +281,12 @@ impl ServicesHandlers {
 }
 
 impl DomainHandler for ServicesHandlers {
+    fn attach_registry(&self, registry: std::sync::Weak<crate::dispatch::DomainRegistry>) {
+        self.mcp.attach(registry);
+    }
+    fn workspace_changed(&self) {
+        self.mcp.reconcile();
+    }
     fn name(&self) -> &'static str {
         "services"
     }
@@ -250,28 +302,11 @@ impl DomainHandler for ServicesHandlers {
         payload: Payload,
     ) -> Result<CommandOutcome, AppError> {
         match channel {
-            "ai.secrets.status" => {
-                use super::credentials::{provider_key_ref, SecretStore, UnavailableSecretStore};
-                let object = payload.object()?;
-                check_keys(object, &["providerId"])?;
-                let provider = object
-                    .get("providerId")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        AppError::new(ErrorCode::InvalidArgument, "providerId is required")
-                    })?;
-                let entry = provider_key_ref(provider)?;
-                let (available, store) = match UnavailableSecretStore.get(&entry) {
-                    Ok(value) => (value.is_some(), "keyring"),
-                    Err(error) if error.code() == ErrorCode::SecretUnavailable => {
-                        (false, "unavailable")
-                    }
-                    Err(error) => return Err(error),
-                };
-                Ok(CommandOutcome::Data(
-                    json!({"ref": entry.account,"available":available,"store":store}),
-                ))
-            }
+            key if key.starts_with("ai.") => super::ai::command(
+                &self.session,
+                key,
+                payload.as_value().unwrap_or(&Value::Null),
+            ),
             "jobs.list" => {
                 let object = empty_object(&payload)?;
                 Ok(CommandOutcome::Data(self.list_jobs(&object)?))
@@ -280,62 +315,12 @@ impl DomainHandler for ServicesHandlers {
                 let object = payload.object()?;
                 Ok(CommandOutcome::Data(self.get_job(object)?))
             }
-            "mcp.status" => {
-                // `mcp.status` takes no payload; an absent/null body is the
-                // renderer's normal shape.
-                match &payload {
-                    Payload::Absent | Payload::Null => {}
-                    Payload::Value(Value::Object(map)) if map.is_empty() => {}
-                    _ => {
-                        return Err(AppError::new(
-                            ErrorCode::InvalidArgument,
-                            "mcp.status takes no payload",
-                        ))
-                    }
-                }
-                Ok(CommandOutcome::Data(crate::services::mcp::status(
-                    &self.session,
-                )?))
-            }
-            "backup.save" => {
-                let object = payload.object()?;
-                Ok(CommandOutcome::Data(self.backup.save(ctx, object)?))
-            }
-            "backup.list" => {
-                let object = payload.object()?;
-                Ok(CommandOutcome::Data(self.backup.list(object)?))
-            }
-            "backup.restore" => {
-                let object = payload.object()?;
-                Ok(CommandOutcome::Data(self.backup.restore(object)?))
-            }
-            "backup.cancel" => {
-                match &payload {
-                    Payload::Absent | Payload::Null => {}
-                    Payload::Value(Value::Object(map)) if map.is_empty() => {}
-                    _ => {
-                        return Err(AppError::new(
-                            ErrorCode::InvalidArgument,
-                            "backup.cancel takes no payload",
-                        ))
-                    }
-                }
-                self.backup.cancel()?;
-                Ok(CommandOutcome::Empty)
-            }
-            "backup.status" => {
-                match &payload {
-                    Payload::Absent | Payload::Null => {}
-                    Payload::Value(Value::Object(map)) if map.is_empty() => {}
-                    _ => {
-                        return Err(AppError::new(
-                            ErrorCode::InvalidArgument,
-                            "backup.status takes no payload",
-                        ))
-                    }
-                }
-                Ok(CommandOutcome::Data(self.backup.status()))
-            }
+            key if key.starts_with("mcp.") => Ok(CommandOutcome::Data(
+                self.mcp
+                    .command(key, payload.as_value().unwrap_or(&Value::Null))?,
+            )),
+            key if key.starts_with("export.") => self.export.command(ctx, key, payload),
+            key if key.starts_with("backup.") => self.backup.command(ctx, key, payload),
             other => Err(AppError::new(
                 ErrorCode::Unsupported,
                 format!("services handler does not own {other}"),
@@ -352,7 +337,7 @@ pub fn handlers(deps: ServicesDeps) -> Arc<dyn DomainHandler> {
 
 fn empty_object(payload: &Payload) -> Result<Map<String, Value>, AppError> {
     match payload {
-        Payload::Absent | Payload::Null => Ok(Map::new()),
+        Payload::Absent | Payload::Null | Payload::Value(Value::Null) => Ok(Map::new()),
         Payload::Value(Value::Object(map)) => Ok(map.clone()),
         Payload::Value(_) => Err(AppError::new(
             ErrorCode::InvalidArgument,
@@ -384,7 +369,7 @@ fn check_keys(payload: &Map<String, Value>, allowed: &[&str]) -> Result<(), AppE
     Ok(())
 }
 
-fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+pub(super) fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let params_json: Option<String> = row.get(8)?;
     let result_json: Option<String> = row.get(9)?;
     let error_json: Option<String> = row.get(10)?;

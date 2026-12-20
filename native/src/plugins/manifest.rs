@@ -16,7 +16,7 @@ use super::permissions::is_permission;
 /// `PLUGIN_ID_PATTERN` in `packages/core/src/modules/plugins/manifest.ts`.
 pub fn validate_plugin_id(value: &str) -> bool {
     let bytes = value.as_bytes();
-    if bytes.is_empty() || bytes.len() > 128 {
+    if bytes.is_empty() || bytes.len() > 128 || !safe_segment(value) {
         return false;
     }
     let first = bytes[0];
@@ -135,9 +135,10 @@ fn permission_list(map: &Map<String, Value>, key: &str) -> Result<Vec<String>, A
                     .detail("permission", scope.clone()),
             );
         }
-        if !out.contains(scope) {
-            out.push(scope.clone());
+        if out.contains(scope) {
+            return Err(invalid("duplicate permission"));
         }
+        out.push(scope.clone());
     }
     Ok(out)
 }
@@ -155,7 +156,7 @@ pub fn validate_relative_path(relative: &str) -> Result<(), AppError> {
         return Err(invalid("plugin entry path must be relative"));
     }
     for segment in relative.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
+        if !safe_segment(segment) {
             return Err(invalid("plugin entry path escapes the plugin folder"));
         }
     }
@@ -166,19 +167,31 @@ pub fn parse_manifest(value: &Value) -> Result<Manifest, AppError> {
     let Value::Object(map) = value else {
         return Err(invalid("manifest.json must be an object"));
     };
+    allowed_keys(
+        map,
+        &[
+            "id",
+            "name",
+            "version",
+            "apiVersion",
+            "description",
+            "main",
+            "renderer",
+            "permissions",
+            "contributes",
+        ],
+    )?;
     let id = string_field(map, "id")?;
     if !validate_plugin_id(&id) {
         return Err(invalid("manifest `id` must be a safe plugin id").detail("field", "id"));
     }
     let name = string_field(map, "name")?;
-    if name.trim().is_empty() || name.chars().count() > 200 {
-        return Err(invalid("manifest `name` must be 1..200 characters"));
+    if name.trim().is_empty() || name.chars().count() > 120 {
+        return Err(invalid("manifest `name` must be 1..120 characters"));
     }
     let version = string_field(map, "version")?;
-    if version.trim().is_empty() || version.len() > 64 {
-        return Err(invalid(
-            "manifest `version` must be a short non-empty string",
-        ));
+    if semver::Version::parse(&version).is_err() || version.len() > 64 {
+        return Err(invalid("manifest `version` must be a semantic version"));
     }
     let api_version = match map.get("apiVersion") {
         Some(Value::Number(number)) => number
@@ -201,6 +214,21 @@ pub fn parse_manifest(value: &Value) -> Result<Manifest, AppError> {
     if let Some(entry) = renderer.as_deref() {
         validate_relative_path(entry)?;
     }
+    for path in std::iter::once(main.as_str()).chain(renderer.as_deref()) {
+        if path.len() > 300
+            || !matches!(
+                path.rsplit_once('.')
+                    .map(|(_, ext)| ext.to_ascii_lowercase())
+                    .as_deref(),
+                Some("js" | "mjs" | "cjs")
+            )
+        {
+            return Err(invalid("plugin entry must be a JavaScript file"));
+        }
+    }
+    if !map.contains_key("permissions") {
+        return Err(invalid("required permissions array"));
+    }
     let permissions = permission_list(map, "permissions")?;
     if permissions.contains(&"network".to_owned()) && map.get("networkDomains").is_some() {
         // The manifest never carries its own allow-list; it is granted by a
@@ -217,6 +245,10 @@ pub fn parse_manifest(value: &Value) -> Result<Manifest, AppError> {
             .unwrap_or_else(|| Value::Object(Map::new())),
         Some(_) => return Err(invalid("manifest `contributes` must be an object")),
     };
+    validate_contributions(&contributes, &permissions)?;
+    if optional_string(map, "description")?.is_some_and(|d| d.chars().count() > 2000) {
+        return Err(invalid("description exceeds 2000 characters"));
+    }
     Ok(Manifest {
         id,
         name,
@@ -328,6 +360,8 @@ impl Manifest {
 pub fn resolve_entry(dir: &Path, relative: &str, max_bytes: u64) -> Result<PathBuf, AppError> {
     validate_relative_path(relative)?;
     let path = dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+    crate::storage::workspace::ensure_inside(dir, &path)
+        .map_err(|e| AppError::new(ErrorCode::PathEscape, e.message()))?;
     let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
         AppError::new(
             ErrorCode::NotFound,
@@ -364,7 +398,7 @@ pub fn load(dir: &Path) -> Result<InstalledPlugin, AppError> {
     })?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|error| {
         AppError::new(
-            ErrorCode::WorkspaceCorrupt,
+            ErrorCode::InvalidArgument,
             format!("manifest.json is not valid JSON: {error}"),
         )
     })?;
@@ -382,6 +416,101 @@ pub fn load(dir: &Path) -> Result<InstalledPlugin, AppError> {
     })
 }
 
+fn safe_segment(segment: &str) -> bool {
+    if segment.is_empty()
+        || segment.ends_with(['.', ' '])
+        || segment
+            .chars()
+            .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+    {
+        return false;
+    }
+    let base = segment
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_lowercase();
+    !matches!(
+        base.as_str(),
+        "con" | "nul" | "prn" | "aux" | "conin$" | "conout$"
+    ) && !(base.len() == 4
+        && (base.starts_with("com") || base.starts_with("lpt"))
+        && base.as_bytes()[3].is_ascii_digit())
+}
+fn allowed_keys(row: &Map<String, Value>, fields: &[&str]) -> Result<(), AppError> {
+    if let Some(key) = row.keys().find(|key| !fields.contains(&key.as_str())) {
+        return Err(invalid(format!("unknown plugin manifest field {key}")));
+    }
+    Ok(())
+}
+fn validate_contributions(value: &Value, declared: &[String]) -> Result<(), AppError> {
+    let mut seen = std::collections::HashSet::new();
+    let stable = |s: &str| {
+        s.len() <= 128
+            && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
+    };
+    for (kind, rows) in value
+        .as_object()
+        .ok_or_else(|| invalid("expected contributions"))?
+    {
+        let rows = rows
+            .as_array()
+            .ok_or_else(|| invalid("expected contribution array"))?;
+        let fields: &[&str] = match kind.as_str() {
+            "commands" => &["id", "title", "permissions"],
+            "editor" => &["id", "title", "command", "permissions"],
+            "sidebar" => &["id", "title", "icon", "entry", "scope", "permissions"],
+            "inspector" => &["id", "title", "entry", "permissions"],
+            _ => return Err(invalid("unknown contribution category")),
+        };
+        for row in rows {
+            let row = row
+                .as_object()
+                .ok_or_else(|| invalid("invalid contribution"))?;
+            allowed_keys(row, fields)?;
+            let id = string_field(row, "id")?;
+            let title = string_field(row, "title")?;
+            if !stable(&id)
+                || !seen.insert(id)
+                || seen.len() > 200
+                || title.trim().is_empty()
+                || title.chars().count() > 200
+            {
+                return Err(invalid("invalid or duplicate contribution"));
+            }
+            if kind == "editor" && !stable(&string_field(row, "command")?) {
+                return Err(invalid("invalid editor command"));
+            }
+            if fields.contains(&"entry") {
+                let entry = string_field(row, "entry")?;
+                validate_relative_path(&entry)?;
+                if entry.len() > 200
+                    || !entry.as_bytes()[0].is_ascii_alphanumeric()
+                    || !entry
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
+                {
+                    return Err(invalid("invalid panel entry"));
+                }
+            }
+            if row
+                .get("scope")
+                .is_some_and(|s| s != "workspace" && s != "project")
+                || row
+                    .get("icon")
+                    .is_some_and(|i| i.as_str().is_none_or(|s| s.chars().count() > 64))
+            {
+                return Err(invalid("invalid sidebar options"));
+            }
+            let requested = permission_list(row, "permissions")?;
+            super::permissions::contribution_scopes(declared, Some(&requested))?;
+        }
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

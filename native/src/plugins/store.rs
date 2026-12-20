@@ -225,7 +225,7 @@ fn json_strings(items: &[String]) -> Value {
 }
 
 pub struct PluginStore {
-    session: Arc<WorkspaceSession>,
+    pub(super) session: Arc<WorkspaceSession>,
 }
 
 impl PluginStore {
@@ -233,7 +233,7 @@ impl PluginStore {
         Self { session }
     }
 
-    fn global(&self, workspace: &WorkspaceId) -> Result<Arc<DbHandle>, AppError> {
+    pub(super) fn global(&self, workspace: &WorkspaceId) -> Result<Arc<DbHandle>, AppError> {
         self.session
             .handle(workspace, DatabaseKind::Global)
             .map_err(storage_error)
@@ -284,7 +284,9 @@ impl PluginStore {
             .session
             .root()
             .ok_or_else(|| AppError::new(ErrorCode::NotWorkspace, "no workspace is open"))?;
-        Ok(root.join("plugins"))
+        let path = root.join("plugins");
+        crate::storage::workspace::ensure_inside(&root, &path).map_err(storage_error)?;
+        Ok(path)
     }
 
     /// Folder of one installed plugin, refusing a row that points outside
@@ -309,7 +311,9 @@ impl PluginStore {
                 format!("plugin {plugin_id} row points at {relative}, not {expected}"),
             ));
         }
-        Ok(plugins_root.join(plugin_id))
+        let path = plugins_root.join(plugin_id);
+        crate::storage::workspace::ensure_inside(&plugins_root, &path).map_err(storage_error)?;
+        Ok(path)
     }
 
     pub fn set_enabled(
@@ -434,5 +438,68 @@ impl PluginStore {
                 Ok(())
             })
             .map_err(storage_error)
+    }
+}
+impl PluginStore {
+    pub(super) fn save(
+        &self,
+        workspace: &WorkspaceId,
+        r: &PluginRecord,
+        new: bool,
+    ) -> Result<(), AppError> {
+        let values = rusqlite::params![
+            r.id,
+            r.name,
+            r.version,
+            r.api_version,
+            r.description,
+            r.path,
+            r.enabled,
+            serde_json::json!(r.permissions).to_string(),
+            serde_json::json!(r.granted).to_string(),
+            serde_json::json!(r.network_domains).to_string(),
+            r.contributions.to_string(),
+            serde_json::json!(r.warnings).to_string(),
+            r.last_error,
+            r.installed_at,
+            r.updated_at,
+            r.source_type,
+            r.source_url,
+            r.registry_id,
+            r.auto_update,
+            r.available_version,
+            r.update_requires_approval,
+            r.last_checked_at,
+            r.renderer
+        ];
+        let sql = if new {
+            format!("INSERT INTO plugins({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)")
+        } else {
+            // Replacing the row with DELETE + INSERT would erase plugin_kv by cascade.
+            String::from("UPDATE plugins SET name=?2,version=?3,api_version=?4,description=?5,path=?6,
+             enabled=?7,permissions_json=?8,granted_json=?9,network_domains_json=?10,contributions_json=?11,
+             warnings_json=?12,last_error=?13,installed_at=?14,updated_at=?15,source_type=?16,source_url=?17,
+             registry_id=?18,auto_update=?19,available_version=?20,update_requires_approval=?21,
+             last_checked_at=?22,renderer=?23 WHERE id=?1")
+        };
+        self.execute(workspace, &sql, values)
+    }
+    pub(super) fn execute(
+        &self,
+        workspace: &WorkspaceId,
+        sql: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<(), AppError> {
+        let changed = self
+            .global(workspace)?
+            .with(|c| c.execute(sql, params).map_err(sql_error))
+            .map_err(storage_error)?;
+        if changed != 1 {
+            return Err(AppError::new(
+                ErrorCode::Conflict,
+                "plugin registration changed during operation",
+            ));
+        }
+        Ok(())
     }
 }

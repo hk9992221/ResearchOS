@@ -64,22 +64,13 @@ export function openConnection(file: string, options: OpenConnectionOptions = {}
 }
 
 /**
- * Native extensions cannot be loaded from inside `app.asar`. electron-builder
- * unpacks `sqlite-vec-*` into `app.asar.unpacked`, but `require.resolve` still
- * returns the `app.asar` path inside a packaged app, so rewrite it.
- */
-export function unpackedExtensionPath(value: string): string {
-  return value.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2')
-}
-
-/**
  * Loads sqlite-vec. The extension is an optional capability: a missing or
  * unloadable binary leaves `vectorAvailable=false` and keyword search keeps
  * working (decision §8.3), so startup never fails for it.
  */
 export function loadVectorExtension(db: Db, logger?: FoundationLogger): boolean {
   try {
-    db.loadExtension(unpackedExtensionPath(sqliteVec.getLoadablePath()))
+    db.loadExtension(sqliteVec.getLoadablePath())
     return true
   } catch (error) {
     logger?.warn('sqlite-vec unavailable; vector search degraded', {

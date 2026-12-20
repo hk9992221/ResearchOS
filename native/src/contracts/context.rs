@@ -190,6 +190,7 @@ pub struct RequestContext {
     window: VerifiedWindow,
     workspace: Option<WorkspaceId>,
     cancellation: CancellationToken,
+    mcp: Option<(String, String, bool)>,
 }
 
 impl RequestContext {
@@ -204,9 +205,26 @@ impl RequestContext {
             window,
             workspace,
             cancellation,
+            mcp: None,
         }
     }
 
+    pub(crate) fn with_mcp(mut self, client: &str, tool: &str, read_only: bool) -> Self {
+        self.mcp = Some((client.to_string(), tool.to_string(), read_only));
+        self
+    }
+    pub fn actor(&self) -> &'static str {
+        if self.mcp.is_some() {
+            "mcp"
+        } else {
+            "user"
+        }
+    }
+    pub fn mcp_principal(&self) -> Option<(&str, &str, bool)> {
+        self.mcp
+            .as_ref()
+            .map(|(client, tool, read)| (client.as_str(), tool.as_str(), *read))
+    }
     pub fn with_cancellation(mut self, cancellation: CancellationToken) -> Self {
         self.cancellation = cancellation;
         self

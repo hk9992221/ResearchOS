@@ -28,6 +28,7 @@
 
 mod catalog;
 mod generation;
+mod relocate;
 mod schema_objects;
 
 pub mod clock;
@@ -781,4 +782,26 @@ pub fn open_for_write(path: &Path, kind: DatabaseKind) -> Result<Connection, Sto
         .at(kind, path));
     }
     Ok(conn)
+}
+
+/// Build only a new database. Existing files still go through preflight and the
+/// verified rollback path. An interrupted initialization never publishes a
+/// partial schema or truncates an existing file.
+pub fn initialize_database(path: &Path, kind: DatabaseKind) -> Result<(), StorageError> {
+    verify_catalog(kind)?;
+    let dir=path.parent().ok_or_else(||StorageError::new(StorageCode::Conflict, "Missing parent directory"))?;
+    let file=tempfile::NamedTempFile::new_in(dir).map_err(|e|StorageError::internal(e.to_string()))?;
+    let temp=file.into_temp_path();
+    let db=open_for_write(&temp,kind)?;
+    for entry in kind.catalog() {
+        upgrade::apply_one(&db,kind,&temp,entry)?;
+    }
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(|e|StorageError::internal(e.to_string()))?;
+    db.close().map_err(|(_,e)| StorageError::internal(e.to_string()))?;
+    let check=preflight(&temp,kind)?;
+    if !check.plan()?.is_empty() {
+        return Err(StorageError::internal("database initialization is incomplete"));
+    }
+    temp.persist_noclobber(path).map_err(|e|StorageError::new(StorageCode::Conflict, e.to_string()))?;
+    Ok(())
 }

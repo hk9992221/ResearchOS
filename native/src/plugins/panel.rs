@@ -1,9 +1,7 @@
 //! The plugin panel surface: `plugin://<id>/...` assets, the sandboxed frame
 //! document, the frame bridge and the panel-window identity rules.
 //!
-//! Ported from `packages/desktop/src/main/plugins/protocol.ts` so the Electron
-//! build and the native build serve byte-identical panels. A panel is a
-//! sandboxed frame: it sees `window.pluginBridge` only — never Node, the host
+//! A panel is a sandboxed frame. It sees `window.pluginBridge` only — never Node, the host
 //! DOM, `window.researchos`, `invoke`, the filesystem or a shell. Its window
 //! label is the only thing the native side trusts about it.
 

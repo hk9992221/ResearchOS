@@ -17,7 +17,7 @@ export type ConfirmKind =
   | 'delete_project'
   | 'pdf_overwrite'
   | 'import_project'
-  /** New in the Electron rewrite: a plugin write that needs human approval. */
+  /** A plugin write that needs human approval. */
   | 'plugin_write'
 
 const CONFIRM_KINDS: readonly ConfirmKind[] = [

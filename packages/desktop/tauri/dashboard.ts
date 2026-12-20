@@ -1,7 +1,4 @@
-//! Renderer half of the in-process `DashboardPort` (A0, m00692).
-//!
-//! Electron's preload answered `dashboard.local` from the renderer's own
-//! localStorage. Tauri keeps that storage and those keys untouched; Rust emits
+//! The dashboard uses the existing localStorage keys. Rust emits
 //! `researchos:dashboard:request` and this responder answers on
 //! `researchos:dashboard:reply`. Only the main window runs it, and it exposes
 //! nothing beyond the four dashboard keys — no arbitrary storage or file access.

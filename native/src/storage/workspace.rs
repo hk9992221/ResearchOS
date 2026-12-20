@@ -409,10 +409,7 @@ pub fn scan_workspace(root: &Path) -> Result<ScanReport, StorageError> {
         root: root.to_string_lossy().to_string(),
         entries,
         total_bytes,
-        // The contract allows null when the volume cannot be queried without a
-        // platform-specific call; space exhaustion is still caught when the
-        // snapshot write itself fails.
-        free_bytes: None,
+        free_bytes: fs2::available_space(&root).ok(),
         db_bytes,
         library_bytes,
         warnings,

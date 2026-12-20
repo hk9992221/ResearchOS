@@ -1,9 +1,4 @@
-//! Source extraction: notes and papers into index documents.
-//!
-//! Port of `packages/core/src/modules/search/extract.ts` for the two sources the
-//! pilot covers (`scratchpad`/`paper_note` notes and `paper` metadata +
-//! full text). `db_record`, `idea` and `experiment_*` stay declared gaps: the
-//! status and query paths already understand their document ids.
+//! Extract project records, notes, ideas and experiment snapshots, plus global papers.
 
 use std::path::{Path, PathBuf};
 
@@ -50,7 +45,12 @@ pub fn workspace_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
             other => path.push(other),
         }
     }
-    Ok(path)
+    let base = root.canonicalize().map_err(error_text)?;
+    let resolved = path.canonicalize().map_err(error_text)?;
+    if !resolved.starts_with(&base) {
+        return Err("path escapes the workspace".into());
+    }
+    Ok(resolved)
 }
 
 fn read_note_body(root: &Path, relative: &str) -> Result<String, String> {
@@ -249,6 +249,196 @@ fn paper_title(metadata: &Map<String, Value>) -> String {
 
 /* ------------------------------------------------------------------ sources */
 
+fn field_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim().into(),
+        Value::Null => String::new(),
+        Value::Array(items) => items
+            .iter()
+            .map(field_text)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => other.to_string(),
+    }
+}
+fn other_sources(
+    conn: &Connection,
+    root: &Path,
+    p: &str,
+    output: &mut ExtractResult,
+) -> rusqlite::Result<()> {
+    let mut fields =
+        conn.prepare("SELECT database_id,id,name FROM db_fields WHERE deleted_at IS NULL")?;
+    let mut names =
+        std::collections::HashMap::<String, std::collections::HashMap<String, String>>::new();
+    let mut rows = fields.query([])?;
+    while let Some(row) = rows.next()? {
+        names
+            .entry(row.get(0)?)
+            .or_default()
+            .insert(row.get(1)?, row.get(2)?);
+    }
+    let mut records = conn.prepare(
+        "SELECT r.id,r.database_id,r.title,r.data,n.file_path,r.updated_at FROM db_records r
+        LEFT JOIN notes n ON n.id=r.note_id AND n.kind='db_record' AND n.deleted_at IS NULL
+        WHERE r.deleted_at IS NULL ORDER BY r.id",
+    )?;
+    let mut rows = records.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let doc_id = format!("db_record:{id}");
+        let db: String = row.get(1)?;
+        let title: String = row.get(2)?;
+        let data: String = row.get(3)?;
+        let note: Option<String> = row.get(4)?;
+        let date: String = row.get(5)?;
+        let values = match serde_json::from_str::<Map<String, Value>>(if data.trim().is_empty() {
+            "{}"
+        } else {
+            &data
+        }) {
+            Ok(v) => v,
+            Err(e) => {
+                output.problems.push(ExtractProblem {
+                    doc_id,
+                    error: e.to_string(),
+                });
+                continue;
+            }
+        };
+        let mut entries = values
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let value = field_text(&v);
+                let name = names
+                    .get(&db)
+                    .and_then(|fields| fields.get(&k))
+                    .cloned()
+                    .unwrap_or_default();
+                (!value.is_empty()).then_some((name, value, k))
+            })
+            .collect::<Vec<_>>();
+        entries.sort();
+        let mut doc = markdown_doc(&doc_id, p, "db_record", "db_record", &id, &title, "", &date);
+        for (name, value, field) in entries {
+            let ordinal = doc.chunks.len() as u32;
+            let name = if name.is_empty() { "field" } else { &name };
+            let text = format!("{name}: {value}");
+            doc.chunks.push(Chunk {
+                chunk_id: super::chunk::chunk_id(&doc_id, ordinal),
+                doc_id: doc_id.clone(),
+                ordinal,
+                content_hash: hash_text(&text),
+                text,
+                locator: Locator {
+                    block_no: Some(ordinal),
+                    heading: Some(title.clone()),
+                    field_id: Some(field),
+                    ..Locator::default()
+                },
+            });
+        }
+        if let Some(note) = note {
+            let body = match read_note_body(root, &note) {
+                Ok(b) => b,
+                Err(error) => {
+                    output.problems.push(ExtractProblem { doc_id, error });
+                    continue;
+                }
+            };
+            for mut chunk in chunk_markdown(&doc_id, &body) {
+                chunk.ordinal = doc.chunks.len() as u32;
+                chunk.chunk_id = super::chunk::chunk_id(&doc_id, chunk.ordinal);
+                chunk.locator.heading.get_or_insert_with(|| title.clone());
+                doc.chunks.push(chunk);
+            }
+        }
+        let body = join_chunk_text(&doc.chunks);
+        doc.lang = detect_lang(&format!("{title}\n{body}"));
+        doc.content_hash = hash_text(&format!("{title}\0{body}"));
+        output.docs.push(doc);
+    }
+    let mut ideas=conn.prepare("SELECT id,title,description,status,rejection_reason,updated_at FROM ideas WHERE deleted_at IS NULL ORDER BY id")?;
+    let mut rows = ideas.query([])?;
+    while let Some(row) = rows.next()? {
+        let (id, title, description, status, reason, at): (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = (
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+        );
+        let mut body = format!("{title}\n\n{description}");
+        if !status.is_empty() {
+            body.push_str(&format!("\n\nStatus: {status}"))
+        }
+        if !reason.is_empty() {
+            body.push_str(&format!("\n\nRejection reason: {reason}"))
+        }
+        output.docs.push(markdown_doc(
+            &format!("idea:{id}"),
+            p,
+            "idea",
+            "idea",
+            &id,
+            &title,
+            &body,
+            &at,
+        ));
+    }
+    let mut experiments=conn.prepare("SELECT e.id,e.title,max(e.updated_at,s.created_at),s.ai_analysis
+        FROM experiments e JOIN snapshots s ON s.id=(SELECT id FROM snapshots WHERE target_type='experiment' AND target_id=e.id
+        AND CASE WHEN json_valid(ai_analysis) THEN json_extract(ai_analysis,'$.kind') END=? ORDER BY created_at DESC,id DESC LIMIT 1)
+        WHERE e.deleted_at IS NULL ORDER BY e.id")?;
+    for (key, source) in [
+        ("outline", "experiment_outline"),
+        ("results", "experiment_results"),
+    ] {
+        let mut rows = experiments.query([key])?;
+        while let Some(row) = rows.next()? {
+            let (id, title, at, data): (String, String, String, String) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            let value: Value = serde_json::from_str(&data).unwrap_or_default();
+            if let Some(body) = value["content_md"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                output.docs.push(markdown_doc(
+                    &format!("experiment:{id}:{key}"),
+                    p,
+                    source,
+                    "experiment",
+                    &id,
+                    &title,
+                    body,
+                    &at,
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+pub fn project_docs(
+    conn: &Connection,
+    root: &Path,
+    p: &str,
+) -> Result<ExtractResult, crate::storage::StorageError> {
+    let mut output = note_docs(conn, root, p);
+    other_sources(conn, root, p, &mut output).map_err(|error| {
+        crate::storage::StorageError::new(crate::storage::StorageCode::Internal, error.to_string())
+    })?;
+    Ok(output)
+}
+
 /// Every Markdown note in the project (`scratchpad` and `paper_note` kinds).
 pub fn note_docs(conn: &Connection, root: &Path, project_id: &str) -> ExtractResult {
     let mut result = ExtractResult::default();
@@ -307,10 +497,7 @@ pub fn note_docs(conn: &Connection, root: &Path, project_id: &str) -> ExtractRes
 
 /// One paper's metadata document plus its PDF full text (global partition).
 ///
-/// `reparse_pdf` is accepted for contract compatibility but the parser always
-/// re-reads the copy: the legacy shortcut reused chunks when the file hash was
-/// unchanged, and this build does not have that cache yet (recorded as a gap in
-/// the A4 report).
+/// Re-read the PDF on rebuild so external changes are observed even without a hash update.
 pub fn paper_docs(root: &Path, paper: &PaperSource, reparse_pdf: bool) -> ExtractResult {
     let _ = reparse_pdf;
     let mut result = ExtractResult::default();

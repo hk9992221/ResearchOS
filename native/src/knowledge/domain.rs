@@ -29,6 +29,7 @@ pub struct Domain<'a> {
     events: &'a dyn EventPort,
     workspace: WorkspaceId,
     root: PathBuf,
+    pub(super) actor: &'static str,
 }
 
 impl<'a> Domain<'a> {
@@ -46,8 +47,18 @@ impl<'a> Domain<'a> {
             session,
             events,
             workspace,
+            actor: ctx.actor(),
             root,
         })
+    }
+
+    pub fn generation(&self) -> &WorkspaceId {
+        &self.workspace
+    }
+    pub fn close_project(&self, pid: &str) -> Result<(), AppError> {
+        self.session
+            .close_project(&self.workspace, pid)
+            .map_err(|e| to_app_error(&e))
     }
 
     pub fn root(&self) -> &Path {
@@ -459,6 +470,25 @@ impl<'a> Args<'a> {
             Payload::Value(Value::Object(map)) => Ok(Self { map: Some(map) }),
             Payload::Value(_) => Err(invalid_payload()),
         }
+    }
+
+    pub fn object(value: &'a Value, field: &str) -> Result<Self, AppError> {
+        let map = value
+            .as_object()
+            .ok_or_else(|| field_error(field, "expected an object"))?;
+        Ok(Self { map: Some(map) })
+    }
+    pub fn nested(&self, field: &str) -> Result<Self, AppError> {
+        Self::object(
+            self.get(field)
+                .ok_or_else(|| field_error(field, "missing object"))?,
+            field,
+        )
+    }
+    pub fn array(&self, field: &str) -> Result<&'a Vec<Value>, AppError> {
+        self.get(field)
+            .and_then(Value::as_array)
+            .ok_or_else(|| field_error(field, "expected an array"))
     }
 
     pub fn get(&self, field: &str) -> Option<&'a Value> {

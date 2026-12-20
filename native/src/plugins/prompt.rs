@@ -287,6 +287,13 @@ impl PromptBroker {
         Ok(cancelled)
     }
 
+    pub(super) fn cancel_pending(&self) -> Result<(), AppError> {
+        let ids: Vec<_> = self.lock()?.by_plugin.keys().cloned().collect();
+        for id in ids {
+            self.cancel_all(&id)?;
+        }
+        Ok(())
+    }
     pub fn pending_count(&self, plugin_id: Option<&str>) -> usize {
         match self.state.lock() {
             Ok(state) => state

@@ -13,6 +13,12 @@ use serde_json::{Map, Value};
 
 use crate::contracts::{AppError, ErrorCode, EventPort, WorkspaceId};
 
+#[path = "bridge.rs"]
+mod bridge;
+#[path = "file_rpc.rs"]
+mod file_rpc;
+#[path = "network.rs"]
+mod network;
 use super::host::ScriptRpc;
 use super::permissions::assert_permission;
 use super::ports::{
@@ -164,6 +170,11 @@ pub struct RpcRouter {
     context: HostContextState,
     prompts: Arc<PromptBroker>,
     deps: RpcDeps,
+    suspended: std::sync::RwLock<Option<WorkspaceId>>,
+    active_calls: std::sync::RwLock<()>,
+    pub(super) watches: Arc<file_rpc::Watches>,
+    pub(super) registry: std::sync::RwLock<std::sync::Weak<crate::dispatch::DomainRegistry>>,
+    pub(super) shell: std::sync::OnceLock<Arc<dyn crate::shell::host::ShellHost>>,
 }
 
 fn invalid(message: impl Into<String>, field: &str) -> AppError {
@@ -211,9 +222,45 @@ impl RpcRouter {
             context,
             prompts,
             deps,
+            suspended: std::sync::RwLock::new(None),
+            active_calls: Default::default(),
+            watches: Default::default(),
+            registry: Default::default(),
+            shell: Default::default(),
         }
     }
 
+    pub(super) fn drain(&self) -> Result<(), AppError> {
+        drop(
+            self.active_calls
+                .write()
+                .map_err(|_| AppError::new(ErrorCode::Internal, "RPC unavailable"))?,
+        );
+        Ok(())
+    }
+    pub(super) fn suspend(&self, workspace: &WorkspaceId) -> Result<(), AppError> {
+        *self
+            .suspended
+            .write()
+            .map_err(|_| AppError::new(ErrorCode::Internal, "plugin session lock unavailable"))? =
+            Some(workspace.clone());
+        Ok(())
+    }
+    pub(super) fn check_workspace(&self, workspace: &WorkspaceId) -> Result<(), AppError> {
+        if self
+            .suspended
+            .read()
+            .map_err(|_| AppError::new(ErrorCode::Internal, "plugin session lock unavailable"))?
+            .as_ref()
+            == Some(workspace)
+        {
+            return Err(AppError::new(
+                ErrorCode::Interrupted,
+                "workspace is closing",
+            ));
+        }
+        Ok(())
+    }
     pub fn context_state(&self) -> &HostContextState {
         &self.context
     }
@@ -240,6 +287,24 @@ impl RpcRouter {
         method: &str,
         params: Value,
     ) -> Result<Value, AppError> {
+        let _active = if matches!(
+            method,
+            "ui.confirm"
+                | "ui.prompt"
+                | "files.pickDirectory"
+                | "network.fetch"
+                | "ai.summarize"
+                | "ai.complete"
+        ) {
+            None
+        } else {
+            Some(
+                self.active_calls
+                    .read()
+                    .map_err(|_| AppError::new(ErrorCode::Internal, "RPC unavailable"))?,
+            )
+        };
+        self.check_workspace(workspace)?;
         let Some(definition) = definition(method) else {
             return Err(AppError::new(
                 ErrorCode::NotFound,
@@ -280,6 +345,41 @@ impl RpcRouter {
             }
         }
         let params = self.validate_params(method, params)?;
+        if let Some(active) = self.context.snapshot().active_project_id {
+            if !matches!(method, "projects.list" | "projects.get")
+                && params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| p != active)
+            {
+                return Err(AppError::new(
+                    ErrorCode::Forbidden,
+                    "plugin request is outside the active project",
+                ));
+            }
+        }
+        if matches!(
+            method.split('.').next(),
+            Some(
+                "notes"
+                    | "databases"
+                    | "records"
+                    | "ideas"
+                    | "evidence"
+                    | "relations"
+                    | "experiments"
+                    | "kanban"
+                    | "weekly"
+                    | "search"
+                    | "activity"
+                    | "ai"
+            )
+        ) {
+            let available = self.registry.read().ok().and_then(|r| r.upgrade());
+            if let Some(registry) = available {
+                return self.invoke_domain(&registry, workspace, method, &params);
+            }
+        }
         self.dispatch(workspace, plugin_id, method, &params)
     }
 
@@ -325,6 +425,37 @@ impl RpcRouter {
     ) -> Result<Value, AppError> {
         match method {
             "host.getContext" => Ok(self.context.as_json()),
+            name if name.starts_with("files.") || name.starts_with("blobs.") => {
+                self.files(workspace, plugin_id, method, params)
+            }
+            "notifications.show" => {
+                let title = text_field(params, "title", 200)?;
+                let body = string_param(params, "body")?;
+                if body.chars().count() > 2000 {
+                    return Err(invalid("notification is too long", "body"));
+                }
+                self.dispatch(
+                    workspace,
+                    plugin_id,
+                    "ui.toast",
+                    &Map::from_iter([(
+                        "message".into(),
+                        Value::String(format!("{title} {body}").chars().take(500).collect()),
+                    )]),
+                )
+            }
+            "editor.insertText" => {
+                let text = text_field(params, "text", 256 * 1024)?;
+                let event = serde_json::json!({"type":"editor.insertText","payload":{"text":text}});
+                self.deps.events.emit(&crate::contracts::AppEvent::new(
+                    "plugins.event",
+                    Map::from_iter([
+                        ("pluginId".into(), Value::String(plugin_id.to_owned())),
+                        ("event".into(), event),
+                    ]),
+                )?);
+                Ok(Value::Null)
+            }
             "storage.get" => self.storage.get(workspace, plugin_id, params),
             "storage.set" => self.storage.set(workspace, plugin_id, params),
             "storage.delete" => self.storage.delete(workspace, plugin_id, params),
@@ -338,6 +469,8 @@ impl RpcRouter {
                     "message",
                     "placeholder",
                     "value",
+                    "defaultValue",
+                    "multiline",
                     "confirmLabel",
                     "cancelLabel",
                 ] {
@@ -353,7 +486,13 @@ impl RpcRouter {
                 let title = text_field(params, "title", 200)?;
                 let mut dialog = Map::new();
                 dialog.insert("title".into(), Value::String(title));
-                for key in ["message", "confirmLabel", "cancelLabel", "danger"] {
+                for key in [
+                    "message",
+                    "confirmLabel",
+                    "cancelLabel",
+                    "danger",
+                    "destructive",
+                ] {
                     if let Some(value) = params.get(key) {
                         dialog.insert(key.to_owned(), value.clone());
                     }
@@ -378,7 +517,7 @@ impl RpcRouter {
                 payload.insert("pluginId".into(), Value::String(plugin_id.to_owned()));
                 payload.insert("message".into(), Value::String(message));
                 payload.insert("level".into(), Value::String(level.to_owned()));
-                if let Ok(event) = crate::contracts::AppEvent::new("plugin.toast", payload) {
+                if let Ok(event) = crate::contracts::AppEvent::new("plugins.toast", payload) {
                     self.deps.events.emit(&event);
                 }
                 Ok(Value::Null)
@@ -391,7 +530,7 @@ impl RpcRouter {
                     "notes",
                     "ideas",
                     "experiments",
-                    "projects",
+                    "project",
                     "dashboard",
                     "kanban",
                     "weekly",
@@ -405,7 +544,8 @@ impl RpcRouter {
                 if !navigated {
                     let mut payload = params.clone();
                     payload.insert("pluginId".into(), Value::String(plugin_id.to_owned()));
-                    if let Ok(event) = crate::contracts::AppEvent::new("plugin.navigate", payload) {
+                    if let Ok(event) = crate::contracts::AppEvent::new("plugins.navigate", payload)
+                    {
                         self.deps.events.emit(&event);
                     }
                 }
@@ -415,6 +555,10 @@ impl RpcRouter {
             }
             "clipboard.write" => {
                 let text = text_field(params, "text", 1024 * 1024)?;
+                if let Some(shell) = self.shell.get() {
+                    shell.write_clipboard(&text)?;
+                    return Ok(Value::Null);
+                }
                 match self.deps.clipboard.write(&text) {
                     Ok(true) => Ok(Value::Bool(true)),
                     Ok(false) => Ok(Value::Bool(false)),
@@ -444,13 +588,10 @@ impl RpcRouter {
             )
             .detail("dependency", "ai")
             .detail("method", method.to_owned())),
-            "network.fetch" => Err(AppError::new(
-                ErrorCode::ExternalUnavailable,
-                "network.fetch is disabled in this build",
-            )
-            .detail("dependency", "network")
-            .detail("method", method.to_owned())
-            .detail("reason", "network_disabled")),
+            "network.fetch" => network::fetch(
+                params,
+                &self.store.get(workspace, plugin_id)?.network_domains,
+            ),
             other => Err(unavailable(dependency_for(other), other)),
         }
     }
