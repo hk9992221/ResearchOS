@@ -29,7 +29,9 @@ ResearchOS 是一款以项目为单位的桌面科研工具。读文献时，你
 | macOS | Intel | `mac-x64.dmg` | `mac-x64.zip` |
 | Linux | x64 | `linux-amd64.deb` 或 `linux-x86_64.rpm` | `linux-x86_64.AppImage` |
 
-可用同一版本的 `SHA256SUMS.txt` 核对下载文件。已安装的用户可在欢迎页或「设置 → 软件更新」检查更新。应用会校验下载文件的大小和 SHA-256，校验通过后请手动安装。
+可用同一版本的 `SHA256SUMS.txt` 核对下载文件。已安装的用户可在欢迎页或「设置 → 软件更新」检查更新。应用会校验下载文件的大小和 SHA-256，Windows 用户点击「更新并重启」即可自动安装并重新打开应用。macOS 和 Linux 用户请手动安装校验通过的安装包。
+
+如果匿名检查更新遇到 GitHub 限流，可在「设置 → 软件更新 → GitHub Token」保存[个人访问令牌](https://github.com/settings/personal-access-tokens/new)。只需公开仓库的只读权限。令牌保存在系统凭据库中，仅用于查询发布信息。点击「移除」即可恢复匿名检查。
 
 **升级前请备份工作区。** 使用免安装版时，单独复制程序文件不会带走工作区和设置。
 

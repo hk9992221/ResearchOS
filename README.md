@@ -29,7 +29,9 @@ Choose a file from [GitHub Releases](https://github.com/hk9992221/ResearchOS/rel
 | macOS | Intel | `mac-x64.dmg` | `mac-x64.zip` |
 | Linux | x64 | `linux-amd64.deb` or `linux-x86_64.rpm` | `linux-x86_64.AppImage` |
 
-You can verify a download against the matching `SHA256SUMS.txt`. If you already use ResearchOS, check for updates on the welcome screen or under **Settings → Updates**. The app verifies the file size and SHA-256 checksum of each update it downloads. Install the verified package manually.
+You can verify a download against the matching `SHA256SUMS.txt`. If you already use ResearchOS, check for updates on the welcome screen or under **Settings → Updates**. The app verifies the file size and SHA-256 checksum of each update it downloads. On Windows, choose **Update and restart** to install the verified Setup package automatically. On macOS and Linux, install the verified package manually.
+
+If GitHub limits anonymous checks, save a [personal access token](https://github.com/settings/personal-access-tokens/new) under **Settings → Updates → GitHub Token**. Read-only access to public repositories is enough. ResearchOS stores the token in your system credential store and uses it only to check releases. Choose **Remove** to resume anonymous checks.
 
 **Back up your workspace before upgrading.** Copying a standalone executable leaves your workspace and settings behind.
 

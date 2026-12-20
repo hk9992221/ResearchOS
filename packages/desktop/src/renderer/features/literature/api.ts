@@ -51,6 +51,8 @@ export const literatureApi = {
     ipc.invoke('literature.overview.comparison', input),
   matrix: (input: LiteratureCommands['literature.matrix.get']['req']) =>
     ipc.invoke('literature.matrix.get', input),
+  suggestMatrix: (input: LiteratureCommands['literature.matrix.suggest']['req']) =>
+    ipc.invoke('literature.matrix.suggest', input),
   configureMatrix: (input: LiteratureCommands['literature.matrix.configure']['req']) =>
     ipc.invoke('literature.matrix.configure', input),
   saveCell: (input: LiteratureCommands['literature.matrix.save']['req']) =>

@@ -218,6 +218,8 @@ async fn dispatch(
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    shell::updates::clean_installers();
     let store = PreferencesStore::new(PreferencesStore::default_path()?);
     let profile = WorkspaceProfile::from_env(store.clone())?;
     let session = Arc::new(WorkspaceSession::new(SessionOptions::default()));

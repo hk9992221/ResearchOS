@@ -727,6 +727,7 @@ export const LITERATURE_TOOL_NAMES = [
   'literature_overview_get',
   'literature_overview_update',
   'literature_matrix_get',
+  'literature_matrix_suggest',
   'literature_matrix_configure',
   'literature_matrix_save',
   'literature_matrix_extract',

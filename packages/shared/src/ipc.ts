@@ -84,6 +84,7 @@ export type AppEvent =
     }
   | { type: 'theme.system.changed'; dark: boolean }
   | { type: 'prefers.reduced-motion.changed'; reduced: boolean }
+  | { type: 'app.update.progress'; percent: number }
   | { type: 'app.flush'; reason: 'close' | 'switch-workspace' | 'backup'; requestId?: string }
 
 export type AppEventType = AppEvent['type']
@@ -99,6 +100,7 @@ type AssertExhaustive<T extends never> = T
 export const APP_EVENT_TYPES = [
   'ai.activity',
   'app.flush',
+  'app.update.progress',
   'entity.changed',
   'job.done',
   'job.progress',

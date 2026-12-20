@@ -25,6 +25,8 @@ pub const APP_CHANNELS: &[&str] = &[
     "app.saveTextFile",
     "app.revealPath",
     "app.recentProjects",
+    "app.update.token.status",
+    "app.update.token.set",
     "app.update.check",
     "app.update.download",
     "app.config.get",
@@ -312,6 +314,34 @@ impl AppHandlers {
         Ok(json!({ "mode": preferences.theme, "dark": dark }))
     }
 
+    #[cfg(windows)]
+    fn install_update(&self, setup: &std::path::Path) -> Value {
+        // Use the acknowledged save barrier that releases a workspace without
+        // closing the window. A normal close would exit before Setup could run.
+        let save = || -> Result<(), AppError> {
+            let ticket = super::window::begin_flush(
+                &self.shell,
+                self.host.as_ref(),
+                FlushReason::SwitchWorkspace,
+            )?;
+            super::window::await_flush(&self.shell, &ticket)?;
+            if let Some(plugins) = &self.plugins {
+                plugins.shutdown()?;
+            }
+            Ok(())
+        };
+        if self.shell.pending().is_some() || save().is_err() {
+            return json!({"status":"unsaved"});
+        }
+        if self.host.install_update(setup).is_err() {
+            if let Some(plugins) = &self.plugins {
+                plugins.workspace_changed();
+            }
+            return json!({"status":"launchFailed"});
+        }
+        json!({"status":"installing"})
+    }
+
     fn flush(&self, payload: crate::contracts::Payload) -> Result<CommandOutcome, AppError> {
         let value = payload
             .as_value()
@@ -467,10 +497,14 @@ impl DomainHandler for AppHandlers {
                 })
             }
             "app.info" => Ok(CommandOutcome::data(self.info()?)),
+            "app.update.token.status" => Ok(CommandOutcome::data(super::updates::token_status()?)),
+            "app.update.token.set" => Ok(CommandOutcome::data(super::updates::set_token(payload)?)),
             "app.update.check" => Ok(CommandOutcome::data(super::updates::check())),
             "app.update.download" => Ok(CommandOutcome::data(super::updates::download(
                 self.host.as_ref(),
                 payload,
+                #[cfg(windows)]
+                |setup| self.install_update(setup),
             )?)),
             "app.config.get" => {
                 let config = self.config()?;

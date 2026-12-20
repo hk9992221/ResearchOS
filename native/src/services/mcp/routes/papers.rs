@@ -422,6 +422,7 @@ fn matrix(n: &str, p: &Value, call: &Invoke) -> Result {
             "literature.matrix.get",
             filtered(p, &["projectId", "paperIds"]),
         ),
+        "literature_matrix_suggest" => call("literature.matrix.suggest", p.clone()),
         "literature_matrix_extract" => call("literature.matrix.extract", p.clone()),
         "literature_matrix_save" => Ok(json!({"cell":call("literature.matrix.save",p.clone())?})),
         "literature_matrix_freeze" => {

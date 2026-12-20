@@ -1,5 +1,4 @@
-//! Manual stable updates. Only exact package names from our release manifest
-//! may be requested. A download never executes or replaces an existing file.
+//! Only an exact Setup asset from a freshly checked stable release can be installed.
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -9,8 +8,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::Url;
 
-use super::host::{platform_label, PickFolderRequest, ShellHost};
+use super::host::{platform_label, ShellHost};
 use crate::contracts::{AppError, ErrorCode, Payload};
+use crate::services::credentials::{secrets, KeyringEntry};
 
 const LATEST: &str = "https://api.github.com/repos/hk9992221/ResearchOS/releases/latest";
 const DOWNLOADS: &str = "https://github.com/hk9992221/ResearchOS/releases/download";
@@ -55,6 +55,9 @@ pub fn select_release(data: &Value, current: &str, target: &str) -> Value {
         .flatten()
         .filter_map(Value::as_str)
     {
+        if target.starts_with("win32-") && !suffix.ends_with("-setup.exe") {
+            continue;
+        }
         let name = format!("ResearchOS-{version}-{suffix}");
         let Some(file) = files.iter().find(|file| file["name"] == name) else {
             continue;
@@ -98,6 +101,39 @@ fn client(seconds: u64) -> ureq::Agent {
         .into()
 }
 
+fn token_entry() -> KeyringEntry {
+    KeyringEntry::new("ResearchOS.Update", "github.com")
+}
+
+pub(super) fn token_status() -> Result<Value, AppError> {
+    let configured = secrets().get(&token_entry())?.is_some();
+    Ok(json!({"configured":configured}))
+}
+
+pub(super) fn set_token(payload: Payload) -> Result<Value, AppError> {
+    let configured = match payload.object()?.get("token") {
+        Some(Value::Null) => {
+            secrets().delete(&token_entry())?;
+            false
+        }
+        Some(Value::String(raw)) if valid_token(raw.trim()) => {
+            secrets().set(&token_entry(), raw.trim())?;
+            true
+        }
+        _ => {
+            return Err(AppError::new(
+                ErrorCode::InvalidArgument,
+                "Invalid GitHub token",
+            ))
+        }
+    };
+    Ok(json!({"configured":configured}))
+}
+
+fn valid_token(token: &str) -> bool {
+    (1..=1024).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic())
+}
+
 pub fn check() -> Value {
     let latest = LATEST.to_string();
     #[cfg(feature = "qa-fixtures")]
@@ -107,16 +143,42 @@ pub fn check() -> Value {
     if std::env::var_os("RESEARCHOS_ISOLATED_ROOT").is_some() && latest == LATEST {
         return empty("failed");
     }
-    let Ok(mut response) = client(15)
+    // Only the fixed release endpoint gets credentials. Redirects are disabled.
+    // The isolated fixture uses an in-memory keyring. A locked vault still allows public checks.
+    let mut request = client(15)
         .get(&latest)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-    else {
+        .header("Accept", "application/vnd.github+json");
+    if let Ok(Some(token)) = secrets().get(&token_entry()) {
+        if !valid_token(&token) {
+            return empty("unauthorized");
+        }
+        let Ok(mut auth) = format!("Bearer {token}").parse::<ureq::http::HeaderValue>() else {
+            return empty("unauthorized");
+        };
+        auth.set_sensitive(true);
+        request = request.header("Authorization", auth);
+    }
+    let Ok(mut response) = request.call() else {
         return empty("failed");
     };
     match response.status().as_u16() {
+        401 => return empty("unauthorized"),
+        403 => {
+            let limited = response.headers().contains_key("retry-after")
+                || response
+                    .headers()
+                    .get("x-ratelimit-remaining")
+                    .is_some_and(|v| v == "0")
+                || response
+                    .body_mut()
+                    .with_config()
+                    .limit(8192)
+                    .read_to_string()
+                    .is_ok_and(|body| body.to_ascii_lowercase().contains("rate limit"));
+            return empty(if limited { "limited" } else { "forbidden" });
+        }
         404 => return empty("unpublished"),
-        403 | 429 => return empty("limited"),
+        429 => return empty("limited"),
         200 => (),
         _ => return empty("failed"),
     }
@@ -184,14 +246,18 @@ fn package(mut url: String) -> Option<impl Read> {
     None
 }
 
-pub fn save_verified(
+pub fn save_verified(reader: impl Read, path: &Path, size: u64, digest: &str) -> io::Result<Value> {
+    save_with_progress(reader, path, size, digest, |_| {})
+}
+
+fn verify_stream(
     mut reader: impl Read,
-    path: &Path,
+    mut output: impl Write,
     size: u64,
     digest: &str,
-) -> io::Result<Value> {
-    let mut temp =
-        tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    mut progress: impl FnMut(u64),
+) -> io::Result<bool> {
+    let mut last = 0;
     let mut hash = Sha256::new();
     let mut total = 0u64;
     let mut buffer = [0u8; 64 * 1024];
@@ -202,13 +268,30 @@ pub fn save_verified(
         }
         total += count as u64;
         if total > size {
-            return Ok(json!({"status":"invalid"}));
+            return Ok(false);
         }
         hash.update(&buffer[..count]);
-        temp.write_all(&buffer[..count])?;
+        output.write_all(&buffer[..count])?;
+        let percent = (total * 100 / size).min(99);
+        if percent > last {
+            last = percent;
+            progress(percent);
+        }
     }
     let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if total != size || digest.strip_prefix("sha256:") != Some(hex.as_str()) {
+    Ok(total == size && digest.strip_prefix("sha256:") == Some(hex.as_str()))
+}
+
+fn save_with_progress(
+    reader: impl Read,
+    path: &Path,
+    size: u64,
+    digest: &str,
+    progress: impl FnMut(u64),
+) -> io::Result<Value> {
+    let mut temp =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    if !verify_stream(reader, &mut temp, size, digest, progress)? {
         return Ok(json!({"status":"invalid"}));
     }
     temp.as_file().sync_all()?;
@@ -221,14 +304,83 @@ pub fn save_verified(
     }
 }
 
-pub fn download(host: &dyn ShellHost, payload: Payload) -> Result<Value, AppError> {
+#[cfg(windows)]
+fn cache_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .filter(|base| base.is_absolute())
+        .map(|base| base.join("ResearchOS").join("updates"))
+}
+
+// Windows may still have the Setup image open when the new app starts.
+#[cfg(windows)]
+pub(crate) fn clean_installers() {
+    let Some(files) = cache_dir().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("setup-"))
+            .and_then(|s| s.strip_suffix(".exe"))
+        else {
+            continue;
+        };
+        if uuid::Uuid::parse_str(id).is_ok() && file.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+// Hold a read-only Windows handle through CreateProcess. Reject any replacement
+// between the atomic download and opening the installer for execution.
+#[cfg(windows)]
+fn lock_verified(path: &Path, file: &Value) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut handle = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(path)
+        .ok()?;
+    verify_stream(
+        &mut handle,
+        io::sink(),
+        file["size"].as_u64()?,
+        file["digest"].as_str()?,
+        |_| {},
+    )
+    .ok()?
+    .then_some(handle)
+}
+
+fn progress(host: &dyn ShellHost, percent: u64) {
+    let payload = serde_json::Map::from_iter([("percent".into(), json!(percent))]);
+    if let Ok(event) = crate::contracts::AppEvent::new("app.update.progress", payload) {
+        host.emit(&event);
+    }
+}
+
+pub(super) fn download(
+    host: &dyn ShellHost,
+    payload: Payload,
+    #[cfg(windows)] install: impl FnOnce(&Path) -> Value,
+) -> Result<Value, AppError> {
+    static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_guard) = BUSY.try_lock() else {
+        return Ok(json!({"status":"busy"}));
+    };
+
     let name = payload
         .as_value()
         .and_then(|p| p["name"].as_str())
         .filter(|n| n.len() <= 128)
         .ok_or_else(|| AppError::new(ErrorCode::InvalidArgument, "Invalid package name"))?;
     let release = check();
-    if matches!(release["status"].as_str(), Some("failed" | "limited")) {
+    if matches!(
+        release["status"].as_str(),
+        Some("failed" | "limited" | "unauthorized" | "forbidden")
+    ) {
         return Ok(json!({"status":release["status"]}));
     }
     let Some(file) = release["assets"]
@@ -237,11 +389,24 @@ pub fn download(host: &dyn ShellHost, payload: Payload) -> Result<Value, AppErro
     else {
         return Ok(json!({"status":"changed"}));
     };
-    let picked = host.pick_folder(&PickFolderRequest::default())?;
-    let Some(folder) = picked.paths.first().filter(|_| !picked.canceled) else {
-        return Ok(json!({"status":"canceled"}));
+    #[cfg(windows)]
+    let path = {
+        let Some(dir) = cache_dir() else {
+            return Ok(json!({"status":"failed"}));
+        };
+        if std::fs::create_dir_all(&dir).is_err() {
+            return Ok(json!({"status":"failed"}));
+        }
+        dir.join(format!("setup-{}.exe", uuid::Uuid::now_v7()))
     };
-    let path = Path::new(folder).join(name);
+    #[cfg(not(windows))]
+    let path = {
+        let picked = host.pick_folder(&super::host::PickFolderRequest::default())?;
+        let Some(folder) = picked.paths.first().filter(|_| !picked.canceled) else {
+            return Ok(json!({"status":"canceled"}));
+        };
+        Path::new(folder).join(name)
+    };
     if path.exists() {
         return Ok(json!({"status":"exists"}));
     }
@@ -249,11 +414,26 @@ pub fn download(host: &dyn ShellHost, payload: Payload) -> Result<Value, AppErro
     let Some(reader) = package(format!("{DOWNLOADS}/{tag}/{name}")) else {
         return Ok(json!({"status":"failed"}));
     };
-    Ok(save_verified(
+    let result = save_with_progress(
         reader,
         &path,
         file["size"].as_u64().unwrap_or_default(),
         file["digest"].as_str().unwrap_or_default(),
+        |percent| progress(host, percent),
     )
-    .unwrap_or_else(|_| json!({"status":"failed"})))
+    .unwrap_or_else(|_| json!({"status":"failed"}));
+    #[cfg(windows)]
+    if result["status"] == "saved" {
+        let status = if let Some(_lock) = lock_verified(&path, file) {
+            progress(host, 100);
+            install(&path)
+        } else {
+            json!({"status":"invalid"})
+        };
+        if status["status"] != "installing" {
+            let _ = std::fs::remove_file(path);
+        }
+        return Ok(status);
+    }
+    Ok(result)
 }

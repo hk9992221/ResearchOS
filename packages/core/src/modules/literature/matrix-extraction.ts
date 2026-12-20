@@ -7,12 +7,69 @@ import { listAnnotations } from './annotations'
 import type { LiteratureContext } from './context'
 import { decodeFields, findPaperNoteRow } from './library/papernote'
 import type { MatrixAi } from './matrix'
+import columnPrompt from './matrix-prompt.json'
 import { paperMetadataOf, type PaperRow } from './types'
 
 type Passage = { source: MatrixEntry['source']; page: number | null; text: string; annotationId?: string }
 type Sources = { passages: Passage[]; completePdf: boolean }
 
 const normalized = (text: string) => text.replace(/\s+/gu, ' ').trim()
+
+async function readPdf(ctx: LiteratureContext, paper: PaperRow, parser: PdfParser | undefined,
+  maxPage: number, signal: AbortSignal) {
+  if (!parser || !paper.filePath || paper.fileState !== 'ok') return
+  try {
+    const copy = ctx.files.stat(paper.id, paper.filePath)
+    if (copy.size > 64 * 1024 * 1024) return
+    const bytes = await readFile(copy.absolutePath, { signal })
+    return await parser.parse(bytes, { maxPage })
+  } catch {
+    signal.throwIfAborted()
+    // A title or abstract can still be useful for an unreadable PDF.
+  }
+}
+
+export async function comparisonPaper(ctx: LiteratureContext, paper: PaperRow, parser: PdfParser | undefined,
+  budget: number, signal: AbortSignal) {
+  const meta = paperMetadataOf(paper)
+  const title = normalized(meta.title).slice(0, 240)
+  let excerpt = normalized(meta.abstractNote)
+  if (!excerpt) {
+    const doc = await readPdf(ctx, paper, parser, 2, signal)
+    excerpt = normalized(doc?.blocks.filter(b => b.pageNo <= 2).map(b => b.text).join(' ') ?? '')
+  }
+  return { title, excerpt: excerpt.slice(0, budget) }
+}
+
+export async function suggestFields(ai: MatrixAi, papers: { title: string; excerpt: string }[],
+  columns: MatrixColumn[], language: 'zh' | 'en', signal: AbortSignal) {
+  const schema: JsonObject = {
+    type: 'object', additionalProperties: false, required: ['columns'],
+    properties: { columns: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['name', 'instruction'],
+      properties: { name: { type: 'string' }, instruction: { type: 'string' } }
+    } } }
+  }
+  const data = { language, existing: columns.map(c => c.name), papers }
+  const result = await ai.chatStructured('chat_main', {
+    messages: [{ role: 'system', content: columnPrompt.join(' ') }, { role: 'user', content: JSON.stringify(data) }],
+    maxOutputTokens: 2048, signal
+  }, schema, { name: 'literature_columns' })
+  const key = (s: string) => s.trim().normalize('NFC').toLowerCase()
+  const taken = new Set(columns.map(c => key(c.name)))
+  const suggestions: { name: string; instruction: string }[] = []
+  const reply = result.value as { columns: { name: string; instruction: string }[] }
+  for (const item of reply.columns) {
+    const name = normalized(item.name)
+    const instruction = normalized(item.instruction)
+    if (!name || name.length > 80 || !instruction || instruction.length > 500 || taken.has(key(name))) continue
+    suggestions.push({ name, instruction })
+    taken.add(key(name))
+    if (suggestions.length >= Math.min(8, 40 - columns.length)) break
+  }
+  if (!suggestions.length) throw appError(AppErrorCode.AiOutputInvalid, 'AI 未返回有效的新对比列，请重试或手动建列')
+  return suggestions
+}
 
 export async function matrixSources(
   ctx: LiteratureContext, projectId: string, paper: PaperRow, parser: PdfParser | undefined,
@@ -49,35 +106,26 @@ export async function matrixSources(
   }
 
   let completePdf = false
-  if (parser && paper.filePath && paper.fileState === 'ok') {
-    try {
-      const copy = ctx.files.stat(paper.id, paper.filePath)
-      if (copy.size <= 64 * 1024 * 1024) {
-        const bytes = await readFile(copy.absolutePath, { signal })
-        const doc = await parser.parse(bytes, { maxPage: 80 })
-        const pages = new Map<number, string[]>()
-        for (const { pageNo, text } of doc.blocks) {
-          if (!pages.has(pageNo)) pages.set(pageNo, [])
-          pages.get(pageNo)!.push(text)
-        }
-        // Share the text budget across pages so end-of-paper validation is also visible.
-        const texts = [...pages].map(([page, lines]) => ({ page, text: normalized(lines.join(' ')) }))
-        let remaining = 36000
-        completePdf = doc.pageCount > 0 && doc.pageCount === texts.length
-        const allocation = new Map<number, number>()
-        const shortestFirst = [...texts].sort((a, b) => a.text.length - b.text.length)
-        shortestFirst.forEach(({ page, text }, i) => {
-          const size = Math.min(text.length, Math.floor(remaining / (texts.length - i)))
-          allocation.set(page, size)
-          remaining -= size
-          if (!size || size < text.length) completePdf = false
-        })
-        for (const { page, text } of texts) add('pdf', page, text, allocation.get(page)!)
-      }
-    } catch {
-      // Encrypted, scanned or unavailable copies can still have highlights or an abstract.
-      completePdf = false
+  const doc = await readPdf(ctx, paper, parser, 80, signal)
+  if (doc) {
+    const pages = new Map<number, string[]>()
+    for (const { pageNo, text } of doc.blocks) {
+      if (!pages.has(pageNo)) pages.set(pageNo, [])
+      pages.get(pageNo)!.push(text)
     }
+    // Share the text budget across pages so end-of-paper validation is also visible.
+    const texts = [...pages].map(([page, lines]) => ({ page, text: normalized(lines.join(' ')) }))
+    let remaining = 36000
+    completePdf = doc.pageCount > 0 && doc.pageCount === texts.length
+    const allocation = new Map<number, number>()
+    const shortestFirst = [...texts].sort((a, b) => a.text.length - b.text.length)
+    shortestFirst.forEach(({ page, text }, i) => {
+      const size = Math.min(text.length, Math.floor(remaining / (texts.length - i)))
+      allocation.set(page, size)
+      remaining -= size
+      if (!size || size < text.length) completePdf = false
+    })
+    for (const { page, text } of texts) add('pdf', page, text, allocation.get(page)!)
   }
   signal.throwIfAborted()
   return { passages, completePdf }

@@ -588,6 +588,10 @@ export interface LiteratureCommands {
     req: { projectId: string; paperIds?: string[]; filters?: PaperFilters }
     res: LiteratureMatrix
   }
+  'literature.matrix.suggest': {
+    req: { projectId: string; paperIds: string[]; language?: 'zh' | 'en' }
+    res: { base: string; columns: MatrixColumn[]; suggestions: Pick<MatrixColumn, 'name' | 'instruction'>[] }
+  }
   'literature.matrix.configure': {
     req: { projectId: string; base: string; columns: { id?: string; name: string; instruction: string }[] }
     res: { base: string; columns: MatrixColumn[] }

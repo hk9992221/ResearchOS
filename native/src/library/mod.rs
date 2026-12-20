@@ -100,6 +100,7 @@ pub const CHANNELS: &[&str] = &[
     "literature.matrix.get",
     "literature.matrix.save",
     "literature.matrix.extract",
+    "literature.matrix.suggest",
     "literature.overview.comparison",
     "search.preferences.get",
     "search.preferences.update",

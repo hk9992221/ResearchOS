@@ -143,10 +143,17 @@ export function ProjectPapersTable({
             const paths = paper.folderIds?.map((id) => folderPaths.get(id)).filter(Boolean).join(' · ')
             const missing = paper.fileState === 'missing' || paper.broken
             const canRead = !missing && !!paper.filePath
+            const open = () => canRead ? onOpenPdf(paper) : onOpenPaper(paper)
             const entryOnly = !paper.filePath && paper.zoteroLibraryId === 'local' && paper.zoteroKey.startsWith('ref_')
             return (
               <tr key={paper.id} className={styles.row}
                 draggable={!archived}
+                onClick={(event) => {
+                  if (event.defaultPrevented || (event.target as Element).closest('button, input, a, label')) return
+                  const selection = window.getSelection()
+                  if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return
+                  open()
+                }}
                 onDragStart={(event) => {
                   const ids = checked ? [...selected.keys()] : [paper.id]
                   event.dataTransfer.setData('application/x-researchos-papers', JSON.stringify(ids))
@@ -168,7 +175,7 @@ export function ProjectPapersTable({
                       type="button"
                       className={styles.titleButton}
                       title={title}
-                      onClick={() => canRead ? onOpenPdf(paper) : onOpenPaper(paper)}
+                      onClick={open}
                     >
                       {title}
                     </button>

@@ -28,6 +28,7 @@ export const overview = [
   'researchos paper search "Transformer" --project ID',
   'researchos folder tree --project ID',
   'researchos paper bibtex --project ID --ids ID1 ID2 --out refs.bib',
+  'researchos literature matrix-suggest --project ID --ids ID1 ID2 --language zh --json',
   'researchos call TOOL --args JSON | --input 文件或 -',
   'researchos writing --help',
   '用 --port 选择本地 MCP 端口。--key 指定写入幂等键，重试时复用。'

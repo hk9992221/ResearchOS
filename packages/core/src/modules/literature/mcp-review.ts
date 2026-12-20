@@ -44,6 +44,19 @@ export function createReviewTools(): ToolDefinition[] {
     readTool({ name: 'literature_matrix_get', title: 'Literature matrix', description: 'Read matrix columns, layout base, paper rows and cell revisions. Select papers or filters.',
       inputSchema: selection,
       handler: (ctx, input) => ok({ ...serviceOf(ctx).matrix.get(selected(input)) }) }),
+    readTool({
+      name: 'literature_matrix_suggest', title: 'Suggest comparison columns',
+      description: 'Preview new columns without saving or extracting cells. With user approval, send 1–50 selected titles, abstracts (or opening PDF excerpts) and existing field names to the configured AI model. Returns base, existing columns and editable suggestions. Preserve existing IDs when appending approved suggestions via literature_matrix_configure.',
+      annotations: { openWorldHint: true },
+      inputSchema: {
+        project_id: project,
+        paper_ids: validators['literature.matrix.suggest'].shape.paperIds,
+        language: validators['literature.matrix.suggest'].shape.language.describe('Output language, default zh')
+      },
+      handler: async (ctx, input) => ok(await serviceOf(ctx).matrix.suggest({
+        projectId: input.project_id, paperIds: input.paper_ids, language: input.language
+      }))
+    }),
     writeTool({ name: 'literature_matrix_configure', title: 'Configure matrix', description: 'Replace ordered columns using the current layout base. Omitted existing columns and their cells are removed.',
       inputSchema: { project_id: project, base: hash, columns: validators['literature.matrix.configure'].shape.columns },
       handler: (ctx, input) => ok({ ...serviceOf(ctx).matrix.configure({ projectId: input.project_id, base: input.base, columns: input.columns }) }) }),

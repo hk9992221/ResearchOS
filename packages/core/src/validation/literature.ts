@@ -179,6 +179,9 @@ const validators = {
   'literature.matrix.get': z.strictObject({
     projectId, paperIds: z.array(id).max(10000).optional(), filters: z.strictObject(paperFilters).optional()
   }),
+  'literature.matrix.suggest': z.strictObject({
+    projectId, paperIds: z.array(id).min(1).max(50), language: z.enum(['zh', 'en']).optional()
+  }),
   'literature.matrix.configure': z.strictObject({
     projectId, base: matrixBase, columns: z.array(matrixColumn).max(40)
   }),

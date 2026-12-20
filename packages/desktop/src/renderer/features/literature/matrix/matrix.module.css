@@ -75,6 +75,31 @@ fieldset.stack {
   background: var(--bg-subtle);
 }
 
+.paperList {
+  max-height: min(42vh, 360px);
+  overflow-y: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.paperList label {
+  display: flex;
+  align-items: baseline;
+  padding: var(--space-2) var(--space-3);
+  line-height: 1.5;
+}
+
+.paperList label + label { border-top: 1px solid var(--border-default); }
+.paperList label:hover { background: var(--bg-hover); }
+.paperList input { flex: none; }
+.paperList label:has(input:disabled) { opacity: 0.65; cursor: default; }
+
+.notice {
+  color: var(--text-secondary);
+  font-size: var(--text-secondary-size);
+  line-height: 1.5;
+}
+
 .scroller {
   overflow: auto;
   max-height: max(260px, calc(100vh - 318px));
@@ -248,6 +273,29 @@ fieldset.stack {
   align-items: end;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto;
   gap: var(--space-2);
+}
+
+.fieldRow { align-items: center; }
+
+.instruction {
+  field-sizing: content;
+  min-height: var(--control-height-md);
+  max-height: 9em;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--text-body-size);
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.instruction:focus-visible {
+  outline: none;
+  border-color: var(--accent-default);
+  box-shadow: 0 0 0 3px var(--focus-ring-color);
 }
 
 .sourceRow {

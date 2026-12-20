@@ -99,6 +99,11 @@ pub trait ShellHost: Send + Sync {
     /// Closes the main window after a clean close flush. The resulting
     /// `CloseRequested` is allowed through by `ShellState`.
     fn close_main_window(&self) -> Result<(), AppError>;
+
+    #[cfg(windows)]
+    fn install_update(&self, _setup: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub struct TauriShellHost {
@@ -335,6 +340,20 @@ impl ShellHost for TauriShellHost {
             canceled: false,
             paths,
         })
+    }
+
+    #[cfg(windows)]
+    fn install_update(&self, setup: &std::path::Path) -> std::io::Result<()> {
+        // Never execute a fixture, even when its checksum matches the test feed.
+        if cfg!(feature = "qa-fixtures") || std::env::var_os("RESEARCHOS_ISOLATED_ROOT").is_some() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        // NSIS passive update, preserving the install location and relaunching on success.
+        std::process::Command::new(setup)
+            .args(["/P", "/UPDATE", "/R"])
+            .spawn()?;
+        self.app.exit(0);
+        Ok(())
     }
 
     fn close_main_window(&self) -> Result<(), AppError> {

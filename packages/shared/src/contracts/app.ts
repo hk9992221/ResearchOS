@@ -27,8 +27,10 @@ export interface UpdateAsset {
   digest: string
 }
 
+type UpdateFailure = 'limited' | 'unauthorized' | 'forbidden' | 'failed'
+
 export interface ReleaseCheck {
-  status: 'available' | 'current' | 'unpublished' | 'unsupported' | 'limited' | 'failed'
+  status: 'available' | 'current' | 'unpublished' | 'unsupported' | UpdateFailure
   version?: string
   tag?: string
   assets: UpdateAsset[]
@@ -36,10 +38,13 @@ export interface ReleaseCheck {
 
 export type ReleaseDownload =
   | { status: 'saved'; path: string }
-  | { status: 'canceled' | 'exists' | 'changed' | 'invalid' | 'failed' | 'limited' }
+  | { status: 'installing' | 'busy' | 'unsaved' | 'launchFailed' | 'canceled' | 'exists' | 'changed' | 'invalid' | UpdateFailure }
 
 export interface AppCommands {
   'app.info': { req: void; res: AppInfo }
+  'app.update.token.status': { req: void; res: { configured: boolean } }
+  /** Only an explicit null removes the saved credential. */
+  'app.update.token.set': { req: { token: string | null }; res: { configured: boolean } }
   'app.update.check': { req: void; res: ReleaseCheck }
   'app.update.download': { req: { name: string }; res: ReleaseDownload }
 

@@ -54,6 +54,10 @@
   vertical-align: middle;
 }
 
+.row {
+  cursor: pointer;
+}
+
 .row:hover {
   background: var(--bg-hover);
 }
@@ -96,9 +100,9 @@
   cursor: pointer;
 }
 
-.titleButton:hover {
+.row:hover .titleButton,
+.titleButton:focus-visible {
   color: var(--accent-default);
-  text-decoration: underline;
 }
 
 .authors {

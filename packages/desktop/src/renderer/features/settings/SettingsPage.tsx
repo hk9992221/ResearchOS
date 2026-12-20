@@ -25,7 +25,7 @@ const SECTIONS = [
   { id: 'search', key: 'pages.settings.tab_search', icon: Search, panel: SearchTab },
   { id: 'mcp', key: 'pages.settings.tab_mcp', icon: Server, panel: McpTab },
   { id: 'storage', key: 'pages.settings.tab_storage', icon: HardDrive, panel: StorageTab },
-  { id: 'updates', key: 'pages.settings.update.tab', icon: Download, panel: UpdatePanel }
+  { id: 'updates', key: 'pages.settings.update.tab', icon: Download, panel: () => <UpdatePanel showToken /> }
 ] as const
 
 export default function SettingsPage(_props: RouteFeatureProps): JSX.Element {

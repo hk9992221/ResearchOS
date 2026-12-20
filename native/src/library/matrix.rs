@@ -228,6 +228,128 @@ fn sources(l: &Literature, p: &str, row: &Value, notes: bool) -> Result<(Vec<Val
     }
     Ok((parts, complete))
 }
+fn opening_excerpt(l: &Literature, row: &Value) -> Option<String> {
+    if row["fileState"] != "ok" || row["broken"] == true {
+        return None;
+    }
+    let path = super::transfer::local(l, row).ok()?;
+    if path.metadata().ok()?.len() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let (_, pages) = super::pdf::reader_pages(&bytes, 1, 2).ok()?;
+    let lines: Vec<_> = pages
+        .into_iter()
+        .filter_map(|p| p.lines)
+        .flatten()
+        .collect();
+    Some(clean(&lines.join(" ")))
+}
+
+fn suggested_columns(reply: &Value, columns: &[Value]) -> Result<Vec<Value>> {
+    use unicode_normalization::UnicodeNormalization;
+    let invalid_reply = || {
+        AppError::new(
+            ErrorCode::AiOutputInvalid,
+            "AI 未返回有效的新对比列，请重试或手动建列",
+        )
+    };
+    let raw = text(reply, "content")
+        .trim()
+        .trim_start_matches("```json")
+        .trim_end_matches("```");
+    let parsed: Value = serde_json::from_str(raw).map_err(|_| invalid_reply())?;
+    let key = |s: &str| s.trim().nfc().collect::<String>().to_lowercase();
+    let mut taken: HashSet<_> = columns.iter().map(|c| key(text(c, "name"))).collect();
+    let mut suggestions = Vec::new();
+    for item in array(&parsed, "columns") {
+        let name = clean(text(item, "name"));
+        let instruction = clean(text(item, "instruction"));
+        if !(1..=80).contains(&name.encode_utf16().count())
+            || !(1..=500).contains(&instruction.encode_utf16().count())
+            || !taken.insert(key(&name))
+        {
+            continue;
+        }
+        // Model-generated IDs must never identify existing columns.
+        suggestions.push(json!({"name":name, "instruction":instruction}));
+        if suggestions.len() >= 8 || suggestions.len() + columns.len() >= 40 {
+            break;
+        }
+    }
+    if suggestions.is_empty() {
+        return Err(invalid_reply());
+    }
+    Ok(suggestions)
+}
+
+fn suggest(l: &Literature, p: &str, m: &Args) -> Result {
+    if !(1..=50).contains(&values(m, "paperIds")?.len()) {
+        return Err(invalid("请选择 1–50 篇文献", "paperIds"));
+    }
+    let selected = ids(m, "paperIds")?;
+    let language = match m.get("language") {
+        None => "zh",
+        Some(v) => v
+            .as_str()
+            .filter(|s| matches!(*s, "zh" | "en"))
+            .ok_or_else(|| invalid("请选择中文或英文", "language"))?,
+    };
+    l.require_active(p)?;
+    let handle = l.project_handle(p)?;
+    let current = handle.with_app(layout)?;
+    let columns = array(&current, "columns");
+    if columns.len() >= 40 {
+        return Err(bad("最多可设置 40 列"));
+    }
+    let budget = (24000 / selected.len()).min(1600);
+    let mut papers = Vec::new();
+    for id in &selected {
+        let row = l.get_paper(p, id)?;
+        let title: String = clean(text(&row, "title")).chars().take(240).collect();
+        let mut excerpt = clean(text(&row["metadata"], "abstractNote"));
+        if excerpt.is_empty() {
+            excerpt = opening_excerpt(l, &row).unwrap_or_default();
+        }
+        if !title.is_empty() || !excerpt.is_empty() {
+            papers.push(
+                json!({"title":title,"excerpt":excerpt.chars().take(budget).collect::<String>()}),
+            );
+        }
+    }
+    if papers.is_empty() {
+        return Err(bad("所选文献没有可用的标题、摘要或正文"));
+    }
+    let existing: Vec<_> = columns.iter().map(|c| text(c, "name")).collect();
+    let input = json!({"language":language, "existing":existing, "papers":papers});
+    let prompt: Vec<String> = serde_json::from_str(include_str!(
+        "../../../packages/core/src/modules/literature/matrix-prompt.json"
+    ))
+    .map_err(db)?;
+    let request = json!({
+        "role":"chat_main", "maxOutputTokens":2048,
+        "messages":[{"role":"system","content":prompt.join(" ")},{"role":"user","content":input.to_string()}]
+    });
+    // Do not hold a database lock while waiting for the provider.
+    let verify = || {
+        l.require_active(p)?;
+        handle.with_app(|c| {
+            if layout(c)?["base"] != current["base"] {
+                return Err(conflict("对比列已发生变化，请重新打开矩阵"));
+            }
+            for id in &selected {
+                linked(c, p, id)?;
+            }
+            Ok(())
+        })
+    };
+    let model = crate::services::ai::ChatModel::current(l.session)?;
+    let reply = model.many(&[request], verify)?.remove(0)?;
+    verify()?;
+    let suggestions = suggested_columns(&reply, columns)?;
+    Ok(json!({"base":current["base"], "columns":columns, "suggestions":suggestions}))
+}
+
 fn extract(l: &Literature, p: &str, m: &Args) -> Result {
     let id = &required_id(m, "paperId")?;
     let columns = ids(m, "columnIds")?;
@@ -366,6 +488,7 @@ pub(super) fn dispatch(l: &Literature, ch: &str, m: &Args, actor: &str) -> Resul
         "literature.overview.comparison"=>{reject_unknown(m,&["projectId","paperIds","filters","offset","limit"],ch)?;get(l,p,m,true)}
         "literature.matrix.get"=>{reject_unknown(m,&["projectId","paperIds","filters"],ch)?;get(l,p,m,false)}
         "literature.matrix.save"=>{reject_unknown(m,&["projectId","paperId","columnId","base","entry"],ch)?;save(l,p,m,actor)}
+        "literature.matrix.suggest"=>{reject_unknown(m,&["projectId","paperIds","language"],ch)?;suggest(l,p,m)}
         "literature.matrix.extract"=>{reject_unknown(m,&["projectId","paperId","columnIds","base","includeNotes"],ch)?;extract(l,p,m)}
         "literature.matrix.configure"=>l.write(p,|c|{
             reject_unknown(m,&["projectId","columns","base"],ch)?;

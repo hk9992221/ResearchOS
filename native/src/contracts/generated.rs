@@ -38,6 +38,8 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "app.diagnostics",
     "app.flush",
     "app.info",
+    "app.update.token.status",
+    "app.update.token.set",
     "app.update.check",
     "app.update.download",
     "app.log",
@@ -195,6 +197,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "literature.reading.cancel",
     "literature.matrix.get",
     "literature.matrix.save",
+    "literature.matrix.suggest",
     "literature.overview.comparison",
     "literature.overview.get",
     "literature.overview.save",
@@ -391,7 +394,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
 ];
 
 /// Number of channels in the shared contract at generation time.
-pub const COMMAND_CHANNEL_COUNT: usize = 381;
+pub const COMMAND_CHANNEL_COUNT: usize = 384;
 
 /// Stable application error codes, transcribed from `AppErrorCode` in
 /// packages/shared/src/errors.ts. Codes are matched, never messages.
@@ -537,6 +540,7 @@ impl ErrorCode {
 pub const EVENT_TYPES: &[&str] = &[
     "ai.activity",
     "app.flush",
+    "app.update.progress",
     "entity.changed",
     "job.done",
     "job.progress",
@@ -558,6 +562,7 @@ pub const EVENT_TYPES: &[&str] = &[
 pub const EVENT_CHANNELS: &[(&str, &str)] = &[
     ("ai.activity", "ai/activity"),
     ("app.flush", "app/flush"),
+    ("app.update.progress", "app/update/progress"),
     ("entity.changed", "entity/changed"),
     ("job.done", "job/done"),
     ("job.progress", "job/progress"),

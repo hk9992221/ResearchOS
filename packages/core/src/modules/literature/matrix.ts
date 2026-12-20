@@ -11,7 +11,7 @@ import type { LiteratureContext } from './context'
 import { matchingPapers, projectRow } from './library/query'
 import { requireLinked } from './library/organization'
 import { paperMetadataOf } from './types'
-import { extractFields, matrixSources } from './matrix-extraction'
+import { comparisonPaper, extractFields, matrixSources, suggestFields } from './matrix-extraction'
 
 export type MatrixAi = Pick<AiGateway, 'chatStructured'>
 type ExtractCommand = LiteratureCommands['literature.matrix.extract']
@@ -217,6 +217,33 @@ export class LiteratureMatrixService {
     const handle = this.ctx.project(projectId)
     requireLinked(handle.db, projectId, paperId)
     return { handle, columns: checkLayout(handle.db, base) }
+  }
+
+  async suggest({ projectId, paperIds, language = 'zh' }: LiteratureCommands['literature.matrix.suggest']['req']) {
+    this.ctx.requireActive(projectId)
+    if (!paperIds.length || paperIds.length > 50) throw appError(AppErrorCode.InvalidArgument, '请选择 1–50 篇文献')
+    const ids = [...new Set(paperIds)]
+    const { db } = this.ctx.project(projectId)
+    const current = layout(db)
+    if (current.columns.length >= 40) throw appError(AppErrorCode.InvalidArgument, '最多可设置 40 列')
+    for (const id of ids) requireLinked(db, projectId, id)
+    if (!this.ai) throw appError(AppErrorCode.AiUnavailable, '请先配置 AI 对话模型')
+    const { signal } = this.abort
+    const budget = Math.min(1600, Math.floor(24000 / ids.length))
+    const papers = []
+    for (const id of ids) {
+      const row = projectRow(this.ctx, projectId, id)
+      const source = await comparisonPaper(this.ctx, row, this.parser, budget, signal)
+      if (source.title || source.excerpt) papers.push(source)
+    }
+    if (!papers.length) throw appError(AppErrorCode.InvalidArgument, '所选文献没有可用的标题、摘要或正文')
+    signal.throwIfAborted()
+    this.ctx.requireActive(projectId)
+    for (const id of ids) requireLinked(db, projectId, id)
+    const suggestions = await suggestFields(this.ai, papers, current.columns, language, signal)
+    signal.throwIfAborted()
+    checkLayout(db, current.base)
+    return { ...current, suggestions }
   }
 
   async extract({ projectId, paperId, base, columnIds, includeNotes }: ExtractCommand['req']): Promise<ExtractCommand['res']> {

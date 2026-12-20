@@ -9,7 +9,7 @@ import { useT } from '../../../i18n'
 import { routeHref } from '../../../routes'
 import { literatureApi } from '../api'
 import { Cell } from './Cell'
-import { Columns, Templates, type Template } from './Columns'
+import { Columns } from './Columns'
 import { Extract } from './Extract'
 import { useMatrixNavigation, type MatrixView } from './navigation'
 import styles from './matrix.module.css'
@@ -22,7 +22,7 @@ interface Props {
   onOverview?: (paperIds: string[]) => void
 }
 
-type Dialog = { kind: 'columns'; template?: Template } | { kind: 'extract' } |
+type Dialog = { kind: 'columns'; suggest: boolean } | { kind: 'extract' } |
   { kind: 'cell'; paperId: string; columnId: string }
 
 const pageSize = 50
@@ -123,7 +123,7 @@ export default function Matrix(props: Props) {
   }
   const activeRow = dialog?.kind === 'cell' ? rows.find(r => r.paperId === dialog.paperId) : undefined
   const activeColumn = dialog?.kind === 'cell' ? columns.find(c => c.id === dialog.columnId) : undefined
-  const choose = (template?: Template) => setDialog({ kind: 'columns', template })
+  const choose = (suggest = false) => setDialog({ kind: 'columns', suggest })
 
   return (
     <div className={styles.stack}>
@@ -166,8 +166,9 @@ export default function Matrix(props: Props) {
         <EmptyState title={t(readOnly ? 'matrix.noColumns' : 'matrix.empty')} icon={TableProperties}
           action={readOnly ? undefined : (
             <div className={styles.line}>
-              <Templates onChoose={choose} />
-              <Button size="sm" variant="primary" onClick={() => choose()}>{t('matrix.custom')}</Button>
+              <Button size="sm" variant="primary" icon={Sparkles} disabled={!filtered.length}
+                onClick={() => choose(true)}>{t('matrix.suggest')}</Button>
+              <Button size="sm" onClick={() => choose()}>{t('matrix.custom')}</Button>
             </div>
           )} />
       ) : !filtered.length ? (
@@ -231,7 +232,7 @@ export default function Matrix(props: Props) {
         </>
       )}
       {!readOnly && dialog?.kind === 'columns' && <Columns projectId={projectId} data={query.data}
-        template={dialog.template} onClose={close} onSaved={saved} />}
+        rows={filtered} suggest={dialog.suggest} onClose={close} onSaved={saved} />}
       {!readOnly && dialog?.kind === 'extract' && <Extract projectId={projectId} base={base} columns={columns}
         rows={filtered} onRefresh={refresh} onClose={close} />}
       {activeRow && activeColumn && <Cell projectId={projectId} row={activeRow} column={activeColumn}

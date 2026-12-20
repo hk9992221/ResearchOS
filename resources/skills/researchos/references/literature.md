@@ -14,6 +14,7 @@
 ## 矩阵、文献对比和订阅
 
 - `researchos literature matrix-get --project P --ids A B --json` 获得布局 base、列、论文和单元格 revision。也支持项目文献筛选，不能与 IDs 混用。`literature overview-comparison --project P --ids A B --offset 0 --limit 20 --json` 返回多论文比较及缺失 IDs。
+- `researchos literature matrix-suggest --project P --ids A B --language zh --json` 对应只读 MCP 工具 `literature_matrix_suggest`。使用前先征得用户同意，仅指定 1–50 篇项目内文献。配置的 AI 会收到标题、摘要（缺失时取 PDF 开头片段）和已有列名。语言可选 zh（默认）或 en。结果包含当前 base、原有 columns 和候选 suggestions（name、instruction），不写入项目。先展示候选并按用户意见修改。确认追加后，使用返回的 base，将保留原 id 的 columns 与选中的 suggestions 合并，调用 matrix-configure。遇到版本冲突先重新核对。填表另用 matrix-extract。
 - `researchos literature matrix-configure --input columns.json --key K` 提交 project_id、当前 base 和有序 columns（每列 name、instruction，已有列必须带 id）。移除列会删除同列结果。
 - `researchos literature matrix-save --input cell.json --key K` 提交 project_id、paper_id、column_id、base（新单元格 null，旧单元格为 revision）和 entry。entry 包含 value、missing、confirmed、source、page、quote、locator，可选 annotationId；清空时 entry=null。先核实待确认结果。
 - `researchos literature matrix-extract --project P --paper-id A --column-ids '["C"]' --base HASH --include-notes false --key K` 会调用配置的 AI 并发送选定来源；只有用户授权后使用，确认是否包含个人笔记。提取结果需要核对后再确认。
