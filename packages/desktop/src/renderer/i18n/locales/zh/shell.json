@@ -1,4 +1,11 @@
 {
+  "shell.search.degraded_embedding_billing": "向量服务余额或计费异常（402），已使用关键词搜索",
+  "shell.search.degraded_embedding_auth": "向量服务鉴权失败，已使用关键词搜索",
+  "shell.search.degraded_embedding_rate": "向量服务请求过于频繁，已使用关键词搜索",
+  "shell.search.degraded_embedding_config": "请检查向量模型和服务地址，已使用关键词搜索",
+  "shell.search.degraded_embedding_network": "向量服务连接失败，已使用关键词搜索",
+  "shell.nav.collapse_project": "收起项目导航",
+  "shell.nav.expand_project": "展开项目导航",
   "shell.home.tasks_all": "全部待办",
   "shell.home.tasks_overdue": "已过期",
   "shell.home.tasks_today": "今天",

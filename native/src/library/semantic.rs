@@ -140,6 +140,26 @@ impl Ranking {
                 Ok(mut rows) if rows.len() == 1 => {
                     result.query = Some((profile.into(), rows.remove(0)))
                 }
+                Err(error) => {
+                    let details = error.details();
+                    result.degraded.push(
+                        match details
+                            .and_then(|d| d.get("httpStatus"))
+                            .and_then(Value::as_u64)
+                        {
+                            Some(402) => "embedding_billing",
+                            Some(401 | 403) => "embedding_auth",
+                            Some(429) => "embedding_rate",
+                            Some(400 | 404 | 422) => "embedding_config",
+                            _ if details.and_then(|d| d.get("kind")).and_then(Value::as_str)
+                                == Some("network") =>
+                            {
+                                "embedding_network"
+                            }
+                            _ => "embedding_failed",
+                        },
+                    );
+                }
                 _ => result.degraded.push("embedding_failed"),
             }
         }

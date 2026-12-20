@@ -1,5 +1,6 @@
-import { Fragment } from 'react'
-import type { LucideIcon } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
+import { ChevronDown, type LucideIcon } from 'lucide-react'
+import { readStorage, writeStorage } from '../lib/storage'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import type { PluginInfo } from '@researchos/shared'
@@ -125,6 +126,37 @@ function PluginNavEntry({
   )
 }
 
+function ProjectGroup({ project, collapsed, header, children }: {
+  project: PaletteProject
+  collapsed: boolean
+  header: ReactNode
+  children: ReactNode
+}) {
+  const t = useT()
+  const id = useId()
+  const key = 'researchos.sidebar.project.' + project.id
+  const [expanded, setExpanded] = useState(() => readStorage(key) !== 'closed')
+  const label = t(expanded ? 'shell.nav.collapse_project' : 'shell.nav.expand_project')
+  return <>
+    {collapsed ? header : (
+      <div className={styles.projectHeader}>
+        {header}
+        <button type="button" className={styles.toggle} title={label} aria-label={label}
+          aria-controls={id} aria-expanded={expanded} onClick={() => {
+            writeStorage(key, expanded ? 'closed' : 'open')
+            setExpanded(!expanded)
+          }}>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      </div>
+    )}
+    <div id={id} hidden={!collapsed && !expanded} className={styles.subGroup}>
+      {!collapsed && <p className={styles.subGroupLabel} title={project.name}>{project.name}</p>}
+      {children}
+    </div>
+  </>
+}
+
 export function Sidebar({
   project,
   collapsed,
@@ -206,24 +238,14 @@ export function Sidebar({
 
       <div className={styles.group}>
         {!collapsed && <p className={styles.sectionLabel}>{t('shell.nav.section_workspace')}</p>}
-        {workspace.map((entry) => (
-          <Fragment key={entry.kind}>
-            {renderEntry(entry)}
-            {entry.kind === 'projects' &&
-              project !== null &&
-              (projectItems.length > 0 || projectPlugins.length > 0) && (
-                <div className={styles.subGroup}>
-                  {!collapsed && (
-                    <p className={styles.subGroupLabel} title={project.name}>
-                      {project.name}
-                    </p>
-                  )}
-                  {projectItems.map(renderEntry)}
-                  {projectPlugins.map(renderPlugin)}
-                </div>
-              )}
-          </Fragment>
-        ))}
+        {workspace.map(entry =>
+          entry.kind === 'projects' && project && (projectItems.length || projectPlugins.length)
+            ? <ProjectGroup key={project.id} project={project} collapsed={collapsed} header={renderEntry(entry)}>
+                {projectItems.map(renderEntry)}
+                {projectPlugins.map(renderPlugin)}
+              </ProjectGroup>
+            : renderEntry(entry)
+        )}
         {workspacePlugins.map(renderPlugin)}
       </div>
 

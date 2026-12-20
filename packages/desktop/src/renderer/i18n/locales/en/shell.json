@@ -1,4 +1,11 @@
 {
+  "shell.search.degraded_embedding_billing": "Embedding billing issue (402). Using keyword search.",
+  "shell.search.degraded_embedding_auth": "Embedding access denied. Using keyword search.",
+  "shell.search.degraded_embedding_rate": "Embedding rate limit reached. Using keyword search.",
+  "shell.search.degraded_embedding_config": "Check the embedding model and endpoint. Using keyword search.",
+  "shell.search.degraded_embedding_network": "Embedding connection failed. Using keyword search.",
+  "shell.nav.collapse_project": "Collapse project navigation",
+  "shell.nav.expand_project": "Expand project navigation",
   "shell.home.tasks_all": "All tasks",
   "shell.home.tasks_overdue": "Overdue",
   "shell.home.tasks_today": "Today",
