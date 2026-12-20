@@ -46,7 +46,7 @@ export function ReportEditor({
           provider: generation.provider_id ?? '—',
           model: generation.model_id ?? '—'
         })
-      : t('pages.weekly_review.section_manual_source')
+      : t(generation?.mode === 'external' ? 'pages.weekly_review.external_source' : 'pages.weekly_review.section_manual_source')
 
   if (mode === 'preview') {
     return (

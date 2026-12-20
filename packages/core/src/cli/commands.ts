@@ -46,6 +46,9 @@ export function help(tool: Tool, json = false, raw = false) {
     props.limit = { ...props.limit, description: `每页条数，默认 ${pageSize}` + (max ? '，上限 ' + max : '') }
   }
   let description = tool.description
+  if (['report_create', 'report_update'].includes(tool.name) && props.content_md) {
+    description += ' CLI 可用 --file FILE 或 --file - 读取 Markdown 正文。'
+  }
   if (tool.name === 'paper_import_bibliography') description += ' CLI 可用 --file FILE 替代 --text。'
   if (tool.name === 'paper_export_bibtex' || tool.name === 'paper_save_bibtex') {
     description = (tool.name === 'paper_export_bibtex' ? '返回 BibTeX 文本，--out 可写入新文件。' : '在桌面选择 .bib 保存位置。') +
@@ -167,6 +170,11 @@ export function argumentsFor(tool: Tool, flags: Flags): Data {
       catch { throw new CliError('输入不是有效的 JSON 对象') }
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CliError('参数需要 JSON 对象')
       for (const [key, entry] of Object.entries(data)) add(key, entry)
+    } else if (name === 'file' && ['report_create', 'report_update'].includes(tool.name)) {
+      if (!value) throw new CliError('--file 需要 Markdown 文件路径或 -')
+      const body = readFileSync(value === '-' ? 0 : value, 'utf8').replace(/^\uFEFF/, '')
+      if (!body.trim() || Buffer.byteLength(body) > 512 * 1024) throw new CliError('正文不能为空或超过 512 KiB')
+      add('content_md', body)
     } else if (name === 'file' && tool.name === 'paper_import_bibliography') {
       if (!value) throw new CliError('--file 需要书目文件路径')
       add('text', readFileSync(value === '-' ? 0 : value, 'utf8'))

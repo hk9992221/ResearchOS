@@ -30,7 +30,8 @@ import {
 } from './reports'
 import { regenerateSection } from './revision'
 import { SkillRegistry } from './skills'
-import { periodEndDate } from './template'
+import { buildSkeleton, periodEndDate } from './template'
+import { projectInfo } from './store'
 import type {
   ActivityDigest,
   ConfirmInput,
@@ -146,6 +147,20 @@ export class WeeklyService {
 
   digest(period?: WeeklyPeriod, maxEvents?: number): DigestView {
     return toDigestView(digestFor(this.context, period, maxEvents))
+  }
+
+  writingContext(period?: WeeklyPeriod, maxEvents?: number, skillId?: string) {
+    const { globalDb, handle, projectId, skills } = this.context
+    const project = projectInfo(globalDb, projectId)
+    const digest = digestFor(this.context, period, maxEvents)
+    const existing = handle.db.prepare(
+      'SELECT id AS report_id, status, updated_at FROM weekly_reports WHERE period_start=? AND period_end=? AND deleted_at IS NULL ORDER BY created_at,id'
+    ).all(digest.period.startDate, periodEndDate(digest.period))
+    return {
+      project, digest: toDigestView(digest), skill: skills.resolve(skillId),
+      template: this.template(), template_md: buildSkeleton(project.name, digest.period),
+      existing_reports: existing
+    }
   }
 
   template(): WeeklyTemplate {

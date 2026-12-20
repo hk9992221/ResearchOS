@@ -240,7 +240,7 @@ export function renderMarkdown(
   let head = ''
   if (frontMatter) {
     const generation = report.meta.generation
-    const generatedBy = generation?.mode === 'ai' ? 'ai' : 'manual'
+    const generatedBy = generation?.mode ?? 'manual'
     head += '---\n'
     head += `project: ${yamlString(project.name)}\n`
     head += `project_id: ${yamlString(project.id)}\n`

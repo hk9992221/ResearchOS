@@ -22,6 +22,7 @@ import { buildSkeleton } from './template'
 import type {
   ActivityDigest,
   ConfirmInput,
+  CreateReportInput,
   Coverage,
   EntityRef,
   PeriodHistoryEntry,
@@ -101,12 +102,7 @@ export function getReport(context: WeeklyContext, id: string): WeeklyReport {
 
 export function createReport(
   context: WeeklyContext,
-  input: {
-    period?: WeeklyPeriod
-    skeleton?: boolean
-    force?: boolean
-    actor?: WeeklyActor
-  }
+  input: CreateReportInput
 ): WeeklyReport {
   const actor = writeActor(input.actor)
   const settings = readWeeklySettings(context)
@@ -118,12 +114,12 @@ export function createReport(
     id: newId(context.clock),
     period,
     title: reportTitle(info.name, period),
-    contentMd: input.skeleton === true ? buildSkeleton(info.name, period) : '',
+    contentMd: input.contentMd ?? (input.skeleton === true ? buildSkeleton(info.name, period) : ''),
     contentHash: '',
     status: 'draft',
     meta: {
       generation: {
-        mode: 'manual',
+        mode: actor === 'mcp' && input.contentMd !== undefined ? 'external' : 'manual',
         ai_status: 'skipped',
         template_id: 'default-7',
         template_version: 1,
@@ -132,6 +128,15 @@ export function createReport(
     },
     createdAt: now,
     updatedAt: now
+  }
+  if (input.contentMd !== undefined) {
+    if (input.skeleton) throw new AppError(AppErrorCode.InvalidArgument, '正文与模板不能同时指定')
+    assertContentSize(input.contentMd)
+    const digest = digestFor(context, period)
+    report.meta = {
+      ...report.meta, ...coverageMeta(digest),
+      checks: buildCheckState(validateReport(input.contentMd, digest), now)
+    }
   }
   report.contentHash = contentHash(report.contentMd)
   const startDate = period.startDate
@@ -221,11 +226,11 @@ export function listPeriods(
     { period: previous, reportId: null, status: null }
   ]
   for (const entry of placeholders) {
-    merged.set(entry.period.startDate, entry)
+    merged.set(entry.period.startDate + "/" + entry.period.endExclusiveDate, entry)
   }
   for (const row of rows) {
     const endExclusive = addDay(row.period_end)
-    merged.set(row.period_start, {
+    merged.set(row.period_start + "/" + endExclusive, {
       period: {
         startDate: row.period_start,
         endExclusiveDate: endExclusive,
@@ -278,7 +283,7 @@ export function updateContent(context: WeeklyContext, input: UpdateContentInput)
 
   const digest = collectActivities(digestContext(context, settings), report.period)
   const violations = mergeAcks(validateReport(input.contentMd, digest), report.meta.checks)
-  const now = context.clock.now().toISOString()
+  const now = new Date(Math.max(context.clock.now().getTime(), Date.parse(report.updatedAt) + 1)).toISOString()
 
   context.handle.inTx(() => {
     const current = requireReport(context.handle.db, input.reportId, settings.timeZone)

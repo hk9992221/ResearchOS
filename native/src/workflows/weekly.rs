@@ -220,6 +220,25 @@ fn list(p: &Project, v: &Value) -> Result {
 fn generation() -> Value {
     json!({"mode":"manual","ai_status":"skipped","template_id":"default-7","template_version":1,"attempts":0})
 }
+fn writing_context(p: &Project, v: &Value) -> Result {
+    let d = digest::collect(p, v)?;
+    let start = req(&d, "periodStart")?;
+    let end = req(&d, "periodEnd")?;
+    let existing = rows(
+        p.db,
+        "SELECT id report_id, status, updated_at FROM weekly_reports
+         WHERE period_start=? AND period_end=? AND deleted_at IS NULL ORDER BY created_at,id",
+        [start, end],
+    )?;
+    let mut project = p.meta.clone();
+    project["id"] = json!(p.pid);
+    Ok(json!({
+        "project": project, "digest": d, "skill": selected_skill(p, v)?,
+        "template": digest::template(),
+        "templateMd": digest::skeleton(s(&project, "name"), start, end, &Value::Null),
+        "existingReports": existing
+    }))
+}
 fn create(p: &Project, v: &Value) -> Result {
     let (start, end) = digest::period(p, v, false)?;
     let start = start.to_string();
@@ -229,14 +248,30 @@ fn create(p: &Project, v: &Value) -> Result {
  return Err(conflict("该周期已有周报").detail("reason","report.period_occupied").detail("existingId",entry["id"].clone()))
  }
     }
-    let body = if flag(v, "skeleton")? {
+    let at = now();
+    let mut meta = json!({"generation": generation()});
+    let skeleton = flag(v, "skeleton")?;
+    let body = if v.get("contentMd").is_some() {
+        if skeleton {
+            return Err(invalid("正文与模板不能同时指定"));
+        }
+        let body = opt(v, "contentMd")?;
+        if p.ctx.mcp_principal().is_some() {
+            meta["generation"]["mode"] = json!("external");
+        }
+        let d = digest::collect(p, v)?;
+        check_content(body, &d, &mut meta, &at)?;
+        body.to_owned()
+    } else if skeleton {
         digest::skeleton(s(&p.meta, "name"), &start, &end, &Value::Null)
     } else {
         String::new()
     };
     let key = id();
-    let at = now();
-    p.db.execute("INSERT INTO weekly_reports(id,period_start,period_end,content_md,meta,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",params![key,start,end,body,json!({"generation":generation()}).to_string(),at,at]).sql()?;
+    p.db.execute(
+        "INSERT INTO weekly_reports(id,period_start,period_end,content_md,meta,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+        params![key, start, end, body, meta.to_string(), at, at],
+    ).sql()?;
     p.log(
         "weekly_report",
         &key,
@@ -277,17 +312,21 @@ fn refs(d: &Value) -> Value {
     }
     json!(out)
 }
-fn save(p: &Project, r: &Value, body: &str, d: &Value, mut meta: Value) -> Result {
+fn check_content(body: &str, d: &Value, meta: &mut Value, at: &str) -> Result<()> {
     if body.len() > 512 * 1024 {
         return Err(invalid("正文超过 512 KiB").detail("reason", "report.content_too_large"));
     }
-    let key = req(r, "reportId")?;
-    let at = now_after(r);
-    let issues = digest::validate(body, d, &meta);
-    meta["checks"] = checks(&issues, &at);
+    let issues = digest::validate(body, d, meta);
+    meta["checks"] = checks(&issues, at);
     meta["refs"] = refs(d);
     meta["coverage"] = digest::coverage(d);
-    remove(&mut meta, "confirmed_hash");
+    remove(meta, "confirmed_hash");
+    Ok(())
+}
+fn save(p: &Project, r: &Value, body: &str, d: &Value, mut meta: Value) -> Result {
+    let key = req(r, "reportId")?;
+    let at = now_after(r);
+    check_content(body, d, &mut meta, &at)?;
     p.db.execute(
         "UPDATE weekly_reports SET content_md=?,updated_at=?,meta=?,ai_output_id=? WHERE id=?",
         params![
@@ -555,6 +594,7 @@ Idea 的状态只能反映实际记录的状态变化，不能直接代表其科
 
 fn run(p: &Project, c: &str, v: &Value) -> Result {
     match c {
+        "weekly.digest.get" if v["writingContext"] == true => return writing_context(p, v),
         "weekly.digest.get" => return digest::collect(p, v),
         "weekly.periods.list" => return digest::periods(p, v),
         "weekly.reports.create" => return create(p, v),

@@ -80,13 +80,20 @@ pub(super) fn periods(p: &Project, v: &Value) -> Result {
         let a = (start - Duration::days(shift)).to_string();
         let b = (end - Duration::days(shift)).to_string();
         map.insert(
-            a.clone(),
+            (a.clone(), b.clone()),
             json!({"timeZone":zone,"periodStart":a,"periodEnd":b,"reportId":null,"status":null}),
         );
     }
-    for mut r in rows(p.db,"SELECT id report_id,period_start,period_end,status FROM weekly_reports WHERE deleted_at IS NULL ORDER BY created_at,id",[])?{
- r["timeZone"]=json!(zone);map.insert(s(&r,"periodStart").to_owned(),r);
- }
+    for mut r in rows(
+        p.db,
+        "SELECT id report_id,period_start,period_end,status FROM weekly_reports
+         WHERE deleted_at IS NULL ORDER BY created_at,id",
+        [],
+    )? {
+        r["timeZone"] = json!(zone);
+        let key = (s(&r, "periodStart").to_owned(), s(&r, "periodEnd").to_owned());
+        map.insert(key, r);
+    }
     Ok(json!(map
         .into_values()
         .rev()

@@ -141,7 +141,7 @@ export interface WeeklyRevisionResult {
 }
 
 export interface WeeklyGenerationMeta {
-  mode: 'manual' | 'ai'
+  mode: 'manual' | 'ai' | 'external'
   ai_status: 'ok' | 'failed' | 'skipped'
   ai_output_id?: string
   ai_output_ids?: string[]
@@ -286,7 +286,7 @@ export interface WeeklyCommands {
   'weekly.reports.list': { req: WeeklyReportsListQuery; res: WeeklyReportPage }
   'weekly.reports.get': { req: { projectId: string; reportId: string }; res: WeeklyReportView }
   'weekly.reports.create': {
-    req: { projectId: string; period: Period; skeleton?: boolean; force?: boolean }
+    req: { projectId: string; period: Period; skeleton?: boolean; contentMd?: string; force?: boolean }
     res: WeeklyReportView
   }
   'weekly.reports.generate': {

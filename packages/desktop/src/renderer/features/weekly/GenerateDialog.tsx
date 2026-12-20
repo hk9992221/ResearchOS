@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { AppError, AppErrorCode, type Period } from '@researchos/shared'
@@ -8,7 +9,7 @@ import {
   Button,
   Modal,
   ProgressBar,
-  SelectField,
+  Segmented,
   SwitchField,
   TextInput
 } from '../../design/components'
@@ -19,6 +20,7 @@ import { SkillPicker } from './SkillPicker'
 import { weeklyApi, weeklyKeys } from './weekly-api'
 import { weeklyErrorView } from './weekly-errors'
 import {
+  addDays,
   isCalendarDate,
   periodAround,
   periodDays,
@@ -28,7 +30,7 @@ import {
 } from './weekly-format'
 import styles from './weekly.module.css'
 
-type Preset = 'current' | 'previous' | 'custom'
+type Mode = 'manual' | 'harness' | 'ai'
 
 interface JobView {
   readonly jobId: string
@@ -60,10 +62,11 @@ export function GenerateDialog({
   const t = useT()
   const queryClient = useQueryClient()
 
-  const [preset, setPreset] = useState<Preset>('current')
+  const [mode, setMode] = useState<Mode>('manual')
+  const [markdown, setMarkdown] = useState('')
+  const [copied, setCopied] = useState(false)
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
-  const [includeAI, setIncludeAI] = useState(true)
   const [overwrite, setOverwrite] = useState(false)
   const [skillId, setSkillId] = useState('')
   const [busy, setBusy] = useState(false)
@@ -83,7 +86,7 @@ export function GenerateDialog({
   const skillsQuery = useQuery({
     queryKey: weeklyKeys.skills,
     queryFn: weeklyApi.skills,
-    enabled: open
+    enabled: open && mode !== 'manual'
   })
   const periodsQuery = useQuery({
     queryKey: weeklyKeys.periods(projectId),
@@ -92,7 +95,7 @@ export function GenerateDialog({
   })
 
   const weekStartsOn = preferencesQuery.data?.weekStartsOn ?? 1
-  const timeZone = preferencesQuery.data?.timezone ?? 'UTC'
+  const timeZone = periodsQuery.data?.[0]?.timeZone ?? preferencesQuery.data?.timezone ?? 'UTC'
 
   // A fresh dialog seeds its period from the configured week, never from a
   // hardcoded Monday.
@@ -106,39 +109,51 @@ export function GenerateDialog({
       setActionError(null)
       setOverwrite(false)
       setSkillId('')
+      setMode('manual')
+      setMarkdown('')
+      setCopied(false)
       return
     }
-    if (seeded.current || preferencesQuery.data === undefined) return
+    if (seeded.current || preferencesQuery.isPending || periodsQuery.isPending) return
     seeded.current = true
     const current = periodAround(todayInZone(timeZone), weekStartsOn)
-    setPreset('current')
     setStart(current.start)
     setEnd(current.end)
-  }, [open, preferencesQuery.data, timeZone, weekStartsOn])
+  }, [open, preferencesQuery.isPending, periodsQuery.isPending, timeZone, weekStartsOn])
 
   const period: Period = { start, end }
-  const periodValid = isCalendarDate(start) && isCalendarDate(end) && end >= start
-
-  useEffect(() => {
-    periodRef.current = period
-  }, [start, end])
-
+  const days = periodDays(period)
+  const periodValid = isCalendarDate(start) && isCalendarDate(end) && days >= 1 && days <= 366
+  const today = todayInZone(timeZone)
+  const current = periodAround(today, weekStartsOn)
+  const shortcuts = [
+    { label: t('pages.weekly_review.period_previous'), period: previousPeriod(current) },
+    { label: t('pages.weekly_review.period_current'), period: current },
+    { label: t('pages.weekly_review.last_seven'), period: { start: addDays(today, -6), end: today } }
+  ]
   const occupied = periodsQuery.data?.find(
-    (entry) => entry.periodStart === start && entry.periodEnd === end
+    (entry) => entry.reportId != null && entry.periodStart === start && entry.periodEnd === end
   )
-  const blockedByConfirmation = occupied?.status === 'confirmed'
-  const needsOverwrite = occupied !== undefined && !blockedByConfirmation
-  const canSubmit =
-    periodValid && !busy && !blockedByConfirmation && (!needsOverwrite || overwrite)
-
-  const choosePreset = (value: string): void => {
-    const next: Preset = value === 'previous' || value === 'custom' ? value : 'current'
-    setPreset(next)
-    if (next === 'custom') return
-    const current = periodAround(todayInZone(timeZone), weekStartsOn)
-    const chosen = next === 'current' ? current : previousPeriod(current)
-    setStart(chosen.start)
-    setEnd(chosen.end)
+  const existingReportId = occupied?.reportId
+  const needsOverwrite = mode === 'ai' && occupied?.status === 'draft'
+  const canSubmit = periodValid && !busy &&
+    (mode === 'harness' || !occupied || (needsOverwrite && overwrite))
+  const request = t('pages.weekly_review.harness_request', {
+    args: JSON.stringify({
+      project_id: projectId, period_start: start, period_end: end,
+      ...(skillId ? { skill_id: skillId } : {})
+    })
+  })
+  const choosePeriod = (next: Period): void => {
+    setStart(next.start)
+    setEnd(next.end)
+    setOverwrite(false)
+    setCopied(false)
+    setActionError(null)
+    setJob(null)
+  }
+  const shift = (offset: number): void => {
+    choosePeriod({ start: addDays(start, offset), end: addDays(end, offset) })
   }
 
   const resolveGenerated = async (target: Period): Promise<void> => {
@@ -201,20 +216,25 @@ export function GenerateDialog({
 
   const submit = async (): Promise<void> => {
     setActionError(null)
-    if (!periodValid) {
-      setActionError(
-        new AppError(AppErrorCode.InvalidArgument, t('pages.weekly_review.toast_period_invalid'))
-      )
+    if (!canSubmit) return
+    if (mode === 'harness') {
+      try {
+        await navigator.clipboard.writeText(request)
+        setCopied(true)
+      } catch {
+        setActionError(new Error(t('pages.weekly_review.copy_manually')))
+      }
       return
     }
+    periodRef.current = period
     setBusy(true)
     settledRef.current = false
     try {
-      if (occupied === undefined && !includeAI) {
+      if (mode === 'manual') {
         const view = await weeklyApi.create({
           projectId,
           period,
-          skeleton: true
+          ...(markdown.trim() ? { contentMd: markdown } : { skeleton: true })
         })
         await queryClient.invalidateQueries({ queryKey: queryKeys.weekly.all(projectId) })
         setBusy(false)
@@ -224,8 +244,8 @@ export function GenerateDialog({
       const ref = await weeklyApi.generate({
         projectId,
         period,
-        includeAI,
-        replace: overwrite,
+        includeAI: true,
+        replace: needsOverwrite && overwrite,
         ...(skillId === '' ? {} : { skillId })
       })
       jobIdRef.current = ref.jobId
@@ -277,7 +297,8 @@ export function GenerateDialog({
     <Modal
       open={open}
       title={t('pages.weekly_review.gen_title')}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose() }}
+      escapeCloses={!busy}
       width={620}
       footer={
         <>
@@ -290,101 +311,104 @@ export function GenerateDialog({
             disabled={!canSubmit}
             aria-busy={busy ? true : undefined}
           >
-            {t('pages.weekly_review.btn_generate_run')}
+            {mode === 'harness'
+              ? t(copied ? 'pages.weekly_review.copied' : 'pages.weekly_review.copy_request')
+              : mode === 'manual'
+                ? t(markdown.trim() ? 'pages.weekly_review.add_draft' : 'pages.weekly_review.start_writing')
+                : t('pages.weekly_review.btn_generate_run')}
           </Button>
         </>
       }
     >
       <div className={styles.dialogGrid}>
-        <SelectField
-          label={t('pages.weekly_review.field_period')}
-          value={preset}
-          onChange={choosePreset}
-          options={[
-            { value: 'current', label: t('pages.weekly_review.period_current') },
-            { value: 'previous', label: t('pages.weekly_review.period_previous') },
-            { value: 'custom', label: t('pages.weekly_review.period_custom') }
-          ]}
-        />
-        <div className={styles.row}>
-          <TextInput
-            label={t('pages.weekly_review.field_start')}
-            type="date"
-            value={start}
-            onChange={(value) => {
-              setPreset('custom')
-              setStart(value)
-            }}
-          />
-          <TextInput
-            label={t('pages.weekly_review.field_end')}
-            type="date"
-            value={end}
-            onChange={(value) => {
-              setPreset('custom')
-              setEnd(value)
-            }}
-          />
-        </div>
-        <SwitchField
-          label={t('pages.weekly_review.gen_mode_ai')}
-          checked={includeAI}
-          onChange={setIncludeAI}
-          description={t('pages.weekly_review.gen_mode_skeleton')}
-        />
-        {includeAI && (
-          <SkillPicker
-            skills={def}
-            value={skillId}
-            onChange={setSkillId}
-            disabled={busy}
-            hint={t('pages.weekly_review.skill_card_hint')}
-          />
-        )}
-        {needsOverwrite && (
-          <SwitchField
-            label={t('pages.weekly_review.preview_overwrite')}
-            checked={overwrite}
-            onChange={setOverwrite}
-            description={t('pages.weekly_review.preview_overwrite_desc')}
-          />
-        )}
-        <div className={styles.previewBox}>
-          <span className={styles.mono}>
-            {periodLabel(isCalendarDate(start) ? start : todayInZone(timeZone), weekStartsOn)}
-          </span>
-          {periodValid ? (
-            <span>
-              {t('pages.weekly_review.preview_period', {
-                start,
-                end,
-                days: periodDays(period)
+        <fieldset className={styles.creationFields} disabled={busy || preferencesQuery.isPending || periodsQuery.isPending}>
+          <div className={styles.tabsRow}>
+            <Segmented
+              label={t('pages.weekly_review.writing_mode')}
+              items={[
+                { id: 'manual', label: t('pages.weekly_review.manual') },
+                { id: 'harness', label: 'Harness' },
+                { id: 'ai', label: t('pages.weekly_review.builtin_ai') }
+              ]}
+              value={mode}
+              onChange={(id) => {
+                setMode(id === 'ai' || id === 'harness' ? id : 'manual')
+                setOverwrite(false)
+                setActionError(null)
+                setJob(null)
+                setCopied(false)
+              }}
+            />
+            <div className={styles.row}>
+              {shortcuts.map(({ label, period: range }) => (
+                <Button key={label} size="sm" variant="ghost"
+                  aria-pressed={start === range.start && end === range.end}
+                  onClick={() => choosePeriod(range)}>{label}</Button>
+              ))}
+            </div>
+          </div>
+          <div className={styles.periodFields}>
+            <Button icon={ChevronLeft} variant="ghost" aria-label={t('pages.weekly_review.shift_back')}
+              disabled={!periodValid} onClick={() => shift(-7)} />
+            <TextInput
+              label={t('pages.weekly_review.field_start')}
+              type="date"
+              value={start}
+              onChange={(value) => choosePeriod({
+                start: value,
+                end: isCalendarDate(value) && (days === 7 || !end || end < value) ? addDays(value, 6) : end
               })}
+            />
+            <TextInput
+              label={t('pages.weekly_review.field_end')}
+              type="date"
+              value={end}
+              onChange={(value) => choosePeriod({ start, end: value })}
+            />
+            <Button icon={ChevronRight} variant="ghost" aria-label={t('pages.weekly_review.shift_forward')}
+              disabled={!periodValid} onClick={() => shift(7)} />
+          </div>
+          <div className={styles.tabsRow}>
+            <span className={styles.mono} role="status">
+              {periodValid
+                ? [days === 7 && start === periodAround(start, weekStartsOn).start
+                    ? periodLabel(start, weekStartsOn) : '', t('pages.weekly_review.days', { days }), timeZone]
+                    .filter(Boolean).join(' · ')
+                : t('pages.weekly_review.toast_period_invalid')}
             </span>
+            {existingReportId && (
+              <Button size="sm" onClick={() => onGenerated(existingReportId)}>
+                {t(occupied?.status === 'confirmed' ? 'pages.weekly_review.open_confirmed' : 'pages.weekly_review.open_draft')}
+              </Button>
+            )}
+          </div>
+          {mode === 'manual' ? (
+            <textarea className={styles.markdownInput} rows={8}
+              aria-label={t('pages.weekly_review.manual')}
+              placeholder={t('pages.weekly_review.paste_hint')}
+              value={markdown} onChange={(event) => setMarkdown(event.target.value)} />
           ) : (
-            <span>{t('pages.weekly_review.toast_period_invalid')}</span>
+            <SkillPicker
+              skills={def}
+              value={skillId}
+              onChange={(id) => { setSkillId(id); setCopied(false) }}
+              disabled={busy}
+            />
           )}
-          <span>
-            {t('pages.weekly_review.period_settings', {
-              day: t(
-                weekStartsOn === 0
-                  ? 'pages.weekly_review.week_start_sunday'
-                  : 'pages.weekly_review.week_start_monday'
-              ),
-              timeZone
-            })}
-          </span>
-          <span>
-            {blockedByConfirmation
-              ? t('pages.weekly_review.preview_confirmed')
-              : needsOverwrite
-                ? t('pages.weekly_review.preview_exists', {
-                    title: periodLabel(start, weekStartsOn)
-                  })
-                : t('pages.weekly_review.preview_new')}
-          </span>
-          {!includeAI && <span>{t('pages.weekly_review.preview_no_ai')}</span>}
-        </div>
+          {mode === 'harness' && periodValid && (
+            <textarea className={styles.markdownInput} rows={6} readOnly
+              aria-label={t('pages.weekly_review.copy_request')} value={request}
+              onFocus={(event) => event.target.select()} />
+          )}
+          {needsOverwrite && (
+            <SwitchField
+              label={t('pages.weekly_review.preview_overwrite')}
+              checked={overwrite}
+              onChange={setOverwrite}
+              description={t('pages.weekly_review.preview_overwrite_desc')}
+            />
+          )}
+        </fieldset>
         {job !== null && (
           <div className={styles.previewBox}>
             <ProgressBar value={job.percent} label={t('pages.weekly_review.gen_title')} />

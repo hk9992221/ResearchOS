@@ -51,6 +51,7 @@ export interface CreateReportRequest {
   readonly projectId: string
   readonly period: Period
   readonly skeleton?: boolean
+  readonly contentMd?: string
   readonly force?: boolean
 }
 

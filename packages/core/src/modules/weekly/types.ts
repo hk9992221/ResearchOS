@@ -162,7 +162,7 @@ export interface CheckState {
 /* ---------------------------------------------------------------- metadata */
 
 export interface GenerationMeta {
-  mode: 'manual' | 'ai'
+  mode: 'manual' | 'ai' | 'external'
   ai_status: 'ok' | 'failed' | 'skipped'
   ai_output_id?: string
   ai_output_ids?: string[]
@@ -250,6 +250,7 @@ export interface PeriodHistoryEntry {
 export interface CreateReportInput {
   period?: WeeklyPeriod
   skeleton?: boolean
+  contentMd?: string
   /** Bypasses the one-report-per-period rule. */
   force?: boolean
   actor?: WeeklyActor

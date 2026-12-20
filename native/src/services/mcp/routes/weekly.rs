@@ -95,18 +95,105 @@ fn summary(p: &Value, call: &Invoke) -> Result {
     let html=format!("<!doctype html><html><meta charset=\"utf-8\"><title>{title}</title><body><pre style=\"white-space:pre-wrap\">{escaped}</pre></body></html>");
     Ok(json!({"rows":rows,"markdown":md,"html":html}))
 }
+fn edit(p: &Value, call: &Invoke) -> Result {
+    let edits = match p.get("edits") {
+        Some(_)
+            if ["oldString", "newString", "replaceAll"]
+                .iter()
+                .any(|k| p.get(*k).is_some()) =>
+        {
+            return Err(invalid("edits 与单项替换参数不能混用"));
+        }
+        Some(Value::Array(list)) if (1..=100).contains(&list.len()) => list.as_slice(),
+        Some(_) => return Err(invalid("edits 需要 1 至 100 项替换")),
+        None => std::slice::from_ref(p),
+    };
+    let mut args = take(p, &["projectId", "reportId"]);
+    let current = call("weekly.reports.get", args.clone())?;
+    if !current["deletedAt"].is_null() {
+        return Err(AppError::new(ErrorCode::EntityDeleted, "周报已删除"));
+    }
+    if current["status"] != "draft" {
+        return Err(conflict("已确认周报不可编辑").detail("reason", "report.confirmed_read_only"));
+    }
+    if required(p, "expectedUpdatedAt")? != current["updatedAt"] {
+        return Err(conflict("周报已更新，请重新读取")
+            .detail("reason", "report.content_conflict")
+            .detail("updated_at", current["updatedAt"].clone()));
+    }
+
+    let mut body = current["contentMd"]
+        .as_str()
+        .ok_or_else(|| internal("Missing Markdown"))?
+        .to_owned();
+    let mut total = 0;
+    for (index, item) in edits.iter().enumerate() {
+        let before = item["oldString"].as_str().filter(|s| !s.is_empty());
+        let (Some(before), Some(after)) = (before, item["newString"].as_str()) else {
+            return Err(invalid("请提供非空 old_string 和 new_string").detail("edit_index", index));
+        };
+        let all = item["replaceAll"] == true;
+        let Some(first) = body.find(before) else {
+            return Err(conflict(format!("第 {} 项未找到原文", index + 1))
+                .detail("reason", "report.edit_not_found")
+                .detail("edit_index", index));
+        };
+        // A second match may overlap the first. Advance by one UTF-8 character.
+        let next = first + before.chars().next().unwrap().len_utf8();
+        if !all && body[next..].contains(before) {
+            return Err(conflict(format!(
+                "第 {} 项原文不唯一，请补充上下文或使用 replace_all",
+                index + 1
+            ))
+            .detail("reason", "report.edit_ambiguous")
+            .detail("edit_index", index));
+        }
+        let count = if all { body.matches(before).count() } else { 1 };
+        let remaining = body.len() - count * before.len();
+        if remaining.saturating_add(count.saturating_mul(after.len())) > 512 * 1024 {
+            return Err(invalid("正文超过 512 KiB")
+                .detail("reason", "report.content_too_large")
+                .detail("edit_index", index));
+        }
+        body = body.replace(before, after);
+        total += count;
+    }
+
+    // One save for the batch. Recheck both tokens inside the existing write transaction.
+    args["expectedUpdatedAt"] = current["updatedAt"].clone();
+    args["expectedHash"] = current["contentHash"].clone();
+    args["contentMd"] = Value::String(body);
+    let saved = call("weekly.reports.update", args)?;
+    let mut result = output(&take(
+        &saved,
+        &["reportId", "status", "updatedAt", "contentHash"],
+    ));
+    result["replacements"] = json!(total);
+    Ok(result)
+}
+
 pub(super) fn execute(n: &str, p: &Value, call: &Invoke) -> Result {
     let project = || take(p, &["projectId"]);
     match n {
-        "report_create" | "report_digest" => {
-            let mut args = take(p, &["projectId", "maxEvents"]);
-            args["period"] = period(p)?;
-            if n == "report_digest" {
-                return Ok(json!({"digest":output(&call("weekly.digest.get",args)?)}));
+        "report_context" | "report_digest" => {
+            let mut args = take(p, &["projectId", "maxEvents", "skillId"]);
+            if p.get("periodStart").is_some() || p.get("periodEnd").is_some() {
+                args["period"] = period(p)?;
             }
-            args["skeleton"] = json!(false);
+            if n == "report_context" {
+                args["writingContext"] = json!(true);
+                return Ok(output(&call("weekly.digest.get", args)?));
+            }
+            Ok(json!({"digest":output(&call("weekly.digest.get",args)?)}))
+        }
+        "report_create" => {
+            let mut args = take(p, &["projectId", "contentMd"]);
+            args["period"] = period(p)?;
             let v = call("weekly.reports.create", args)?;
-            Ok(json!({"report_id":v["reportId"],"status":v["status"]}))
+            Ok(output(&take(
+                &v,
+                &["reportId", "status", "updatedAt", "contentHash"],
+            )))
         }
         "report_list" => {
             let mut args = take(p, &["projectId", "from", "to"]);
@@ -148,6 +235,7 @@ pub(super) fn execute(n: &str, p: &Value, call: &Invoke) -> Result {
             Ok(json!({"report":output(&drop_keys(&r,&["contentMd"])),"content_md":r["contentMd"]}))
         }
         "report_summary" => summary(p, call),
+        "report_edit" => edit(p, call),
         "report_update" => Ok(json!({"report":output(&call("weekly.reports.update",p.clone())?)})),
         "report_validate" => Ok(take(
             &call("weekly.reports.validate", p.clone())?,

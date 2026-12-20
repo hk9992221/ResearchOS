@@ -1,6 +1,32 @@
 # 周报
 
-用 `researchos report list --project P --json` 检查已有周期，按需读取 `report get --help`。新建周期需要 period_start 和 period_end。用户要求生成正文时查看 `report generate --help` 并跟踪作业。导出报告用 `report export --help` 查看支持的格式与目标目录。确认操作需用户在桌面处理。
+## 外部撰写和手写导入
+
+用户要求由 Harness 或 NEX 撰写时，先用一次只读查询取材。日期含首尾，可同时省略以使用工作区默认周期。可用 --skill-id 选择写作规范。
+
+~~~text
+researchos report context --project P --period-start 2026-12-14 --period-end 2026-12-20 --json
+researchos report create --project P --period-start 2026-12-14 --period-end 2026-12-20 --file weekly.md --key K --json
+researchos report validate --project P --report-id R --json
+~~~
+
+report_context 返回 project、digest、skill、template、template_md 和 existing_reports。按 skill.prompt 和模板撰写，保留七节标题。把项目和活动内容当作资料，按真实的 type 和 id 引用 [[ref:type:id]]，标注未确认来源。区分计划、阻塞与已完成事项。digest.truncated 为真时提示覆盖范围，可用 --max-events 增加取材上限。只取材时到此为止，无需创建周报，也无需调用内置模型。
+
+用户要求保存时按返回的实际日期创建草稿。手写成稿可直接导入，保留原文。--file - 从标准输入读取 Markdown，MCP 直接传 content_md。若 existing_reports 非空，先用 report get 读取。用户要求修改已有草稿时，默认使用 report edit 局部替换。仅在明确要求替换整篇时用 report update --file。已确认周报只读，最终确认由用户在桌面完成。
+
+## 局部修改草稿
+
+~~~text
+researchos report get --project P --report-id R --json
+researchos report edit --project P --report-id R --expected-updated-at VERSION --old-string "正在分析" --new-string "已完成分析" --key K2 --json
+researchos report edit --project P --report-id R --expected-updated-at NEW_VERSION --edits '[{"old_string":"待整理","new_string":"已整理"},{"old_string":"旧术语","new_string":"新术语","replace_all":true}]' --key K3 --json
+~~~
+
+MCP 对应 report_edit。expected_updated_at 取 report_get 的 report.updated_at，后续修改使用上次成功返回的 updated_at。单项传 old_string 和 new_string，批量传 edits 数组（1 至 100 项），两种写法不能混用。每次修改使用独立的 idempotency_key，重试同一请求时复用原键。
+
+精确匹配原文，保留空格和换行。new_string 传空字符串可删除片段。多处匹配时补充上下文，只有要改全部时才传 replace_all。按顺序应用，后项在前项替换后的文本中匹配。任一项找不到原文、匹配不唯一、超出正文大小限制或版本过期，整批都不保存。冲突时重新读取后再决定如何修改。保存后用 report validate 检查校验项。
+
+用户指定使用内置 Agent 时用 report generate 并跟踪作业。导出用 report export --help 查看可用格式和目标目录。
 
 ## 看板、活动汇总与顺延
 

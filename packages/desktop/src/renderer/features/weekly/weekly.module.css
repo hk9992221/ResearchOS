@@ -247,6 +247,44 @@
   font-weight: 600;
 }
 
+.creationFields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--component-gap);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.creationFields button[aria-pressed='true'] {
+  color: var(--accent-default);
+  background: var(--bg-subtle);
+}
+
+.periodFields {
+  display: grid;
+  align-items: end;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--component-gap);
+}
+
+.markdownInput {
+  width: 100%;
+  resize: vertical;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-md);
+  font: inherit;
+  line-height: var(--line-height-body);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.markdownInput:focus-visible {
+  outline: var(--border-focus-width) solid var(--accent-default);
+}
+
 .dialogGrid {
   display: flex;
   flex-direction: column;

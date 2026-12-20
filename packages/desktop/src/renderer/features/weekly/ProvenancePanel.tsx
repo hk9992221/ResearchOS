@@ -24,10 +24,9 @@ export function ProvenancePanel({ report, template }: ProvenancePanelProps): JSX
   const { language } = useI18n()
   const generation = report.meta.generation
   const coverage = report.meta.coverage
-  const source = generation?.mode === 'ai' ? 'AI' : t('pages.weekly_review.badge_human')
   const provider = generation?.provider_id ?? '—'
   const model = generation?.model_id ?? '—'
-  const sections = template === undefined ? [] : splitReport(report.contentMd, template)
+  const sections = template === undefined ? [] : splitReport(report.contentMd, template).filter((section) => section.present)
 
   return (
     <Card title={t('pages.weekly_review.provenance_title')}>
@@ -84,7 +83,7 @@ export function ProvenancePanel({ report, template }: ProvenancePanelProps): JSX
               {section.num}. {section.title} —{' '}
               {generation?.mode === 'ai'
                 ? t('pages.weekly_review.section_ai_source', { provider, model })
-                : t('pages.weekly_review.section_manual_source')}
+                : t(generation?.mode === 'external' ? 'pages.weekly_review.external_source' : 'pages.weekly_review.section_manual_source')}
             </li>
           ))}
         </ul>

@@ -59,6 +59,7 @@ export const weeklyReportsCreateSchema = z
     projectId,
     period: periodSchema,
     skeleton: z.boolean().optional(),
+    contentMd: z.string().max(512 * 1024).optional(),
     force: z.boolean().optional()
   })
   .strict()

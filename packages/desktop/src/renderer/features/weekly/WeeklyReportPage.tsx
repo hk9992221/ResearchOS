@@ -33,7 +33,7 @@ import { ReviseDialog } from './ReviseDialog'
 import { weeklyApi, weeklyKeys } from './weekly-api'
 import { errorReason, weeklyErrorView } from './weekly-errors'
 import { formatInstant, periodLabel } from './weekly-format'
-import { replaceSectionBody, unresolvedCount } from './weekly-sections'
+import { replaceSectionBody, splitReport, unresolvedCount } from './weekly-sections'
 import styles from './weekly.module.css'
 
 const TABS = [
@@ -68,7 +68,7 @@ export default function WeeklyReportPage({
 
   const [tab, setTab] = useState<TabId>('report')
   const [draft, setDraft] = useState<string | null>(null)
-  const [mode, setMode] = useState<'edit' | 'preview'>('edit')
+  const [chosenMode, setMode] = useState<'edit' | 'markdown' | 'preview' | null>(null)
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState<string | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
@@ -127,6 +127,8 @@ export default function WeeklyReportPage({
   })
 
   const template = templateQuery.data
+  const mode = chosenMode ?? (template && report &&
+    splitReport(report.contentMd, template).every((section) => section.present) ? 'edit' : 'markdown')
   const content = draft ?? report?.contentMd ?? ''
   const dirty = report !== undefined && draft !== null && draft !== report.contentMd
   const deleted = report?.deletedAt !== null && report?.deletedAt !== undefined
@@ -148,7 +150,7 @@ export default function WeeklyReportPage({
         expectedHash: report.contentHash
       })
       queryClient.setQueryData(weeklyKeys.report(projectId, reportId), updated)
-      setDraft(null)
+      setDraft((current) => current === draft ? null : current)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: weeklyKeys.reportsRoot(projectId) }),
         queryClient.invalidateQueries({ queryKey: weeklyKeys.validation(projectId, reportId) })
@@ -195,6 +197,8 @@ export default function WeeklyReportPage({
   // and the unsaved body must not leak across reports.
   useEffect(() => {
     setDraft(null)
+    setMode(null)
+    setSelection(null)
     setAcks(new Set())
     setNotes(new Map())
     setConflict(null)
@@ -556,9 +560,16 @@ export default function WeeklyReportPage({
               {t('pages.weekly_review.mode_edit')}
             </Button>
             <Button
+              variant={mode === 'markdown' ? 'primary' : 'ghost'}
+              size="sm"
+              onClick={() => { setSelection(null); setMode('markdown') }}
+            >
+              {t('pages.weekly_review.mode_markdown')}
+            </Button>
+            <Button
               variant={mode === 'preview' ? 'primary' : 'ghost'}
               size="sm"
-              onClick={() => setMode('preview')}
+              onClick={() => { setSelection(null); setMode('preview') }}
             >
               {t('pages.weekly_review.mode_preview')}
             </Button>
@@ -586,13 +597,24 @@ export default function WeeklyReportPage({
 
       {tab === 'report' && (
         <>
-          {template === undefined ? (
+          {!readOnly && mode === 'markdown' ? (
+            <textarea
+              className={styles.markdownInput}
+              rows={20}
+              aria-label={t('pages.weekly_review.mode_markdown')}
+              value={content}
+              onChange={(event) => {
+                setMode('markdown')
+                setDraft(event.target.value)
+              }}
+            />
+          ) : template === undefined ? (
             <Skeleton rows={6} />
           ) : (
             <ReportEditor
               content={content}
               template={template}
-              mode={readOnly ? 'preview' : mode}
+              mode={readOnly || mode === 'preview' ? 'preview' : 'edit'}
               readOnly={readOnly}
               generation={generation}
               onSectionChange={changeSection}

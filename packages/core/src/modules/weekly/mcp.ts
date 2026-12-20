@@ -19,7 +19,9 @@ import type { HandlerContext, ProgressReporter, ToolDefinition } from '../mcp/ty
 import type { ConfirmationEffect } from '../mcp/executors'
 
 import type { DigestView, GenerateOutcomeView, ReportPageView, ReportView } from './context'
+import type { WeeklyService } from './service'
 import { periodFromDates } from './period'
+import { MAX_CONTENT_BYTES } from './store'
 import type {
   ConfirmInput,
   Violation,
@@ -33,7 +35,7 @@ import type {
 } from './types'
 
 /**
- * The eight weekly-review MCP tools of the catalog (`report_*`).
+ * The weekly-review MCP tools of the catalog (`report_*`).
  *
  * Names, categories and annotations match docs/mcp-tools-catalog.json. Every
  * write, confirm and writing-job tool declares a required `idempotency_key`
@@ -49,11 +51,13 @@ export const WEEKLY_TOOL_NAMES = [
   'report_get',
   'report_create',
   'report_generate',
+  'report_edit',
   'report_update',
   'report_confirm',
   'report_delete',
   'report_export',
   'report_digest',
+  'report_context',
   'report_validate',
   'report_summary'
 ] as const
@@ -102,6 +106,7 @@ export interface WeeklyToolService {
   currentPeriod(): WeeklyPeriod
   listReports(input: ListReportsInput): ReportPageView
   getReport(reportId: string): ReportView
+  writingContext: WeeklyService['writingContext']
   digest(period?: WeeklyPeriod, maxEvents?: number): DigestView
   validate(reportId: string): Violation[]
   confirm(input: ConfirmInput): ReportView
@@ -187,6 +192,9 @@ const digestInput = z.strictObject({
   period_end: z.string().length(10).optional(),
   max_events: z.number().int().min(1).max(10000).optional()
 })
+const contextInput = digestInput.extend({
+  skill_id: z.string().min(1).max(128).optional().describe('周报写作规范 ID，省略使用工作区默认')
+})
 const summaryInput = z.strictObject({
   project_ids: z.array(projectIdSchema).min(1).max(100),
   period_start: z.string().length(10),
@@ -198,7 +206,8 @@ const createInput = z
   .object({
     project_id: projectIdSchema,
     period_start: z.string().length(10).describe('周期开始日期 YYYY-MM-DD'),
-    period_end: z.string().length(10).describe('周期结束日期 YYYY-MM-DD')
+    period_end: z.string().length(10).describe('周期结束日期 YYYY-MM-DD'),
+    content_md: z.string().max(512 * 1024).optional().describe('可选 Markdown 正文，最多 512 KiB')
   })
   .strict()
 const generateInput = z
@@ -209,6 +218,59 @@ const generateInput = z
     skill_id: z.string().optional().describe('写作 Skill ID，省略使用工作区默认')
   })
   .strict()
+const replacement = z.strictObject({
+  old_string: z.string().min(1).max(MAX_CONTENT_BYTES).describe('精确匹配的原文，保留空格和换行'),
+  new_string: z.string().max(MAX_CONTENT_BYTES).describe('替换文本，空字符串表示删除'),
+  replace_all: z.boolean().optional().describe('全部替换不重叠的匹配，默认只允许唯一匹配')
+})
+const editInput = getInput.extend({
+  expected_updated_at: z.string().min(1).max(64).describe('最近读取的周报 updated_at'),
+  ...replacement.partial().shape,
+  edits: z.array(replacement).min(1).max(100).optional().describe('按顺序执行的替换列表，与顶层替换参数互斥')
+})
+
+function replacements(input: z.infer<typeof editInput>) {
+  const { old_string, new_string, replace_all, edits } = input
+  if (edits !== undefined) {
+    if (old_string !== undefined || new_string !== undefined || replace_all !== undefined) {
+      throw toolError(AppErrorCode.InvalidArgument, 'edits 与单项替换参数不能混用')
+    }
+    return edits
+  }
+  if (old_string === undefined || new_string === undefined) {
+    throw toolError(AppErrorCode.InvalidArgument, '请提供 old_string 和 new_string，或 edits')
+  }
+  return [{ old_string, new_string, replace_all }]
+}
+
+function applyEdits(body: string, edits: z.infer<typeof replacement>[]) {
+  let total = 0
+  for (const [index, edit] of edits.entries()) {
+    const { old_string: before, new_string: after, replace_all: all } = edit
+    const first = body.indexOf(before)
+    if (first < 0 || (!all && body.indexOf(before, first + 1) >= 0)) {
+      const reason = first < 0 ? '未找到原文' : '原文不唯一，请补充上下文或使用 replace_all'
+      throw toolError(AppErrorCode.Conflict, '第 ' + (index + 1) + ' 项' + reason, {
+        reason: first < 0 ? 'report.edit_not_found' : 'report.edit_ambiguous', edit_index: index
+      })
+    }
+    let count = 1
+    if (all) {
+      let pos = first
+      while ((pos = body.indexOf(before, pos + before.length)) >= 0) count++
+    }
+    // Check growth before allocating the expanded text. Return literal Markdown, including $&.
+    if (Buffer.byteLength(body) + count * (Buffer.byteLength(after) - Buffer.byteLength(before)) > MAX_CONTENT_BYTES) {
+      throw toolError(AppErrorCode.InvalidArgument, '正文超过 512 KiB', {
+        reason: 'report.content_too_large', edit_index: index
+      })
+    }
+    body = body.replaceAll(before, () => after)
+    total += count
+  }
+  return { body, total }
+}
+
 const updateInput = z
   .object({
     project_id: projectIdSchema,
@@ -310,7 +372,27 @@ async function submitJob(
   })
 }
 
+function digestPeriod(input: z.infer<typeof digestInput>, service: WeeklyToolService) {
+  const { period_start, period_end } = input
+  if (period_start === undefined && period_end === undefined) return undefined
+  if (period_start === undefined || period_end === undefined) {
+    throw toolError(AppErrorCode.InvalidArgument, 'Provide both period dates')
+  }
+  return parsePeriod({ period_start, period_end }, service.currentPeriod().timeZone)
+}
+
 export const weeklyTools: readonly ToolDefinition[] = [
+  readTool({
+    name: 'report_context',
+    title: '周报写作材料',
+    description: '按起止日期（含首尾，省略两者使用默认周）读取项目、分节活动、受阻与计划、写作规范、模板和已有周报版本。不会调用模型或写入。用 report_create 携带 content_md 保存新草稿。',
+    inputSchema: contextInput.shape,
+    handler: (ctx, args) => runHandler(() => {
+      const input = contextInput.parse(stripIdempotencyKey(recordOf(args)))
+      const service = runtimeOf(ctx).service(projectIdOf(ctx, input))
+      return ok(service.writingContext(digestPeriod(input, service), input.max_events, input.skill_id))
+    }, ctx.traceId)
+  }),
   readTool({
     name: 'report_digest',
     title: 'Weekly activity digest',
@@ -319,9 +401,7 @@ export const weeklyTools: readonly ToolDefinition[] = [
     handler(ctx, args) {
       const input = digestInput.parse(stripIdempotencyKey(recordOf(args)))
       const service = runtimeOf(ctx).service(projectIdOf(ctx, input))
-      if ((input.period_start === undefined) !== (input.period_end === undefined)) throw toolError(AppErrorCode.InvalidArgument, 'Provide both period dates')
-      const period = input.period_start === undefined || input.period_end === undefined
-        ? undefined : parsePeriod({ period_start: input.period_start, period_end: input.period_end }, service.currentPeriod().timeZone)
+      const period = digestPeriod(input, service)
       return ok({ digest: service.digest(period, input.max_events) })
     }
   }),
@@ -415,12 +495,8 @@ export const weeklyTools: readonly ToolDefinition[] = [
   writeTool({
     name: 'report_create',
     title: '创建周报',
-    description: '创建一个空 draft 周报。内容可用 report_generate 生成或 report_update 写入。',
-    inputSchema: {
-      project_id: projectIdSchema,
-      period_start: z.string().length(10).describe('周期开始日期 YYYY-MM-DD'),
-      period_end: z.string().length(10).describe('周期结束日期 YYYY-MM-DD')
-    },
+    description: '创建周报草稿，可直接提交手写或外部生成的 Markdown。已有周报不会被覆盖。',
+    inputSchema: createInput.shape,
     handler: (ctx, args) =>
       runHandler(() => {
         const raw = recordOf(args)
@@ -429,8 +505,8 @@ export const weeklyTools: readonly ToolDefinition[] = [
         const projectId = projectIdOf(ctx, input)
         const service = runtimeOf(ctx).service(projectId)
         const period = parsePeriod(input, service.currentPeriod().timeZone)
-        const report = service.createReport({ period, actor: 'mcp' })
-        return ok({ report_id: report.reportId, status: report.status })
+        const report = service.createReport({ period, contentMd: input.content_md, actor: 'mcp' })
+        return ok({ report_id: report.reportId, status: report.status, updated_at: report.updatedAt, content_hash: report.contentHash })
       }, ctx.traceId)
   }),
 
@@ -527,9 +603,43 @@ export const weeklyTools: readonly ToolDefinition[] = [
   }),
 
   writeTool({
+    name: 'report_edit',
+    title: '局部修改周报草稿',
+    description: '修改已有草稿优先用此工具。传 old_string 和 new_string 或 edits 数组，按顺序精确替换。默认只匹配唯一原文，任一项失败则全部取消。返回替换次数及新版本。',
+    inputSchema: editInput.shape,
+    handler: (ctx, args) =>
+      runHandler(() => {
+        const raw = recordOf(args)
+        requireIdempotency(ctx, raw)
+        const input = editInput.parse(stripIdempotencyKey(raw))
+        const edits = replacements(input)
+        const service = runtimeOf(ctx).service(projectIdOf(ctx, input))
+        const current = service.getReport(input.report_id)
+        if (current.deletedAt !== null) throw toolError(AppErrorCode.EntityDeleted, '周报已删除')
+        if (current.status !== 'draft') {
+          throw toolError(AppErrorCode.Conflict, '已确认周报不可编辑', { reason: 'report.confirmed_read_only' })
+        }
+        if (current.updatedAt !== input.expected_updated_at) {
+          throw toolError(AppErrorCode.Conflict, '周报已更新，请重新读取', {
+            reason: 'report.content_conflict', updated_at: current.updatedAt
+          })
+        }
+        const { body, total } = applyEdits(current.contentMd, edits)
+        const saved = service.updateContent({
+          reportId: current.reportId, contentMd: body, actor: 'mcp',
+          expectedHash: current.contentHash, expectedUpdatedAt: input.expected_updated_at
+        })
+        return ok({
+          report_id: saved.reportId, status: saved.status, updated_at: saved.updatedAt,
+          content_hash: saved.contentHash, replacements: total
+        })
+      }, ctx.traceId)
+  }),
+
+  writeTool({
     name: 'report_update',
-    title: '编辑周报正文',
-    description: '替换周报 Markdown 正文（仅 draft 可改）。可带 expected_updated_at 做乐观并发。',
+    title: '全文替换周报草稿',
+    description: '仅在明确要求替换整篇草稿时使用。局部修改请用 report_edit。建议带 expected_updated_at 检查版本。',
     inputSchema: {
       project_id: projectIdSchema,
       report_id: reportIdSchema,

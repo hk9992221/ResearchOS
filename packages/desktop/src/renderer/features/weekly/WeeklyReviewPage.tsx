@@ -295,6 +295,7 @@ export default function WeeklyReviewPage({ projectId: routeProjectId }: RouteFea
       )}
 
       <GenerateDialog
+        key={projectId}
         open={generateOpen}
         projectId={projectId}
         onClose={() => setGenerateOpen(false)}
