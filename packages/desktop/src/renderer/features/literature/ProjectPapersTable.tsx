@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { Pin } from 'lucide-react'
 import type { ProjectPaper } from '@researchos/shared'
 
 import { Attachments } from '../paper/Attachments'
@@ -48,6 +49,7 @@ export interface ProjectPapersTableProps {
   readonly onUnlink: (paper: ProjectPaper) => void
   readonly archived: boolean
   readonly folderPaths: ReadonlyMap<string, string>
+  readonly onPin: (paper: ProjectPaper) => void
   readonly onFile: (paperId: string) => void
 }
 
@@ -94,6 +96,7 @@ export function ProjectPapersTable({
   onUnmerge,
   archived,
   folderPaths,
+  onPin,
   onFile,
   onUnlink
 }: ProjectPapersTableProps): JSX.Element {
@@ -232,6 +235,16 @@ export function ProjectPapersTable({
                 </td>
                 <td>
                   <div className={styles.actions}>
+                    <IconButton
+                      icon={Pin}
+                      size="sm"
+                      active={!!paper.pinned}
+                      aria-pressed={!!paper.pinned}
+                      label={t(paper.pinned ? 'pages.literature.unpin' : 'pages.literature.pin', { title })}
+                      tooltip={t(paper.pinned ? 'pages.literature.unpin_action' : 'pages.literature.pin_action')}
+                      disabled={archived || selectionDisabled}
+                      onClick={() => onPin(paper)}
+                    />
                     <IconButton
                       icon={iconFor('info')}
                       label={t('pages.literature.btn_open_paper')}

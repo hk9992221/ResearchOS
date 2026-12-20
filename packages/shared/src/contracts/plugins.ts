@@ -63,6 +63,10 @@ export interface PluginCommands {
     req: { pluginId: string; mode: PluginActivationMode; confirmBackground?: boolean }
     res: PluginInfo
   }
+  'plugins.readme': {
+    req: { pluginId: string }
+    res: { readme: string | null; repo: string | null; remote: boolean }
+  }
   'plugins.settings.get': { req: { pluginId: string }; res: PluginSettings }
   'plugins.settings.update': {
     req: { pluginId: string; changes: PluginSettingChange[] }

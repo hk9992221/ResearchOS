@@ -1,4 +1,7 @@
 {
+  "pages.pdf.skip_transcribed": "Skip transcribed files",
+  "pages.pdf.show_skipped": "Show {count} skipped files",
+  "pages.pdf.hide_skipped": "Hide {count} skipped files",
   "pages.pdf.miner_mode": "MinerU parsing mode",
   "pages.pdf.miner_lite": "Lite",
   "pages.pdf.miner_precision": "Precision",

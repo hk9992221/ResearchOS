@@ -1,4 +1,9 @@
 {
+  "pages.literature.pin": "Pin {title}",
+  "pages.literature.unpin": "Unpin {title}",
+  "pages.literature.pin_action": "Pin",
+  "pages.literature.unpin_action": "Unpin",
+  "pages.literature.pin_failed": "Could not change pinned papers",
   "pages.literature.filters": "Filters",
   "pages.literature.filter_author": "Author",
   "pages.literature.filter_tag": "Tag",

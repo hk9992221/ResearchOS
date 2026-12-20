@@ -202,6 +202,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "literature.papers.get",
     "literature.papers.link",
     "literature.papers.list",
+    "literature.papers.pin",
     "literature.papers.unlink",
     "literature.sync.apply",
     "literature.sync.check",
@@ -271,6 +272,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "notes.updateMeta",
     "plugins.activate",
     "plugins.activation.set",
+    "plugins.readme",
     "plugins.settings.get",
     "plugins.settings.update",
     "plugins.commands.list",
@@ -385,7 +387,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
 ];
 
 /// Number of channels in the shared contract at generation time.
-pub const COMMAND_CHANNEL_COUNT: usize = 373;
+pub const COMMAND_CHANNEL_COUNT: usize = 377;
 
 /// Stable application error codes, transcribed from `AppErrorCode` in
 /// packages/shared/src/errors.ts. Codes are matched, never messages.

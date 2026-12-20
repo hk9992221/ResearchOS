@@ -15,7 +15,8 @@ import styles from './Modal.module.css'
 
 export interface ModalProps {
   readonly open: boolean
-  readonly title: string
+  readonly title: ReactNode
+  readonly headerActions?: ReactNode
   readonly onClose: () => void
   readonly children?: ReactNode
   readonly footer?: ReactNode
@@ -45,6 +46,7 @@ const EXIT_MS = 180
 export function Modal({
   open,
   title,
+  headerActions,
   onClose,
   children,
   footer,
@@ -149,6 +151,7 @@ export function Modal({
           <h2 id={titleId} className={styles.title}>
             {title}
           </h2>
+          {headerActions}
           {escapeCloses && (
             <IconButton
               icon={X}

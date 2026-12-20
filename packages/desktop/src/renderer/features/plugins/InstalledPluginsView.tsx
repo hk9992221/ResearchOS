@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Settings } from 'lucide-react'
+import { BookOpen, Settings } from 'lucide-react'
 
 import type { PluginActivationMode, PluginInfo } from '@researchos/shared'
 
 import { Button, Mono, Table } from '../../design/components'
 import { useT } from '../../i18n'
+import { PluginDetailDialog } from './PluginDetailDialog'
 import { PluginSettingsDialog, PluginSwitch } from './PluginSettingsDialog'
 import styles from './PluginManagerPage.module.css'
 
@@ -25,6 +26,8 @@ export interface InstalledPluginsViewProps {
 export function InstalledPluginsView(props: InstalledPluginsViewProps): JSX.Element {
   const t = useT()
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [detailId, setDetailId] = useState<string | null>(null)
+  const detail = props.plugins.find(plugin => plugin.id === detailId)
   const selected = props.plugins.find(plugin => plugin.id === selectedId)
   const busy = props.busy !== null
   return (
@@ -58,15 +61,23 @@ export function InstalledPluginsView(props: InstalledPluginsViewProps): JSX.Elem
             </td>
             <td><Mono>{plugin.version}</Mono></td>
             <td>
-              <Button size="sm" icon={Settings} aria-haspopup="dialog"
-                aria-label={t('pages.plugins.settings_for', { name: plugin.name })}
-                disabled={busy} onClick={() => setSelectedId(plugin.id)}>
-                {t('pages.plugins.settings')}
-              </Button>
+              <div className={styles.rowActions}>
+                <Button size="sm" icon={Settings} aria-haspopup="dialog"
+                  aria-label={t('pages.plugins.settings_for', { name: plugin.name })}
+                  disabled={busy} onClick={() => setSelectedId(plugin.id)}>
+                  {t('pages.plugins.settings')}
+                </Button>
+                <Button size="sm" icon={BookOpen} aria-haspopup="dialog"
+                  aria-label={t('pages.plugins.details_for', { name: plugin.name })}
+                  onClick={() => setDetailId(plugin.id)}>
+                  {t('pages.plugins.details')}
+                </Button>
+              </div>
             </td>
           </tr>
         ))}
       </Table>
+      {detail && <PluginDetailDialog key={detail.id} installed={detail} onClose={() => setDetailId(null)} />}
       {selected && (
         <PluginSettingsDialog key={selected.id + ':' + selected.version}
           plugin={selected} actions={props} onClose={() => setSelectedId(null)} />

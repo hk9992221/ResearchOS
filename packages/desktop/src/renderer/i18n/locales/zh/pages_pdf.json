@@ -1,4 +1,7 @@
 {
+  "pages.pdf.skip_transcribed": "跳过已转写文件",
+  "pages.pdf.show_skipped": "已跳过 {count} 个已转写文件 · 展开",
+  "pages.pdf.hide_skipped": "已跳过 {count} 个已转写文件 · 收起",
   "pages.pdf.miner_mode": "MinerU 解析方式",
   "pages.pdf.miner_lite": "轻量解析",
   "pages.pdf.miner_precision": "精准解析",

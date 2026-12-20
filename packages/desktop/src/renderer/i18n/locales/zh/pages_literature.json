@@ -1,4 +1,9 @@
 {
+  "pages.literature.pin": "置顶《{title}》",
+  "pages.literature.unpin": "取消置顶《{title}》",
+  "pages.literature.pin_action": "置顶",
+  "pages.literature.unpin_action": "取消置顶",
+  "pages.literature.pin_failed": "更新置顶状态失败",
   "pages.literature.filters": "筛选",
   "pages.literature.filter_author": "作者",
   "pages.literature.filter_tag": "标签",

@@ -5,7 +5,7 @@
  */
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import {
@@ -163,6 +163,18 @@ export default function LiteraturePage({
   const filters = paperFilters(applied, scope)
   const params = { ...filters, limit: PAGE_SIZE, offset }
 
+  const pin = useMutation({
+    mutationFn: ({ project, paper }: { project: string; paper: ProjectPaper }) =>
+      literatureApi.pin(project, paper.id, !paper.pinned),
+    onSuccess: async ({ pinned }, { project }) => {
+      if (pinned && mountedProject.current === project) setOffset(0)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.literature.all(project) })
+    },
+    onError: cause => pushToast({
+      tone: 'error', title: t('pages.literature.pin_failed'), message: cause.message
+    })
+  })
+
   const papersQuery = useQuery({
     queryKey: queryKeys.literature.papers(resolvedProjectId ?? 'none', params),
     queryFn: () => literatureApi.papers({ projectId: resolvedProjectId as string, ...params }),
@@ -303,7 +315,7 @@ export default function LiteraturePage({
   }
 
   const allOnPage = !!papers.length && papers.every(row=>selected.has(row.id))
-  const locked = selecting || filtering || !papersQuery.isSuccess
+  const locked = pin.isPending || selecting || filtering || !papersQuery.isSuccess
   function togglePage(checked: boolean) {
     if (locked) return
     setSelected(current => {
@@ -482,6 +494,7 @@ export default function LiteraturePage({
                   archived={readOnly}
                   onEdit={canEdit ? (paper) => setDialog({ kind: 'edit', papers: [paper] }) : undefined}
                   onUnmerge={(paper) => setDialog({ kind: 'unmerge', paper })}
+                  onPin={paper => pin.mutate({ project: resolvedProjectId, paper })}
                   onFile={(id) => setFiling([id])}
                   selected={selected}
                   onToggle={(paper) =>

@@ -33,7 +33,7 @@ pub(super) struct Entry {
     description: String,
     #[serde(default)]
     tags: Vec<String>,
-    repo: String,
+    pub repo: String,
     pub latest_version: String,
     pub min_api_version: u32,
     pub download_url: String,

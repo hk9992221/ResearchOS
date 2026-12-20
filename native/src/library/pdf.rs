@@ -333,16 +333,20 @@ impl PdfObject {
     }
 
     fn name(&self, key: &str) -> Option<String> {
-        let at = self.dict.find(key)?;
-        let rest = self.dict[at + key.len()..].trim_start();
-        let value = rest.strip_prefix('/')?;
-        let end = value
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '+' && c != '.')
-            .unwrap_or(value.len());
-        if end == 0 {
-            return None;
+        use hayro_syntax::{
+            object::{dict::Dict, MaybeRef, Name},
+            reader::{Reader, ReaderExt},
+        };
+
+        // A page's inline resources can contain hundreds of /Type entries
+        // before its own /Type /Page. Only inspect the outer dictionary.
+        let mut reader = Reader::new(self.dict.as_bytes());
+        reader.skip_white_spaces_and_comments();
+        let dict = reader.read_without_context::<Dict>()?;
+        match dict.get_raw::<Name>(key.strip_prefix('/')?)? {
+            MaybeRef::NotRef(name) => Some(name.as_str().to_owned()),
+            MaybeRef::Ref(_) => None,
         }
-        Some(value[..end].to_owned())
     }
 
     /// `/Key 12 0 R` or `/Key [1 0 R 2 0 R]` – returns every reference.

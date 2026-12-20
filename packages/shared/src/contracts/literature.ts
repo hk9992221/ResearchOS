@@ -246,6 +246,7 @@ export interface BibTeXExport {
 }
 
 export interface ProjectPaper extends Paper {
+  pinned?: boolean
   tags?: PaperTag[]
   readingStatus?: ReadingStatus
   versions?: string[]
@@ -658,6 +659,10 @@ export interface LiteratureCommands {
   'literature.papers.list': { req: PaperListQuery; res: PaperPage }
   'literature.papers.get': { req: { projectId: string; paperId: string }; res: PaperView }
   'literature.papers.link': { req: { projectId: string; paperId: string }; res: PaperView }
+  'literature.papers.pin': {
+    req: { projectId: string; paperId: string; pinned: boolean }
+    res: { pinned: boolean }
+  }
   'literature.papers.unlink': {
     req: { projectId: string; paperId: string }
     res: { unlinked: boolean; detachedNoteIds: string[] }

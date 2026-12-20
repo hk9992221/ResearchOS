@@ -77,6 +77,24 @@ pub(super) fn dispatch(l: &Literature, ch: &str, m: &Args, actor: &str) -> Resul
         reject_unknown(m, &["projectId"], ch)?;
         return l.project_handle(p)?.with_app(|c| Ok(json!(list(c)?)));
     }
+    if ch == "literature.papers.pin" {
+        reject_unknown(m, &["projectId", "paperId", "pinned"], ch)?;
+        let paper = required_id(m, "paperId")?;
+        let pinned = arg(m, "pinned")?.as_bool().ok_or_else(|| invalid("expected a boolean", "pinned"))?;
+        return l.write(p, |c| {
+            linked(c, p, &paper)?;
+            let key = format!("literature.pin.{paper}");
+            if pinned {
+                c.execute(
+                    "INSERT OR IGNORE INTO project_settings(key,value,updated_at) VALUES(?,'true',?)",
+                    params![key, now_iso()],
+                ).map_err(db)?;
+            } else {
+                c.execute("DELETE FROM project_settings WHERE key=?", [key]).map_err(db)?;
+            }
+            Ok(json!({"pinned":pinned}))
+        });
+    }
     if ch == "literature.papers.link" || ch == "literature.papers.unlink" {
         reject_unknown(m, &["projectId", "paperId"], ch)?;
         let paper = &required_id(m, "paperId")?;
@@ -88,6 +106,7 @@ pub(super) fn dispatch(l: &Literature, ch: &str, m: &Args, actor: &str) -> Resul
         return l.write(p,|c|{
             let notes=rows(c,"SELECT id FROM notes WHERE kind='paper_note' AND paper_id=? AND deleted_at IS NULL",[paper],|r|r.get::<_,String>(0))?;
             let removed=c.execute("DELETE FROM project_papers WHERE project_id=? AND paper_id=?",params![p,paper]).map_err(db)?;
+            c.execute("DELETE FROM project_settings WHERE key=?", [format!("literature.pin.{paper}")]).map_err(db)?;
             Ok(json!({"unlinked":removed>0,"detachedNoteIds":notes}))
         });
     }

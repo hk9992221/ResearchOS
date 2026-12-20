@@ -11,6 +11,38 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use url::Url;
 
+const README_CAP: u64 = 512 * 1024;
+
+fn local_readme(dir: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    // Only a package-root document is eligible. Never resolve a renderer path.
+    for name in ["README.md", "README.markdown", "README.txt", "README", "readme.md", "Readme.md"] {
+        let path = dir.join(name);
+        if crate::storage::workspace::ensure_inside(dir, &path).is_err() {
+            continue;
+        }
+        let Ok(meta) = path.metadata() else { continue };
+        if !meta.is_file() || meta.len() > README_CAP {
+            continue;
+        }
+        let mut text = String::new();
+        if std::fs::File::open(path).ok()?.take(README_CAP + 1).read_to_string(&mut text).is_ok()
+            && text.len() <= README_CAP as usize && !text.trim().is_empty()
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn readme_url(repo: &str, explicit: &str) -> String {
+    if explicit.is_empty() {
+        format!("https://raw.githubusercontent.com/{repo}/HEAD/README.md")
+    } else {
+        explicit.to_owned()
+    }
+}
+
 const PACKAGE_CAP: u64 = 20 * 1024 * 1024;
 struct Candidate {
     version: Option<String>,
@@ -87,6 +119,36 @@ impl PluginHandler {
             .bytes
             .ok_or_else(|| unavailable("empty download"))
     }
+    fn fetch_readme(&self, url: &str, mirror: &str) -> Option<String> {
+        self.download(url, README_CAP, mirror)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .filter(|text| !text.trim().is_empty())
+    }
+
+    fn installed_readme(&self, ctx: &RequestContext, id: &str, mirror: &str) -> Result<Value, AppError> {
+        let row = self.store.get(self.workspace(ctx)?, id)?;
+        let dir = self.store.plugin_dir(id, &row)?;
+        let local = local_readme(&dir);
+        if local.is_some() || row.source_type == "local" {
+            return Ok(json!({"readme":local, "repo":null, "remote":false}));
+        }
+        let (repo, url) = match row.source_type.as_str() {
+            "registry" => {
+                let (_, entry) = self.locate(ctx, id, Some(&row.registry_id), mirror)?;
+                let url = readme_url(&entry.repo, &entry.readme_url);
+                (entry.repo, url)
+            }
+            "github" => {
+                let repo = as_repo(&row.source_url)?;
+                let url = readme_url(&repo, "");
+                (repo, url)
+            }
+            _ => return Err(invalid("unknown plugin source", "pluginId")),
+        };
+        Ok(json!({"readme":self.fetch_readme(&url, mirror), "repo":repo, "remote":true}))
+    }
+
     fn github(&self, repo: &str, tag: Option<&str>, mirror: &str) -> Result<Value, AppError> {
         let repo = repo_name(repo)?;
         let mut api = Url::parse(&format!("https://api.github.com/repos/{repo}/releases"))
@@ -391,6 +453,7 @@ impl PluginHandler {
         }
         let map = payload.object()?;
         let result = match channel {
+            "plugins.readme" => self.installed_readme(ctx, &required_string(map, "pluginId")?, mirror)?,
             "plugins.market.previewGithub" | "plugins.market.installFromGithub" => {
                 let preview = self.github(
                     &required_string(map, "repo")?,
@@ -440,15 +503,9 @@ impl PluginHandler {
                 let existing = rows.iter().find(|r| r.id == id);
                 if channel == "plugins.market.detail" {
                     let mut info = entry.summary(&reg, existing);
-                    let readme = if entry.readme_url.is_empty() {
-                        None
-                    } else {
-                        self.download(&entry.readme_url, 512 * 1024, mirror)
-                            .ok()
-                            .map(|b| String::from_utf8_lossy(&b).into_owned())
-                    };
-                    info["readme"] = json!(readme);
-                    info["readmeUrl"] = json!(entry.readme_url);
+                    let url = readme_url(&entry.repo, &entry.readme_url);
+                    info["readme"] = json!(self.fetch_readme(&url, mirror));
+                    info["readmeUrl"] = json!(url);
                     info["downloadUrl"] = json!(entry.download_url);
                     info["sha256"] = json!(entry.sha256);
                     info

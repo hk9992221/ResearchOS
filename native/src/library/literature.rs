@@ -369,6 +369,7 @@ impl<'a> Literature<'a> {
                         broken,
                     );
                     let object = view.as_object_mut().expect("paper view object");
+                    object.insert("pinned".into(), json!(link.pinned));
                     object.insert("tags".into(), Value::Array(tags));
                     object.insert("readingStatus".into(), json!(reading_status));
                     object.insert("versions".into(), json!(version_ids(conn, &link.paper_id)?));
@@ -967,6 +968,7 @@ pub struct PaperFilters {
 }
 
 struct LinkRow {
+    pinned: bool,
     paper_id: String,
     linked_at: String,
     reading_status: Option<String>,
@@ -1015,17 +1017,19 @@ fn link_rows(
         Some(_) => return Err(invalid("folderId must be a string or null", "folderId")),
     };
     let sql = format!(
-        "{folder_cte} SELECT p.paper_id, p.linked_at, l.reading_status, l.tags, l.metadata
+        "{folder_cte} SELECT p.paper_id, p.linked_at, l.reading_status, l.tags, l.metadata, pin.key IS NOT NULL
            FROM project_papers p
+           LEFT JOIN project_settings pin ON pin.key = 'literature.pin.' || p.paper_id
            LEFT JOIN paper_library l ON p.paper_id = l.paper_id AND p.project_id = l.project_id
           WHERE p.project_id = ?
             AND p.paper_id NOT IN (SELECT paper_id FROM paper_versions)
             {folder_filter}
-          ORDER BY p.linked_at DESC, p.paper_id"
+          ORDER BY pin.updated_at DESC, p.linked_at DESC, p.paper_id"
     );
     let mut statement = conn.prepare(&sql).map_err(internal)?;
     let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<LinkRow> {
         Ok(LinkRow {
+            pinned: row.get(5)?,
             paper_id: row.get(0)?,
             linked_at: row.get(1)?,
             reading_status: row.get(2)?,

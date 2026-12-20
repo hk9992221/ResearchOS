@@ -68,6 +68,7 @@ pub const CHANNELS: &[&str] = &[
     "plugins.rpc.call",
     "plugins.activate",
     "plugins.activation.set",
+    "plugins.readme",
     "plugins.settings.get",
     "plugins.settings.update",
     "plugins.commands.list",
@@ -886,7 +887,7 @@ impl DomainHandler for PluginHandler {
         let _exclusive;
         match channel {
             "plugins.rpc.call" | "plugins.prompt.respond" => {}
-            "plugins.activate" => _shared = self.lifecycle.read().map_err(|_| lock_error())?,
+            "plugins.activate" | "plugins.readme" => _shared = self.lifecycle.read().map_err(|_| lock_error())?,
             _ => _exclusive = self.lifecycle.write().map_err(|_| lock_error())?,
         }
         let workspace = self.workspace(ctx)?;
@@ -899,7 +900,8 @@ impl DomainHandler for PluginHandler {
                 self.schedule(ctx, false);
                 self.list(ctx)
             }
-            "plugins.market.install"
+            "plugins.readme"
+            | "plugins.market.install"
             | "plugins.market.previewGithub"
             | "plugins.market.installFromGithub"
             | "plugins.market.detail"

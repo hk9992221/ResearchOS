@@ -259,6 +259,7 @@ const validators = {
   }),
   'literature.papers.get': z.strictObject({ projectId, paperId: id }),
   'literature.papers.link': z.strictObject({ projectId, paperId: id }),
+  'literature.papers.pin': z.strictObject({ projectId, paperId: id, pinned: z.boolean() }),
   'literature.papers.unlink': z.strictObject({ projectId, paperId: id }),
 
   'literature.paperNote.get': z.strictObject({ projectId, paperId: id }),

@@ -50,6 +50,7 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
   const [translate, setTranslate] = useState(!!initialJob?.model || initialJob?.state === 'partial')
   const [glossary,setGlossary] = useState(initialJob?.glossary ?? '')
   const [reparse, setReparse] = useState(false)
+  const [showSkipped, setShowSkipped] = useState(false)
   const [excluded, setExcluded] = useState(new Set<string>())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -117,6 +118,8 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
     const selectable = action === 'reuse' || action === 'upload'
     return { row, action, selectable, selected: selectable && !excluded.has(row.revisionId!) }
   })
+  const skipped = entries.filter(({action,row}) => action === 'exists' && !row.submitted)
+  const visible = showSkipped || initialJob ? entries : entries.filter(({action,row}) => action !== 'exists' || row.submitted)
   const chosen = entries.filter(item => item.selected)
   const upload = chosen.filter(item => item.action === 'upload').length
   const needsToken = upload > 0 && mode === 'precision' && !config.data?.configured
@@ -169,6 +172,7 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
     setRows([])
     setChecking(true)
     setReparse(false)
+    setShowSkipped(false)
     setSubmitted(false)
     setError('')
     setRound(value => value+1)
@@ -190,15 +194,15 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
           <label><input type="checkbox" checked={translate} disabled={busy}
             onChange={e => setTranslate(e.target.checked)} /> {t('pages.pdf.translate')}</label>
           {rows.some(row => row.documentId) && <label>
-            <input type="checkbox" checked={reparse} disabled={busy}
-              onChange={e => setReparse(e.target.checked)} /> {t('pages.pdf.reparse')}
+            <input type="checkbox" checked={!reparse} disabled={busy}
+              onChange={e => setReparse(!e.target.checked)} /> {t('pages.pdf.skip_transcribed')}
           </label>}
         </div>
       </>}
       {!submitted && !checking && entries.length > 0 && <div className={styles.line}>
-        <strong>{t('pages.pdf.miner_chosen',{count:chosen.length,total:entries.length})}</strong>
+        <strong>{t('pages.pdf.miner_chosen',{count:chosen.length,total:entries.filter(item => item.selectable).length})}</strong>
         <Button variant="ghost" size="sm" disabled={busy || !entries.some(e=>e.selectable)}
-          onClick={()=>setExcluded(new Set(entries.flatMap(e=> !e.selectable && e.row.revisionId ? [e.row.revisionId] : [])))}>
+          onClick={()=>setExcluded(new Set())}>
           {t('pages.pdf.miner_choose_all')}
         </Button>
         <Button variant="ghost" size="sm" disabled={busy || !chosen.length}
@@ -213,8 +217,13 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
         {failed > 0 && <span>{t('pages.pdf.miner_attention',{count:failed})}</span>}
       </div>}
       {submitted && active > 0 && <span className={styles.size}>{t('pages.pdf.miner_background')}</span>}
-      {rows.length > 0 && <div className={styles.fileList}>
-        {entries.map(({row,action,selectable,selected}) => {
+      {!initialJob && skipped.length > 0 && <div className={styles.line}>
+        <Button size="sm" variant="ghost" aria-expanded={showSkipped} onClick={() => setShowSkipped(!showSkipped)}>
+          {t(showSkipped ? 'pages.pdf.hide_skipped' : 'pages.pdf.show_skipped', { count: skipped.length })}
+        </Button>
+      </div>}
+      {visible.length > 0 && <div className={styles.fileList}>
+        {visible.map(({row,action,selectable,selected}) => {
           const id = row.revisionId
           const job = row.job
           const showJob = running(job) || row.submitted

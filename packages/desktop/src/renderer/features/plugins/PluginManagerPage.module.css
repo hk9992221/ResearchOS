@@ -26,13 +26,6 @@
   max-width: 65vw;
 }
 
-.marketToolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
 .searchField {
   flex: 1 1 240px;
   min-width: 160px;
@@ -46,110 +39,9 @@
   flex: 0 0 180px;
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.chip {
-  height: var(--control-height-sm);
-  padding: 0 var(--space-3);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--text-caption-size);
-  cursor: pointer;
-  transition:
-    border-color var(--motion-hover) var(--motion-ease),
-    background-color var(--motion-hover) var(--motion-ease),
-    color var(--motion-hover) var(--motion-ease);
-}
-
-.chip:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.chip[aria-pressed='true'] {
-  border-color: var(--accent-border);
-  background: var(--accent-subtle);
-  color: var(--accent-default);
-}
-
-.marketCard {
-  cursor: pointer;
-}
-
-.cardHead {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.cardName {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-card-title-size);
-  font-weight: var(--text-card-title-weight);
-  text-align: left;
-  cursor: pointer;
-  transition: color var(--motion-hover) var(--motion-ease);
-}
-
-.cardName:hover {
-  color: var(--accent-default);
-}
-
-.author {
-  margin: var(--space-1) 0 0;
-  color: var(--text-muted);
-  font-size: var(--text-caption-size);
-}
-
-.description {
-  display: -webkit-box;
-  margin: var(--space-2) 0;
-  overflow: hidden;
-  color: var(--text-secondary);
-  line-height: var(--line-height-body);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-secondary);
-  font-size: var(--text-caption-size);
-}
-
 .mono {
   font-family: var(--font-mono);
   font-size: var(--text-caption-size);
-}
-
-.scopes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
 }
 
 .muted {
@@ -163,7 +55,7 @@
 
 .installed table {
   table-layout: fixed;
-  min-width: 32rem;
+  min-width: 38rem;
 }
 
 .installed th:nth-child(2) {
@@ -175,7 +67,14 @@
 }
 
 .installed th:last-child {
-  width: 8rem;
+  width: 13rem;
+}
+
+.rowActions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  white-space: nowrap;
 }
 
 .installed td {
@@ -290,87 +189,6 @@
 .tableCard {
   overflow: hidden;
   border-radius: var(--radius-lg);
-}
-
-/* ------------------------------------------------------------- drawer */
-
-.drawerScrim {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
-  display: flex;
-  justify-content: flex-end;
-  background: var(--scrim);
-  animation: fade-in var(--motion-transition) var(--motion-ease);
-}
-
-.drawer {
-  display: flex;
-  flex-direction: column;
-  width: min(560px, 100%);
-  height: 100%;
-  border-left: var(--border-width) solid var(--border-default);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-overlay);
-  animation: slide-in-right var(--motion-enter) var(--motion-ease-out);
-}
-
-.drawerHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--panel-padding);
-  border-bottom: var(--border-width) solid var(--border-subtle);
-}
-
-.drawerTitle {
-  margin: 0;
-  font-size: var(--text-card-title-size);
-  font-weight: var(--text-card-title-weight);
-  color: var(--text-primary);
-}
-
-.drawerBody {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-4);
-  overflow: auto;
-  padding: var(--panel-padding);
-}
-
-.readme {
-  color: var(--text-primary);
-  font-size: var(--text-body-size);
-}
-
-.drawerSection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.sectionTitle {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--text-body-size);
-  font-weight: 600;
-}
-
-.drawerFooter {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--component-gap);
-  padding: var(--space-3) var(--panel-padding);
-  border-top: var(--border-width) solid var(--border-subtle);
-}
-
-.domainList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  color: var(--text-secondary);
 }
 
 /* ------------------------------------------------------------ dialogs */

@@ -148,6 +148,9 @@ export const literatureApi = {
   importReport: (jobId: string): Promise<ImportReport> =>
     ipc.invoke('literature.import.report', { jobId }),
 
+  pin: (projectId: string, paperId: string, pinned: boolean) =>
+    ipc.invoke('literature.papers.pin', { projectId, paperId, pinned }),
+
   papers: (query: PaperListQuery): Promise<PaperPage> =>
     ipc.invoke('literature.papers.list', query),
 

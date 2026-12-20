@@ -128,6 +128,7 @@ pub const CHANNELS: &[&str] = &[
     "literature.folders.delete",
     "literature.papers.link",
     "literature.papers.unlink",
+    "literature.papers.pin",
     "literature.papers.list",
     "literature.papers.get",
     "literature.annotations.list",

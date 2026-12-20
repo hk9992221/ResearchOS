@@ -160,6 +160,7 @@ export const pluginValidators = {
     mode: z.enum(['developer', 'onDemand', 'workspace']),
     confirmBackground: z.boolean().optional()
   }).strict()),
+  'plugins.readme': validatorOf(pluginIdSchema),
   'plugins.settings.get': validatorOf(pluginIdSchema),
   'plugins.settings.update': validatorOf(z.object({
     pluginId,

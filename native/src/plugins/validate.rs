@@ -7,7 +7,7 @@ pub(super) fn request(channel: &str, payload: &Payload) -> Result<(), AppError> 
         | "plugins.registries.list"
         | "plugins.market.settings.get" => return Ok(()),
         "plugins.market.checkUpdates" if payload.is_absent() || payload.is_null() => return Ok(()),
-        "plugins.market.checkUpdates" | "plugins.settings.get" => &["pluginId"],
+        "plugins.market.checkUpdates" | "plugins.readme" | "plugins.settings.get" => &["pluginId"],
         "plugins.settings.update" => &["pluginId", "changes"],
         "plugins.activate" => &["pluginId", "kind", "id"],
         "plugins.activation.set" => &["pluginId", "mode", "confirmBackground"],
