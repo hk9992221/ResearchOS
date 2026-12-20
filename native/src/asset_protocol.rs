@@ -131,6 +131,33 @@ fn serve(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let (Some(root), Some(workspace)) = (session.root(), session.current()) else {
         return problem(StatusCode::NOT_FOUND, "no workspace is open");
     };
+    let relative = if let Some(key) = relative.strip_prefix("reader/") {
+        let Some((project, tail)) = key.split_once('/') else {
+            return problem(StatusCode::FORBIDDEN, "invalid reader path");
+        };
+        let Some((paper, revision)) = tail.strip_suffix(".pdf").and_then(|s| s.split_once('/'))
+        else {
+            return problem(StatusCode::FORBIDDEN, "invalid reader path");
+        };
+        let library = crate::library::literature::Literature {
+            session,
+            workspace: &workspace,
+        };
+        match library.revision_path(project, paper, revision) {
+            Ok(relative) => relative,
+            Err(_) => {
+                return problem(
+                    StatusCode::FORBIDDEN,
+                    "PDF is not available in this project",
+                )
+            }
+        }
+    } else {
+        relative
+    };
+    if session.current().as_ref() != Some(&workspace) || session.root().as_ref() != Some(&root) {
+        return problem(StatusCode::FORBIDDEN, "workspace changed");
+    }
     let Ok(window) = VerifiedWindow::verify(MAIN_WINDOW_LABEL, &WindowPolicy::default()) else {
         return problem(StatusCode::FORBIDDEN, "window identity rejected");
     };
@@ -247,6 +274,15 @@ fn relative_path(uri: &Uri) -> Option<String> {
         }
         segments.push(decoded);
     }
+    if segments.windows(2).any(|parts| {
+        let parent = parts[0].trim_end_matches(['.', ' ']);
+        (parent.eq_ignore_ascii_case("attachments") || parent.eq_ignore_ascii_case("library"))
+            && parts[1]
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case("papers")
+    }) {
+        return None;
+    }
     Some(segments.join("/"))
 }
 
@@ -341,13 +377,13 @@ mod tests {
     fn accepts_both_windows_and_native_spellings() {
         assert_eq!(
             relative_path(&uri(
-                "http://ros-asset.localhost/workspace/library/papers/a/source.pdf"
+                "http://ros-asset.localhost/workspace/reader/project/a/a.pdf"
             )),
-            Some("library/papers/a/source.pdf".to_owned())
+            Some("reader/project/a/a.pdf".to_owned())
         );
         assert_eq!(
-            relative_path(&uri("ros-asset://workspace/library/papers/a/source.pdf")),
-            Some("library/papers/a/source.pdf".to_owned())
+            relative_path(&uri("ros-asset://workspace/reader/project/a/a.pdf")),
+            Some("reader/project/a/a.pdf".to_owned())
         );
     }
 
@@ -377,6 +413,17 @@ mod tests {
             relative_path(&uri("http://ros-asset.localhost/workspace/")),
             None
         );
+    }
+
+    #[test]
+    fn denies_direct_managed_paths() {
+        for path in [
+            "ros-asset://workspace/projects/a/attachments/papers/abc.pdf",
+            "ros-asset://workspace/library/papers/a/source.pdf",
+            "http://ros-asset.localhost/workspace/projects/a/Attachments/%70apers/abc.pdf",
+        ] {
+            assert_eq!(relative_path(&uri(path)), None);
+        }
     }
 
     #[test]

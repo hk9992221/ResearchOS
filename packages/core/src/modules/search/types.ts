@@ -44,6 +44,10 @@ export function isEntityType(value: string): value is EntityType {
 }
 
 export interface Locator {
+  revisionId?: string
+  documentId?: string
+  translationId?: string
+  blockId?: string
   pageNo?: number
   blockNo?: number
   charStart?: number

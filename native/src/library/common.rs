@@ -152,6 +152,8 @@ impl Literature<'_> {
         self.require_paper(paper)?;
         self.write(project,|c|{
             let inserted=c.execute("INSERT INTO project_papers(project_id,paper_id,linked_at,linked_by) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",params![project,paper,now_iso(),actor]).map_err(db)?>0;
+            // A new link imports metadata only. Only a deliberate file selection may populate it.
+            if inserted {c.execute("INSERT OR IGNORE INTO paper_sources(paper_id) VALUES(?)",[paper]).map_err(db)?;}
             let mut filed=false;
             for folder in folders {
                 super::folders::require(c,folder)?;

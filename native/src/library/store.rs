@@ -63,6 +63,22 @@ impl Partition {
         }
     }
 
+    /// Hide superseded revisions, unlinked papers and all global body snippets.
+    pub fn visible_docs(self) -> &'static str {
+        match self {
+            Self::Global=>" AND d.source<>'paper_fulltext'",
+            Self::Project=>" AND (d.entity_type<>'paper' OR EXISTS (
+                SELECT 1 FROM project_papers p
+                LEFT JOIN paper_sources s ON s.paper_id=p.paper_id
+                LEFT JOIN paper_attachments a ON a.paper_id=s.paper_id
+                    AND a.kind IN ('pdf','document','translation') AND a.removed_at IS NULL
+                LEFT JOIN paper_attachment_revisions r ON r.attachment_id=a.id AND r.id=a.current_revision
+                WHERE p.project_id=d.project_id AND p.paper_id=d.entity_id AND
+                  ((s.paper_id IS NULL AND d.doc_id='paper:'||p.paper_id||':fulltext') OR
+                      d.doc_id='paper:'||p.paper_id||':fulltext:'||r.id)))"
+        }
+    }
+
     pub fn has_project(self) -> bool {
         self == Partition::Project
     }
@@ -308,8 +324,17 @@ pub fn stale_doc_ids(
     if sources.is_empty() {
         return Ok(Vec::new());
     }
+    // An incremental pass skips unchanged PDFs. Keep their live revisions.
+    let keep = if partition.has_project() {
+        format!(
+            " AND NOT (d.source='paper_fulltext'{})",
+            partition.visible_docs()
+        )
+    } else {
+        String::new()
+    };
     let sql = format!(
-        "SELECT doc_id FROM {} WHERE source IN ({}) AND index_status <> 'deleted'",
+        "SELECT d.doc_id FROM {} d WHERE d.source IN ({}) AND d.index_status <> 'deleted'{keep}",
         partition.docs_table(),
         placeholders(sources.len())
     );
@@ -381,8 +406,14 @@ pub fn query_chunks(
         sql.push_str(" AND d.project_id = ?");
         args.push(Value::String(project_id.to_owned()));
     }
+    sql.push_str(partition.visible_docs());
     if let Some(ids) = doc_ids.filter(|ids| !ids.is_empty()) {
-        sql.push_str(&format!(" AND d.doc_id IN ({})", placeholders(ids.len())));
+        let key = if partition.has_project() {
+            "(CASE WHEN d.source='paper_fulltext' THEN 'paper:'||d.entity_id||':fulltext' ELSE d.doc_id END)"
+        } else {
+            "d.doc_id"
+        };
+        sql.push_str(&format!(" AND {key} IN ({})", placeholders(ids.len())));
         for id in ids {
             args.push(Value::String(id.clone()));
         }
@@ -425,8 +456,14 @@ fn query_like(
         sql.push_str(" AND d.project_id = ?");
         args.push(Value::String(project_id.to_owned()));
     }
+    sql.push_str(partition.visible_docs());
     if let Some(ids) = doc_ids.filter(|ids| !ids.is_empty()) {
-        sql.push_str(&format!(" AND d.doc_id IN ({})", placeholders(ids.len())));
+        let key = if partition.has_project() {
+            "(CASE WHEN d.source='paper_fulltext' THEN 'paper:'||d.entity_id||':fulltext' ELSE d.doc_id END)"
+        } else {
+            "d.doc_id"
+        };
+        sql.push_str(&format!(" AND {key} IN ({})", placeholders(ids.len())));
         for id in ids {
             args.push(Value::String(id.clone()));
         }
@@ -781,14 +818,16 @@ pub fn index_status(
     partition: Partition,
     scope_kind: &str,
     scope_id: &str,
+    running: &[String],
 ) -> Result<Value, StorageError> {
     let docs_table = partition.docs_table();
     let chunks_table = partition.chunks_table();
     let project_condition = if partition.has_project() {
-        " AND project_id = ?"
+        " AND d.project_id = ?"
     } else {
         ""
     };
+    let project_condition = format!("{project_condition}{}", partition.visible_docs());
     let scope_arg = if partition.has_project() {
         scope_id
     } else {
@@ -805,7 +844,7 @@ pub fn index_status(
     };
     let docs = count(
         &format!(
-            "SELECT count(*) FROM {docs_table} WHERE index_status <> 'deleted'{project_condition}"
+            "SELECT count(*) FROM {docs_table} d WHERE index_status <> 'deleted'{project_condition}"
         ),
         scope_args,
     )?;
@@ -822,19 +861,19 @@ pub fn index_status(
     )?;
     let failed = count(
         &format!(
-            "SELECT count(*) FROM {docs_table} WHERE index_status = 'failed'{project_condition}"
+            "SELECT count(*) FROM {docs_table} d WHERE index_status = 'failed'{project_condition}"
         ),
         scope_args,
     )?;
     let stale_docs = count(
         &format!(
-            "SELECT count(*) FROM {docs_table} WHERE index_status IN ('stale','index_stale'){project_condition}"
+            "SELECT count(*) FROM {docs_table} d WHERE index_status IN ('stale','index_stale'){project_condition}"
         ),
         scope_args,
     )?;
     let last_indexed: Option<String> = conn
         .query_row(
-            &format!("SELECT max(indexed_at) FROM {docs_table} WHERE 1=1{project_condition}"),
+            &format!("SELECT max(indexed_at) FROM {docs_table} d WHERE 1=1{project_condition}"),
             scope_args,
             |row| row.get(0),
         )
@@ -844,7 +883,7 @@ pub fn index_status(
     let last_error: Option<String> = conn
         .query_row(
             &format!(
-                "SELECT error FROM {docs_table} WHERE error IS NOT NULL AND error <> ''{project_condition}
+                "SELECT error FROM {docs_table} d WHERE error IS NOT NULL AND error <> ''{project_condition}
                   ORDER BY updated_at DESC LIMIT 1"
             ),
             scope_args,
@@ -855,6 +894,19 @@ pub fn index_status(
         .flatten();
     let active = active_job(conn, partition)?;
     let jobs = recent_jobs(conn, partition, 10)?;
+    // The SQL row finishes before the shared job tracker publishes its terminal
+    // snapshot. Keep the scope busy until the corresponding worker releases it.
+    let active = active.or_else(|| {
+        let mut job = jobs
+            .iter()
+            .find(|job| {
+                matches!(job.state.as_str(), "done" | "failed") && running.contains(&job.job_id)
+            })?
+            .clone();
+        job.state = "running".into();
+        job.finished_at = None;
+        Some(job)
+    });
     let indexing = active.is_some();
     let progress = match &active {
         Some(job) if job.total > 0 => (job.processed as f64) / (job.total as f64),

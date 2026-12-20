@@ -35,6 +35,12 @@ export class Paths {
     return `projects/${projectId}/attachments/${noteId}`
   }
 
+  paperObject(projectId: string, hash: string, kind: string): string {
+    if (!/^[a-f0-9]{64}$/u.test(hash)) throw appError(AppErrorCode.InvalidArgument, 'Invalid attachment hash')
+    const ext = kind === 'pdf' ? 'pdf' : kind === 'file' ? 'bin' : 'json'
+    return this.projectDir(projectId) + '/attachments/papers/' + hash + '.' + ext
+  }
+
   projectDir(projectId: string): string {
     return `projects/${projectId}`
   }

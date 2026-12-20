@@ -9,6 +9,7 @@ import { appError, AppErrorCode } from '../../../errors'
 import { isValidId } from '../../../ids'
 import type { LiteratureContext } from '../context'
 import { paperMetadataOf, type PaperRow } from '../types'
+import { projectSource } from './attachments'
 import { hashFile } from './files'
 
 export type ProjectPaperQuery = PaperListQuery
@@ -59,7 +60,7 @@ export function getPaperRow(ctx: LiteratureContext, paperId: string): PaperRow {
 
 /** A correction in one project must never change another project's Zotero copy. */
 export function projectRow(ctx: LiteratureContext, projectId: string, paperId: string): PaperRow {
-  const row = getPaperRow(ctx, paperId)
+  const row = projectSource(ctx.project(projectId).db, ctx.workspace.paths, projectId, getPaperRow(ctx, paperId))
   const saved = ctx.project(projectId).db.prepare(
     'SELECT metadata FROM paper_library WHERE project_id = ? AND paper_id = ?'
   ).pluck().get(projectId, paperId)
@@ -116,7 +117,7 @@ export function paperView(
   options: { projectId?: string; linkedAt?: string | null; noteId?: string | null; broken?: boolean } = {}
 ): PaperView {
   const meta = paperMetadataOf(row)
-  const broken = options.broken ?? ctx.files.missing(row.id)
+  const broken = options.broken ?? ctx.files.missing(row.id, row.filePath)
   return {
     id: row.id,
     zoteroLibraryId: row.zoteroLibraryId,
@@ -132,6 +133,8 @@ export function paperView(
         return {}
       }
     })(),
+    ...(row.revisionId ? { revisionId: row.revisionId } : {}),
+    ...(row.originalRevision !== undefined ? { originalRevision: row.originalRevision } : {}),
     filePath: row.filePath,
     fileHash: row.fileHash,
     fileSize: row.fileSize,
@@ -188,7 +191,7 @@ export function* matchingPapers(ctx: LiteratureContext, query: ProjectPaperQuery
     if (query.hasNote !== undefined && (noteId !== null) !== query.hasNote) continue
     const data = lookup.get(link.paper_id) as Record<string, unknown> | undefined
     if (!data) continue
-    const row = paperRow(data)
+    const row = projectSource(ctx.project(query.projectId).db, ctx.workspace.paths, query.projectId, paperRow(data))
     if (link.metadata) row.metadata = link.metadata
     if (term !== '' && !row.metadata.toLowerCase().includes(term)) continue
     if (author || query.year !== undefined) {
@@ -197,7 +200,7 @@ export function* matchingPapers(ctx: LiteratureContext, query: ProjectPaperQuery
       if (query.year !== undefined && meta.year !== query.year) continue
     }
     if (query.sourceState !== undefined && row.sourceState !== query.sourceState) continue
-    const broken = query.fileState === undefined ? undefined : ctx.files.missing(row.id)
+    const broken = query.fileState === undefined ? undefined : ctx.files.missing(row.id, row.filePath)
     if (query.fileState !== undefined && (broken ? 'missing' : row.fileState) !== query.fileState) continue
     yield { row, noteId, linkedAt: link.linked_at, broken, tags, readingStatus }
   }
@@ -248,7 +251,10 @@ export function getPaper(
       .workspace.project(projectId)
       .db.prepare(`SELECT linked_at FROM project_papers WHERE project_id = ? AND paper_id = ?`)
       .get(projectId, paperId) as { linked_at: string } | undefined
-    linkedAt = link?.linked_at ?? null
+    if (!link) return paperView(ctx, { ...getPaperRow(ctx,paperId), filePath:null, fileHash:null, fileSize:null }, {
+      projectId,linkedAt:null,noteId:null,broken:true
+    })
+    linkedAt = link.linked_at
     noteId = noteIdsByPaper(ctx, projectId, [paperId]).get(paperId) ?? null
   }
   return paperView(ctx, row, {
@@ -268,17 +274,19 @@ export function linkPaper(
   const row = getPaperRow(ctx, paperId)
   const handle = ctx.workspace.project(projectId)
   ctx.inTx(handle, () => {
-    handle.db
+    const inserted = handle.db
       .prepare(
         `INSERT INTO project_papers(project_id, paper_id, linked_at, linked_by)
          VALUES (?, ?, ?, ?) ON CONFLICT(project_id, paper_id) DO NOTHING`
       )
       .run(projectId, paperId, ctx.now(), actor === 'mcp' ? 'mcp' : 'user')
+    // A new metadata-only link is not consent to import another project's PDF.
+    if (inserted.changes && row.filePath) handle.db.prepare('INSERT OR IGNORE INTO paper_sources(paper_id) VALUES(?)').run(paperId)
   })
   const link = handle.db
     .prepare(`SELECT linked_at FROM project_papers WHERE project_id = ? AND paper_id = ?`)
     .get(projectId, paperId) as { linked_at: string } | undefined
-  return paperView(ctx, row, {
+  return paperView(ctx, projectRow(ctx, projectId, paperId), {
     projectId,
     linkedAt: link?.linked_at ?? null,
     noteId: noteIdsByPaper(ctx, projectId, [paperId]).get(paperId) ?? null
@@ -302,13 +310,17 @@ export function unlinkPaper(
   return { unlinked: removed > 0, detachedNoteIds: noteIds }
 }
 
-export function reconcilePaper(ctx: LiteratureContext, paperId: string) {
-  const row = getPaperRow(ctx, paperId)
+export function reconcilePaper(ctx: LiteratureContext, paperId: string, projectId?: string) {
+  const projects = listPaperProjects(ctx, paperId)
+  if (!projectId && projects.length > 1) throw appError(AppErrorCode.InvalidArgument, '文献已关联多个项目，请指定 project_id')
+  if (projectId && !projects.some(p => p.projectId === projectId)) throw appError(AppErrorCode.NotFound, '文献未关联到该项目')
+  const project = projectId ?? projects[0]?.projectId
+  const row = project ? projectRow(ctx, project, paperId) : getPaperRow(ctx, paperId)
   let fileExists = false
   let actualHash: string | null = null
   let hashMatches = false
   try {
-    const target = ctx.files.stat(paperId)
+    const target = ctx.files.stat(paperId, row.filePath)
     fileExists = true
     actualHash = hashFile(target.absolutePath)
     hashMatches = row.fileHash !== null && actualHash === row.fileHash

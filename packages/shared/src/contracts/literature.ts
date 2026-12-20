@@ -120,6 +120,24 @@ export interface ImportReport {
 
 /* ------------------------------------------------------------- papers */
 
+export interface PaperAttachment {
+  id: string
+  paperId: string
+  name: string
+  kind: 'pdf' | 'file' | 'document' | 'translation'
+  revisionId: string
+  parentRevision: string | null
+  hash: string
+  size: number
+  path: string
+  createdAt: string
+  primary: boolean
+  original: boolean
+  current: boolean
+  removed: boolean
+  missing: boolean
+}
+
 export interface PaperFolder {
   id: string
   parentId: string | null
@@ -395,6 +413,8 @@ export interface MatrixEntry {
   quote: string
   locator: string
   annotationId?: string
+  anchorId?: string
+  revisionId?: string
 }
 
 export interface MatrixCell extends MatrixEntry {
@@ -409,6 +429,7 @@ export interface MatrixRow {
   authors: string
   year: number | null
   hasPdf: boolean
+  revisionId?: string
   cells: MatrixCell[]
 }
 
@@ -429,11 +450,87 @@ export interface ReviewComparisonPage {
   limit: number
 }
 
+export type ReadingMode = 'pdf' | 'original' | 'zh' | 'parallel'
+export interface ReadingRequest extends PaperScope {
+  revisionId: string
+  documentId?: string
+  translate: boolean
+  confirmed: boolean
+  reparse?: boolean
+  refreshTranslation?: boolean
+  glossary?: string
+  model?: string
+}
+export interface ReadingJob {
+  id: string
+  state: 'queued' | 'parsing' | 'translating' | 'partial' | 'done' | 'cancelled' | 'failed'
+  percent: number
+  documentId?: string
+  translationId?: string
+  error?: string
+  model?: string
+  failed?: number
+  glossary?: string
+}
+export interface ReadingBlock {
+  id: string
+  kind: 'heading' | 'text' | 'figure' | 'table' | 'formula' | 'reference'
+  text: string
+  level?: number
+  image?: string
+  regions: { pageNo: number; rect?: Rect; rotation?: number }[]
+}
+export interface ReadingDocument {
+  version: 1
+  sourceRevision: string
+  parser: string
+  blocks: ReadingBlock[]
+}
+export interface ReadingTranslation {
+  version: 1
+  documentId: string
+  model: string
+  language: 'zh-CN'
+  glossary?: string
+  entries: { blockId: string; sourceHash: string; text: string; status: 'done' | 'failed' }[]
+}
+export interface ReadingLocation {
+  documentId: string
+  translationId?: string
+  blockId: string
+  endBlockId?: string
+  language: 'source' | 'zh-CN'
+  charStart: number
+  charEnd: number
+  pageNo?: number
+}
+export interface ReadingAnchor {
+  id: string
+  locator: ReadingLocation
+  quote: string
+  createdAt: string
+}
+export interface ReadingView { document: ReadingDocument; translation?: ReadingTranslation }
+export interface PaperScope { projectId: string; paperId: string }
 export interface LiteratureCommands {
   'literature.overview.comparison': {
     req: ReviewScope & { projectId: string; offset: number; limit: number }
     res: ReviewComparisonPage
   }
+  'literature.attachments.list': { req: PaperScope & { history?: boolean }; res: PaperAttachment[] }
+  'literature.attachments.add': { req: PaperScope & { replace?: string }; res: PaperAttachment | null }
+  'literature.attachments.update': {
+    req: PaperScope & { id: string; action: 'primary' | 'remove' | 'rename'; name?: string }
+    res: { updated: boolean }
+  }
+  'literature.attachments.export': { req: PaperScope & { revisionId: string }; res: { exported: boolean } }
+  'literature.reading.load': { req: PaperScope & { documentId: string; translationId?: string }; res: ReadingView }
+  'literature.reading.anchors': { req: PaperScope; res: ReadingAnchor[] }
+  'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string }; res: ReadingAnchor }
+  'literature.reading.configure': { req: { token?: string | null }; res: { configured: boolean; model: string } }
+  'literature.reading.start': { req: ReadingRequest; res: ReadingJob }
+  'literature.reading.status': { req: PaperScope & { revisionId:string }; res: ReadingJob | null }
+  'literature.reading.cancel': { req: PaperScope & { revisionId:string }; res: ReadingJob | null }
   'literature.matrix.get': {
     req: { projectId: string; paperIds?: string[]; filters?: PaperFilters }
     res: LiteratureMatrix

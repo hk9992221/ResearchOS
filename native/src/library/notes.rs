@@ -46,8 +46,8 @@ fn annotation(l: &Literature, p: &str, ch: &str, m: &Args, ctx: &RequestContext)
     l.write(p,|c|{
         let read=||c.query_row("SELECT id,paper_id,project_id,note_id,evidence_id,page_no,rects,quote,color,locator,created_at,updated_at FROM paper_annotations WHERE id=? AND project_id=?",params![id,p],annotation_row).optional().map_err(db)?.ok_or_else(||absent("批注不存在"));
         let current=read()?;
+        linked(c,p,text(&current,"paperId"))?;
         if let Some((paper,stamp))=&selection{
-            linked(c,p,paper)?;
             if current["paperId"]!=*paper{return Err(absent("该文献没有此批注"))}
             if current["updatedAt"]!=*stamp{return Err(conflict("批注已更新"))}
         }

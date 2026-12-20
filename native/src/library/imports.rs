@@ -213,32 +213,44 @@ fn save(l: &Literature, p: &str, folders: &[String], actor: &str, src: Source) -
     let id = old
         .map(|row| text(row, "id").to_string())
         .unwrap_or_else(new_id);
-    let local = library == "local";
     let fresh = old.is_none();
-    let copy = fresh || local && old.is_some_and(|row| transfer::local(l, row).is_err());
-    if copy {
-        let file = file.ok_or_else(|| external("无法解析 PDF 附件"))?;
-        transfer::store_copy(
-            l,
-            &id,
-            file,
-            local.then_some(key),
-            None,
-            |c, relative, hash, size| {
-                let now = now_iso();
-                if fresh {
-                    c.execute("INSERT INTO papers(id,zotero_library_id,zotero_key,attachment_key,metadata,file_path,file_hash,file_size,imported_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    params![id,library,key,attachment,metadata.to_string(),relative,hash,size,now,now]).map_err(db)?;
-                } else {
-                    c.execute("UPDATE papers SET file_path=?,file_size=?,file_state='ok',updated_at=? WHERE id=?",params![relative,size,now,id]).map_err(db)?;
-                }
-                Ok(())
-            },
-        )?;
+    let fingerprint = file.map(transfer::fingerprint).transpose()?;
+    if library == "local" && fingerprint.as_ref().is_some_and(|(hash, _)| hash != key) {
+        return Err(conflict("本地 PDF 已变更"));
+    }
+    if fresh {
+        if file.is_none() {
+            return Err(external("无法解析 PDF 附件"));
+        }
+        let now = now_iso();
+        l.global()?.with_app(|c|{
+            c.execute("INSERT INTO papers(id,zotero_library_id,zotero_key,metadata,imported_at,updated_at) VALUES(?,?,?,?,?,?)",
+            params![id,library,key,metadata.to_string(),now,now]).map_err(db)?;
+            Ok(())
+        })?;
     }
     let (linked, filed) = attach(l, p, &id, folders, fresh, actor)?;
-    if copy {
-        transfer::index(l, &id, true)?;
+    if fresh {
+        transfer::index(l, &id)?
+    }
+    let mut attached = false;
+    if let (Some(path), Some((hash, _))) = (file, fingerprint) {
+        let files = l.attachments(p, &id, false)?;
+        let primary = files.iter().find(|f| f["primary"] == true);
+        // Existing readable editions can only be replaced by a confirmed sync.
+        if primary.is_none() || primary.is_some_and(|f| f["missing"] == true && f["hash"] == hash) {
+            l.import_pdf(
+                p,
+                &id,
+                path,
+                super::attachments::PdfSource {
+                    hash: &hash,
+                    key: attachment,
+                    previous: primary,
+                },
+            )?;
+            attached = true;
+        }
     }
     Ok(outcome(
         library,
@@ -246,7 +258,7 @@ fn save(l: &Literature, p: &str, folders: &[String], actor: &str, src: Source) -
         Some(&id),
         if fresh {
             "imported"
-        } else if linked || filed {
+        } else if linked || filed || attached {
             "reused"
         } else {
             "skipped"
@@ -395,15 +407,18 @@ pub(super) fn zotero(
                 (attachments.len() == 1).then(|| &attachments[0])
             };
             let path = attachment.and_then(|a| a.path.as_deref());
-            let file = old.as_ref().and_then(|row| transfer::local(l, row).ok());
+            let scoped = old
+                .as_ref()
+                .and_then(|row| l.get_paper(p, text(row, "id")).ok());
+            let file = scoped.as_ref().and_then(|row| transfer::local(l, row).ok());
             let mut warnings = Vec::new();
-            if old.is_some() && file.is_none() {
+            if scoped.is_some() && file.is_none() {
                 warnings.push(json!("local_file_missing"))
             }
             if attachment.is_some() && path.is_none() {
                 warnings.push(json!("attachment_unresolved"))
             }
-            if let (Some(row), Some(path)) = (&old, path) {
+            if let (Some(row), Some(path)) = (&scoped, path) {
                 if transfer::fingerprint(path).is_ok_and(|(hash, _)| hash != text(row, "fileHash"))
                 {
                     warnings.push(json!("source_hash_differs"))
@@ -411,7 +426,7 @@ pub(super) fn zotero(
             }
             if mark.is_none() {
                 return Ok(
-                    json!({"libraryId":"0","key":k,"title":meta["title"],"creators":zotero::creators(meta),"year":zotero::year(meta),"alreadyImported":old.is_some(),"pdfFound":file.is_some()||!attachments.is_empty(),"attachmentKey":attachment.map(|a|&a.key),"warnings":warnings}),
+                    json!({"libraryId":"0","key":k,"title":meta["title"],"creators":zotero::creators(meta),"year":zotero::year(meta),"alreadyImported":scoped.is_some(),"pdfFound":file.is_some()||!attachments.is_empty(),"attachmentKey":attachment.map(|a|&a.key),"warnings":warnings}),
                 );
             }
             if attachment.is_none() {

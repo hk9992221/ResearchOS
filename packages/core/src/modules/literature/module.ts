@@ -73,6 +73,9 @@ import { refreshMetadata, syncApply, syncCheck, type MetadataRefreshReport } fro
 import { LiteraturePdfService } from './pdf-reader'
 import { LiteratureMatrixService, type MatrixAi } from './matrix'
 import { LiteratureJobStore } from './jobs'
+import { ReadingGeneration, type GenerationOptions } from './generation'
+import { PaperReading } from './reading'
+import { PaperAttachments } from './library/attachments'
 import { PaperFolders, requireFolder } from './library/folders'
 import { exportBibTeX } from './library/bibtex'
 import { importDirectory } from './library/directory'
@@ -83,6 +86,7 @@ import type { ZoteroConnection } from './zotero/connection'
 
 export interface LiteratureModuleOptions extends LiteratureContextOptions {
   library?: LibraryOptions
+  generation?: GenerationOptions
   matrixAi?: MatrixAi
   connection?: ZoteroConnection
   jobs?: LiteratureJobStore
@@ -150,6 +154,9 @@ function itemView(
 }
 
 export class LiteratureModule {
+  readonly generation: ReadingGeneration
+  readonly reading: PaperReading
+  readonly attachments: PaperAttachments
   readonly ctx: LiteratureContext
   readonly jobs: LiteratureJobStore
   readonly folders: PaperFolders
@@ -160,12 +167,15 @@ export class LiteratureModule {
 
   constructor(options: LiteratureModuleOptions) {
     this.ctx = new LiteratureContext(options)
+    this.attachments = new PaperAttachments(this.ctx)
+    this.reading = new PaperReading(this.ctx, this.attachments)
     this.folders = new PaperFolders(this.ctx)
     this.library = new LibraryService(this.ctx, options.library ?? {})
     this.pdf = new LiteraturePdfService(this.ctx, options.library?.parser)
     this.matrix = new LiteratureMatrixService(this.ctx, options.library?.parser, options.matrixAi)
     this.connection = options.connection
     this.jobs = options.jobs ?? new LiteratureJobStore(this.ctx.clock)
+    this.generation = new ReadingGeneration(this.ctx, this.attachments, this.reading, this.jobs, options.generation)
   }
 
   context(): LiteratureContext {
@@ -322,6 +332,7 @@ export class LiteratureModule {
   }
 
   unlinkPaper(projectId: string, paperId: string): { unlinked: boolean; detachedNoteIds: string[] } {
+    this.generation.cancelPaper(projectId,paperId)
     return unlinkPaper(this.ctx, projectId, paperId)
   }
 
@@ -337,8 +348,8 @@ export class LiteratureModule {
     return listPaperProjects(this.ctx, paperId)
   }
 
-  reconcilePaper(paperId: string) {
-    return reconcilePaper(this.ctx, paperId)
+  reconcilePaper(paperId: string, projectId?: string) {
+    return reconcilePaper(this.ctx, paperId, projectId)
   }
 
   /* --------------------------------------------------------- Paper Note */

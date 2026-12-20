@@ -173,6 +173,17 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "literature.library.watches",
     "literature.matrix.configure",
     "literature.matrix.extract",
+    "literature.attachments.list",
+    "literature.attachments.add",
+    "literature.attachments.update",
+    "literature.attachments.export",
+    "literature.reading.load",
+    "literature.reading.anchors",
+    "literature.reading.mark",
+    "literature.reading.configure",
+    "literature.reading.start",
+    "literature.reading.status",
+    "literature.reading.cancel",
     "literature.matrix.get",
     "literature.matrix.save",
     "literature.overview.comparison",
@@ -253,6 +264,8 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "notes.tags.list",
     "notes.tags.remove",
     "notes.updateMeta",
+    "plugins.activate",
+    "plugins.activation.set",
     "plugins.commands.list",
     "plugins.disable",
     "plugins.enable",
@@ -365,7 +378,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
 ];
 
 /// Number of channels in the shared contract at generation time.
-pub const COMMAND_CHANNEL_COUNT: usize = 355;
+pub const COMMAND_CHANNEL_COUNT: usize = 368;
 
 /// Stable application error codes, transcribed from `AppErrorCode` in
 /// packages/shared/src/errors.ts. Codes are matched, never messages.
@@ -502,10 +515,7 @@ impl ErrorCode {
     /// Parses a wire code, returning `None` for codes the shared contract does
     /// not define.
     pub fn from_str(value: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|code| code.as_str() == value)
+        Self::ALL.iter().copied().find(|code| code.as_str() == value)
     }
 }
 
@@ -547,9 +557,6 @@ pub const EVENT_CHANNELS: &[(&str, &str)] = &[
     ("plugins.prompt.request", "plugins/prompt/request"),
     ("plugins.toast", "plugins/toast"),
     ("plugins.updated", "plugins/updated"),
-    (
-        "prefers.reduced-motion.changed",
-        "prefers/reduced-motion/changed",
-    ),
+    ("prefers.reduced-motion.changed", "prefers/reduced-motion/changed"),
     ("theme.system.changed", "theme/system/changed"),
 ];

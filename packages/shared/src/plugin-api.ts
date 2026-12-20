@@ -1,3 +1,4 @@
+import type { ReadingLocation, ReadingMode, PaperScope } from './contracts/literature'
 import type { AppErrorShape } from './errors'
 
 /** Plugin ABI version; bump on breaking host-API changes. */
@@ -108,6 +109,13 @@ export interface PluginContributions {
   editor?: PluginEditorContribution[]
 }
 
+export type PluginActivationEvent =
+  | 'onPanel' | `onPanel:${string}`
+  | 'onCommand' | `onCommand:${string}`
+  | 'onWorkspaceOpen' | `onEvent:${string}`
+
+export type PluginActivationMode = 'developer' | 'onDemand' | 'workspace'
+
 export interface PluginManifest {
   id: string
   name: string
@@ -119,6 +127,8 @@ export interface PluginManifest {
   /** Optional custom panel script, relative to the plugin root. */
   renderer?: string
   permissions: PluginPermission[]
+  /** Omission preserves eager enable. An empty array opts into panel and command activation. */
+  activationEvents?: PluginActivationEvent[]
   contributes?: PluginContributions
 }
 
@@ -130,8 +140,11 @@ export interface PluginInfo {
   version: string
   apiVersion: number
   description: string
-  /** Effective state: the row is enabled and the runtime is running. */
+  /** Enabled contributions are visible even when the script has not started. */
   enabled: boolean
+  activationEvents?: PluginActivationEvent[]
+  activationMode?: PluginActivationMode
+  backgroundApproved?: boolean
   /** Workspace-relative plugin folder, always `plugins/<id>`. */
   path: string
   installedAt: string
@@ -514,6 +527,11 @@ export interface PluginUiToastParams {
 }
 
 export interface PluginHostContext {
+  /** Host capabilities only. Grants and background approval are checked separately. */
+  fileAccessSupported?: boolean
+  fileWatchSupported?: boolean
+  /** Automatic background work also needs the corresponding capability grant. */
+  backgroundApproved?: boolean
   activeProjectId: string | null
   workspaceName: string
   locale: string
@@ -954,4 +972,31 @@ export interface PluginFrameInit {
   pluginId: string
   locale: string
   theme: PluginFrameTheme
+}
+/** Only the currently exposed page or paragraph may cross the reader frame boundary. */
+export interface PluginReaderLocation extends Partial<ReadingLocation> {
+  revisionId?: string
+  anchorId?: string
+}
+export interface PluginReaderContext extends PaperScope {
+  mode: ReadingMode
+  title: string
+  archived: boolean
+  page?: number
+  pageCount: number
+  quote: string
+  text: string
+  locator: PluginReaderLocation
+  annotations: {id:string;quote:string;pageNo?:number;color?:string | null;locator?:PluginReaderLocation}[]
+  capabilities: {structured:boolean;anchors:boolean}
+}
+export interface PluginReaderTarget extends PaperScope {
+  page?: number
+  annotationId?: string
+  locator?: PluginReaderLocation
+}
+export interface PluginReaderApi {
+  'reader.current': { req: undefined; res: PluginReaderContext | null }
+  'reader.open': { req: PluginReaderTarget; res: {opened:boolean} }
+  'reader.mark': { req: PaperScope & {locator: ReadingLocation; quote:string}; res: {id:string} }
 }

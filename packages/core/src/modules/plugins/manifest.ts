@@ -92,6 +92,7 @@ const manifestSchema = z
     main: z.string().trim().min(1).max(300),
     renderer: z.string().trim().min(1).max(300).optional(),
     permissions: permissionList,
+    activationEvents: z.array(z.string().max(138)).max(MAX_CONTRIBUTIONS).optional(),
     contributes: contributionsSchema.optional()
   })
   .strict()
@@ -149,6 +150,22 @@ export function validateManifestSemantics(manifest: PluginManifest): void {
     if (!isPluginPermission(permission)) invalidManifest(`unknown permission ${String(permission)}`)
   }
   validateContributionIds(manifest.contributes)
+  const events = manifest.activationEvents ?? []
+  if (new Set(events).size !== events.length) invalidManifest('activationEvents must be unique')
+  const slots = manifest.contributes
+  for (const event of events) {
+    if (event === 'onPanel' || event === 'onCommand' || event === 'onWorkspaceOpen') continue
+    const separator = event.indexOf(':')
+    const name = event.slice(0, separator)
+    const id = event.slice(separator + 1)
+    if (separator > 0 && CONTRIBUTION_ID_PATTERN.test(id)) {
+      if (name === 'onEvent') continue
+      if (name === 'onPanel' && (slots?.sidebar?.some(row => row.id === id) ||
+          slots?.inspector?.some(row => row.id === id))) continue
+      if (name === 'onCommand' && slots?.commands?.some(row => row.id === id)) continue
+    }
+    invalidManifest(`unknown activation event or contribution ${event}`, { field: 'activationEvents' })
+  }
 }
 
 function assertSafeRelativeFile(file: string, field: string): void {

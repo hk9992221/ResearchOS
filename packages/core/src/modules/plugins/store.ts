@@ -30,7 +30,7 @@ export interface PluginRecord {
   permissions: PluginPermission[]
   granted: PluginPermission[]
   networkDomains: string[]
-  contributions: PluginContributions
+  contributions: PluginContributions & Pick<PluginManifest, 'activationEvents'>
   /** Manifest `renderer` path; null when the plugin has no custom panel. */
   renderer: string | null
   warnings: string[]
@@ -387,7 +387,7 @@ export function recordFromManifest(
     permissions: [...manifest.permissions],
     granted: [],
     networkDomains: [],
-    contributions,
+    contributions: { ...contributions, activationEvents: manifest.activationEvents },
     renderer: manifest.renderer ?? null,
     warnings: [],
     lastError: null,

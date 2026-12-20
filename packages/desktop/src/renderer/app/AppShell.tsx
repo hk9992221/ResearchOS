@@ -93,6 +93,12 @@ export function AppShell({
     [queryClient]
   )
 
+  const pluginCommands = useQuery({
+    queryKey: [...queryKeys.plugins.all, 'commands', statusQuery.data?.root],
+    queryFn: () => ipc.invoke('plugins.commands.list'),
+    enabled: workspaceOpen && paletteOpen
+  })
+
   const pluginEntries = useMemo(
     () => sidebarPluginEntries(pluginsQuery.data ?? []),
     [pluginsQuery.data]
@@ -123,7 +129,7 @@ export function AppShell({
         locale: language
       })
       .catch(() => undefined)
-  }, [currentProjectId, theme.mode, language])
+  }, [currentProjectId, theme.mode, language, statusQuery.data?.root])
 
   useEffect(
     () =>
@@ -226,7 +232,18 @@ export function AppShell({
       nextLanguageName: nextLanguage?.nativeName ?? '',
       navigate: (path) => navigate(path)
     })
-    return [...built, ...commands]
+    const contributed = (pluginCommands.data ?? []).map<PaletteCommand>(({ id, title, pluginId }) => ({
+      id: `plugin:${pluginId}:${id}`,
+      icon: 'pluginMarket',
+      title,
+      hint: pluginsQuery.data?.find(plugin => plugin.id === pluginId)?.name ?? pluginId,
+      run: () => {
+        void ipc.invoke('plugins.activate', { pluginId, kind: 'command', id }).catch(error => {
+          pushToast({ tone: 'error', title, message: error instanceof Error ? error.message : String(error) })
+        })
+      }
+    }))
+    return [...built, ...commands, ...contributed]
   }, [
     t,
     theme.mode,
@@ -239,6 +256,8 @@ export function AppShell({
     toggleLanguage,
     nextLanguage,
     navigate,
+    pluginsQuery.data,
+    pluginCommands.data,
     commands
   ])
 
@@ -308,7 +327,7 @@ export function AppShell({
         <TaskStrip tasks={taskItems} onCancel={cancelJob} onClear={clearFailures} />
         <div className={styles.body}>
           <main className={styles.content}>
-            <AppRoutes />
+            <AppRoutes key={statusQuery.data?.root} />
           </main>
         </div>
       </div>

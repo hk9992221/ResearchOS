@@ -48,6 +48,44 @@ fn resolve(root: &Path, relative: &str, allow_empty: bool) -> Output<PathBuf> {
     })?;
     Ok(out)
 }
+// Managed paper objects require a project, paper and revision lookup through
+// the literature service. A workspace file grant cannot stand in for that.
+fn check_workspace_path(root: &Path, path: &Path, project: Option<&str>) -> Output<()> {
+    let Ok(relative) = path.strip_prefix(root) else {
+        // Directories granted through the picker may be outside the workspace.
+        return Ok(());
+    };
+    let relative = relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let mut parts = relative.split('/');
+    let db_file = |name: &str, db: &str| {
+        name == db
+            || name
+                .strip_prefix(db)
+                .is_some_and(|rest| rest.starts_with('-'))
+    };
+    match parts.next() {
+        Some("projects") => {
+            let owner = parts.next().ok_or_else(denied)?;
+            if Some(owner) != project {
+                return Err(denied());
+            }
+            let category = parts.next().unwrap_or_default();
+            if db_file(category, "project.db")
+                || (category == "attachments" && parts.next() == Some("papers"))
+            {
+                return Err(denied());
+            }
+        }
+        Some("library") if parts.next() == Some("papers") => return Err(denied()),
+        Some(name) if db_file(name, "global.db") => return Err(denied()),
+        _ => {}
+    }
+    Ok(())
+}
+
 fn source(path: &Path) -> Output<File> {
     let meta = fs::symlink_metadata(path).map_err(|_| missing())?;
     if !meta.is_file() {
@@ -191,6 +229,7 @@ fn contents(root: &Path, depth: u64, ignore: &regex::RegexSet) -> Output<(Snapsh
 struct Watch {
     plugin: String,
     dir: String,
+    project: Option<String>,
     signal: mpsc::Sender<()>,
     task: Option<thread::JoinHandle<()>>,
 }
@@ -221,16 +260,22 @@ impl Watches {
         dir: Option<&str>,
         watch: Option<&str>,
     ) -> bool {
+        self.release_matching(|key, w| {
+            plugin.is_none_or(|s| s == w.plugin)
+                && dir.is_none_or(|s| s == w.dir)
+                && watch.is_none_or(|s| s == key)
+        })
+    }
+    pub(super) fn release_project(&self, project: &str) {
+        self.release_matching(|_, w| w.project.as_deref() == Some(project));
+    }
+    fn release_matching(&self, predicate: impl Fn(&str, &Watch) -> bool) -> bool {
         let Ok(mut active) = self.active.lock() else {
             return false;
         };
         let keys = active
             .iter()
-            .filter(|(key, w)| {
-                plugin.is_none_or(|s| s == w.plugin)
-                    && dir.is_none_or(|s| s == w.dir)
-                    && watch.is_none_or(|s| s == key.as_str())
-            })
+            .filter(|(key, w)| predicate(key, w))
             .map(|(k, _)| k.clone())
             .collect::<Vec<_>>();
         let removed = keys
@@ -265,6 +310,7 @@ impl Watches {
                 "too many folder watches",
             ));
         }
+        let binding = project.clone();
         let task=thread::Builder::new().name("plugin-files".into()).spawn(move||{
             while let Err(mpsc::RecvTimeoutError::Timeout)=rx.recv_timeout(Duration::from_millis(debounce)){
                 let Ok((current,_))=contents(&root,32,&ignore) else{break};
@@ -292,6 +338,7 @@ impl Watches {
             Watch {
                 plugin: plugin.to_owned(),
                 dir: dir.to_owned(),
+                project: binding,
                 signal,
                 task: Some(task),
             },
@@ -487,11 +534,13 @@ impl RpcRouter {
         };
         match method {
             "files.read" => {
-                return read_text(
-                    &resolve(&root, string_param(map, "relativePath")?, false)?,
-                    1024 * 1024,
-                    false,
-                )
+                let path = resolve(&root, string_param(map, "relativePath")?, false)?;
+                check_workspace_path(
+                    &root,
+                    &path,
+                    self.context.snapshot().active_project_id.as_deref(),
+                )?;
+                return read_text(&path, 1024 * 1024, false);
             }
             "blobs.delete" | "blobs.stats" => return blobs(&root, plugin, method, map, None),
             "files.pickDirectory" => {
@@ -520,7 +569,13 @@ impl RpcRouter {
                 let Some(path) = picked.paths.first().filter(|_| !picked.canceled) else {
                     return Ok(json!({"cancelled":true}));
                 };
+                let _active = self.active_calls.read().map_err(io)?;
                 self.check_workspace(w)?;
+                if project.is_some()
+                    && project != self.context.snapshot().active_project_id.as_deref()
+                {
+                    return Err(denied());
+                }
                 let live = self.store.get(w, plugin)?;
                 if !live.enabled || !live.granted.iter().any(|s| s == "files.watch") {
                     return Err(denied());
@@ -547,9 +602,10 @@ impl RpcRouter {
                 return Ok(json!({"cancelled":false,"dirId":id,"displayName":display}));
             }
             "files.listAuthorizedDirs" => {
+                let active = self.context.snapshot().active_project_id;
                 let list=global.with(|c|{
-                    let mut stmt=c.prepare("SELECT id,display_name,project_id FROM plugin_watched_dirs WHERE plugin_id=? AND (? IS NULL OR project_id IS NULL OR project_id=?) ORDER BY created_at,id").map_err(sql_error)?;
-                    let rows=stmt.query_map(params![plugin,project,project],|r|Ok(json!({"dirId":r.get::<_,String>(0)?,"displayName":r.get::<_,String>(1)?,"projectId":r.get::<_,Option<String>>(2)?}))).map_err(sql_error)?
+                    let mut stmt=c.prepare("SELECT id,display_name,project_id FROM plugin_watched_dirs WHERE plugin_id=? AND (project_id IS NULL OR project_id=?) ORDER BY created_at,id").map_err(sql_error)?;
+                    let rows=stmt.query_map(params![plugin,active],|r|Ok(json!({"dirId":r.get::<_,String>(0)?,"displayName":r.get::<_,String>(1)?,"projectId":r.get::<_,Option<String>>(2)?}))).map_err(sql_error)?
                         .collect::<Result<Vec<_>,_>>().map_err(sql_error)?;
                     Ok(rows)
                 }).map_err(storage_error)?;
@@ -568,8 +624,8 @@ impl RpcRouter {
             let removed = global
                 .with(|c| {
                     c.execute(
-                        "DELETE FROM plugin_watched_dirs WHERE id=? AND plugin_id=?",
-                        params![dir, plugin],
+                        "DELETE FROM plugin_watched_dirs WHERE id=? AND plugin_id=? AND (project_id IS NULL OR project_id=?)",
+                        params![dir, plugin, self.context.snapshot().active_project_id],
                     )
                     .map_err(sql_error)
                 })
@@ -592,10 +648,8 @@ impl RpcRouter {
                 return Err(denied());
             }
         }
-        if let (Some(active), Some(binding)) = (self.context.snapshot().active_project_id, &pid) {
-            if active != *binding {
-                return Err(denied());
-            }
+        if pid.is_some() && pid != self.context.snapshot().active_project_id {
+            return Err(denied());
         }
         let optional = matches!(
             method,
@@ -607,6 +661,11 @@ impl RpcRouter {
             .transpose()?
             .unwrap_or("");
         let path = resolve(&base, relative, optional)?;
+        check_workspace_path(
+            &root,
+            &path,
+            self.context.snapshot().active_project_id.as_deref(),
+        )?;
         match method {
             "files.list" => {
                 let (items, truncated) =

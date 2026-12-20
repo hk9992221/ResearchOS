@@ -1,3 +1,4 @@
+import { hasPaperCopy } from '../literature/library/attachments'
 import type {
   OverviewBlockedWidget,
   OverviewExperimentCard,
@@ -453,7 +454,7 @@ class WidgetLoader {
         title: metadata.title,
         authors: metadata.authors,
         year: metadata.year,
-        missing
+        missing:!hasPaperCopy(db,this.workspace.paths,link.paper_id,!missing)
       }
     })
   }

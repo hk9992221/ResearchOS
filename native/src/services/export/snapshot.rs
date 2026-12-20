@@ -4,6 +4,7 @@ struct Inventory {
     project: Value,
     files: BTreeMap<String, u64>,
     papers: Vec<Value>,
+    note_digests: BTreeMap<String, String>,
     missing: Vec<Value>,
     warnings: Vec<Value>,
 }
@@ -41,7 +42,7 @@ impl Inventory {
         pid: &str,
         db: &Connection,
         check: Check,
-    ) -> Result<Vec<String>> {
+    ) -> Result<(Vec<String>, papers::Selection)> {
         let mut stmt = db
             .prepare("SELECT id,file_path FROM notes ORDER BY id")
             .map_err(sql)?;
@@ -76,18 +77,28 @@ impl Inventory {
                 self.warn("symlink_skipped", &format!("workspace/{base}/{name}"))
             }
         }
-        let mut linked=db.prepare("SELECT paper_id FROM project_papers WHERE project_id=?1 UNION SELECT dst_id FROM entity_relations WHERE dst_type='paper' AND NOT EXISTS (SELECT 1 FROM project_papers WHERE project_id=?1) ORDER BY 1").map_err(sql)?;
+        let selection = papers::Selection::collect(db, root, pid, &self.files, check)?;
+        let mut linked = db
+            .prepare(
+                "SELECT paper_id FROM project_papers WHERE project_id=?1
+             UNION SELECT dst_id FROM entity_relations WHERE dst_type='paper'
+               AND NOT EXISTS (SELECT 1 FROM project_papers WHERE project_id=?1)
+               AND NOT EXISTS (SELECT 1 FROM paper_sources WHERE paper_id=dst_id)
+             ORDER BY 1",
+            )
+            .map_err(sql)?;
         let result = linked
             .query_map([pid], |r| r.get(0))
             .map_err(sql)?
             .collect::<std::result::Result<_, _>>()
             .map_err(sql)?;
-        Ok(result)
+        Ok((result, selection))
     }
     fn papers(
         &mut self,
         global: &DbHandle,
         ids: &[String],
+        managed: &HashSet<String>,
         root: &Path,
         check: Check,
     ) -> Result<()> {
@@ -104,6 +115,18 @@ impl Inventory {
             let mut p = row.unwrap_or_else(
                 || json!({"id":id,"zotero_key":"","metadata":{},"file_hash":"","file_size":0}),
             );
+            // A project source, even one with no primary, overrides the global
+            // PDF. Never include another project's fallback bytes or digest.
+            if managed.contains(id) {
+                p["file_size"] = json!(0);
+                p["file_hash"] = json!("");
+                p["source_pdf"] = json!("");
+                p["missing"] = json!(false);
+                p.as_object_mut().unwrap().remove("recorded");
+                p.as_object_mut().unwrap().remove("state");
+                self.papers.push(p);
+                continue;
+            }
             let recorded = text(&p, "recorded");
             let bytes = if p["state"] == "ok" && (recorded.is_empty() || recorded == path) {
                 self.add(root, &path, "paper_pdf", id)
@@ -212,6 +235,7 @@ fn inventory(
         project,
         files: BTreeMap::new(),
         papers: vec![],
+        note_digests: BTreeMap::new(),
         warnings: vec![],
         missing: vec![],
     };
@@ -223,7 +247,7 @@ fn inventory(
         .project_handle(workspace, pid)
         .map_err(|e| to_app_error(&e))?;
     let db_rel = format!("workspace/projects/{pid}/project.db");
-    let ids = if let Some(dir) = staged {
+    let (ids, selection) = if let Some(dir) = staged {
         let snapshot = dir.join(&db_rel);
         fs::create_dir_all(snapshot.parent().ok_or_else(integrity)?).map_err(io)?;
         locked(&local, |db| {
@@ -232,20 +256,46 @@ fn inventory(
             Ok(())
         })?;
         backup::sanitize_copy(&snapshot, DatabaseKind::Project)?;
-        backup::verify_database(&snapshot, DatabaseKind::Project)?;
-        let copy = storage::open_read_only(&snapshot, DatabaseKind::Project)
+        let copy = storage::open_for_write(&snapshot, DatabaseKind::Project)
             .map_err(|e| to_app_error(&e))?;
+        let (ids, selection) = inventory.notes(&root, pid, &copy, check)?;
+        selection.prune(&copy, pid)?;
+        drop(copy);
+        backup::verify_database(&snapshot, DatabaseKind::Project)?;
         inventory
             .files
             .insert(db_rel, snapshot.metadata().map_err(io)?.len());
-        inventory.notes(&root, pid, &copy, check)?
+        (ids, selection)
     } else {
         inventory
             .files
             .insert(db_rel, local.path().metadata().map_err(io)?.len());
         locked(&local, |db| inventory.notes(&root, pid, db, check))?
     };
-    inventory.papers(&global, &ids, &root, check)?;
+    for (name, (bytes, hash)) in selection.objects {
+        check()?;
+        let path = root.join(name.strip_prefix("workspace/").ok_or_else(integrity)?);
+        ensure(&root, &path)?;
+        if !path.is_file() || path.metadata().map_err(io)?.len() != bytes {
+            return Err(integrity());
+        }
+        // The job hashes each file while copying it. A standalone plan still
+        // verifies the source before declaring the attachments available.
+        if staged.is_none()
+            && bundle::stream(
+                fs::File::open(&path).map_err(io)?,
+                std::io::sink(),
+                bytes,
+                check,
+            )?
+            .1 != hash
+        {
+            return Err(integrity());
+        }
+        inventory.files.insert(name, bytes);
+    }
+    inventory.note_digests = selection.notes;
+    inventory.papers(&global, &ids, &selection.sources, &root, check)?;
     inventory.files.insert(
         "meta/project.json".into(),
         encode(&inventory.project)?.len() as u64,
@@ -339,6 +389,8 @@ pub(super) fn run(core: &Core, ctx: &JobRunContext, p: &Plan) -> Result {
     ctx.stage("创建数据库快照", 8.)?;
     let mut data = inventory(core, &p.workspace, pid, Some(&dir), &check)?;
     let mut files = vec![];
+    let mut objects = BTreeMap::new();
+    let object_prefix = format!("workspace/projects/{pid}/attachments/papers/");
     let mut notes = 0;
     let mut attachments = 0;
     let mut papers = 0;
@@ -367,8 +419,16 @@ pub(super) fn run(core: &Core, ctx: &JobRunContext, p: &Plan) -> Result {
             ensure(&root, &source)?;
             bundle::copy(&source, &target, &check)?
         };
-        if n != size {
+        if n != size
+            || data
+                .note_digests
+                .get(&path)
+                .is_some_and(|expected| expected != &sha)
+        {
             return Err(conflict("项目文件在导出过程中已变更"));
+        }
+        if path.starts_with(&object_prefix) {
+            objects.insert(path.clone(), (n, sha.clone()));
         }
         if path.contains("/notes/") {
             notes += 1
@@ -387,6 +447,21 @@ pub(super) fn run(core: &Core, ctx: &JobRunContext, p: &Plan) -> Result {
         }
         files.push(json!({"path":path,"bytes":n,"sha256":sha}));
         bytes += n;
+    }
+    {
+        let root = dir.join("workspace");
+        let db = storage::open_read_only(
+            &root.join(format!("projects/{pid}/project.db")),
+            DatabaseKind::Project,
+        )
+        .map_err(|e| to_app_error(&e))?;
+        backup::verify_attachments(&root, pid, &db, |logical, _| {
+            objects
+                .get(&format!("workspace/{logical}"))
+                .cloned()
+                .ok_or_else(integrity)
+        })
+        .map_err(|_| integrity())?;
     }
     let manifest_papers=data.papers.iter().map(|x|json!({"id":x["id"],"zotero_key":x["zotero_key"],"source_pdf":x["source_pdf"],"file_hash":x["file_hash"],"missing":x["missing"]})).collect::<Vec<_>>();
     let manifest = json!({"manifest_version":"1","app":{"name":"ResearchOS","version":env!("CARGO_PKG_VERSION"),"schema_global":storage::TARGET_GLOBAL,"schema_project":storage::TARGET_PROJECT},

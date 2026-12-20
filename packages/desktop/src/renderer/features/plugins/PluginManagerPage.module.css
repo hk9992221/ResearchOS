@@ -4,6 +4,19 @@
   gap: var(--section-gap);
 }
 
+.activation {
+  display: block;
+  width: 100%;
+  min-width: 9rem;
+  padding: var(--space-1) var(--space-2);
+  margin-block: var(--space-1);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font: inherit;
+}
+
 .marketToolbar {
   display: flex;
   flex-wrap: wrap;

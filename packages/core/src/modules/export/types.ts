@@ -83,6 +83,7 @@ export interface PlannedPaper {
 }
 
 export interface ExportPlanState {
+  retainedRevisions?: string[]
   id: string
   projectId: string
   format: ExportFormat

@@ -19,6 +19,8 @@ export interface RegistryRow {
   fetchedAt: string | null
 }
 
+export type RegistryMetadata = Omit<RegistryRow, 'cachedJson'>
+
 interface RegistryDbRow {
   id: string
   name: string
@@ -68,6 +70,14 @@ export class PluginRegistryStore {
     this.global = global
   }
 
+  /** Omit potentially large cached documents on the hot search and settings paths. */
+  metadata(): RegistryMetadata[] {
+    const rows = this.global.db
+      .prepare('SELECT id, name, url, enabled, etag, fetched_at AS fetchedAt FROM plugin_registries ORDER BY name COLLATE NOCASE, id')
+      .all() as Array<Omit<RegistryMetadata, 'enabled'> & { enabled: number }>
+    return rows.map(row => ({ ...row, enabled: row.enabled === 1 }))
+  }
+
   list(): RegistryRow[] {
     const rows = this.global.db
       .prepare(`SELECT ${COLUMNS} FROM plugin_registries ORDER BY name COLLATE NOCASE, id`)
@@ -83,7 +93,10 @@ export class PluginRegistryStore {
   }
 
   enabled(): RegistryRow[] {
-    return this.list().filter((row) => row.enabled)
+    const rows = this.global.db
+      .prepare(`SELECT ${COLUMNS} FROM plugin_registries WHERE enabled = 1 ORDER BY name COLLATE NOCASE, id`)
+      .all() as RegistryDbRow[]
+    return rows.map(decode)
   }
 
   /** Inserts a community source; the id is deduplicated with a numeric suffix. */

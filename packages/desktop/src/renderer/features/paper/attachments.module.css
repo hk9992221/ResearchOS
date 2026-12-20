@@ -1,0 +1,10 @@
+.list { display: grid; gap: var(--space-3); min-width: 0; }
+.entry { border-top: 1px solid var(--border-default); padding-top: var(--space-2); min-width: 0; }
+.line, .tools, .line form { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.tools { gap: var(--space-1); }
+.entry .tools { margin-top: var(--space-1); }
+.size { color: var(--text-secondary); font-size: var(--text-caption-size); }
+.name, .open { overflow-wrap: anywhere; text-align: left; font: inherit; font-weight: 500; }
+.open { border: none; background: none; padding: 0; color: var(--text-link, var(--text-primary)); cursor: pointer; }
+.open:hover { text-decoration: underline; }
+.line input, .line textarea { min-width: 0; width: 100%; background: transparent; color: inherit; border: 1px solid var(--border-default); border-radius: 5px; padding: 6px; }

@@ -19,7 +19,7 @@ export class LiteraturePdfService {
     if (!paper.fileHash || paper.fileState !== 'ok') throw appError(AppErrorCode.NotFound, 'Paper has no available PDF')
     if (expectedHash && paper.fileHash !== expectedHash) throw appError(AppErrorCode.Conflict, 'PDF version changed')
     if (!this.parser?.textPages) throw appError(AppErrorCode.ExternalUnavailable, 'PDF reader unavailable')
-    const target = this.ctx.files.stat(paperId)
+    const target = this.ctx.files.stat(paperId, paper.filePath)
     if (target.size > 256 * 1024 * 1024) throw appError(AppErrorCode.LimitExceeded, 'PDF exceeds 256 MiB limit')
     const bytes = readFileSync(target.absolutePath)
     if (createHash('sha256').update(bytes).digest('hex') !== paper.fileHash) throw appError(AppErrorCode.Conflict, 'PDF bytes changed')

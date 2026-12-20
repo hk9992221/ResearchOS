@@ -13,6 +13,7 @@ use rusqlite::{params, Row};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 mod gateway;
+pub(crate) use gateway::ChatModel;
 pub use gateway::{chat, embed, rerank};
 fn ai_error(message: &str) -> AppError {
     AppError::new(ErrorCode::AiUnavailable, message)

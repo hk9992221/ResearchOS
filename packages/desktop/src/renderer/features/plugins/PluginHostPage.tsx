@@ -1,3 +1,5 @@
+import { readerDestination } from '../paper/readerBridge'
+import { paperLocationParams } from '../../lib/paper-location'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -37,9 +39,8 @@ export function PluginHostPage(): JSX.Element {
     () => pluginsQuery.data?.find((candidate) => candidate.id === pluginId),
     [pluginsQuery.data, pluginId]
   )
-  const contribution = plugin?.contributions.sidebar?.find(
-    (candidate) => candidate.entry === entry || candidate.id === entry
-  )
+  const contribution = plugin?.contributions.sidebar?.find(item => item.id === entry)
+    ?? plugin?.contributions.sidebar?.find(item => item.entry === entry)
 
   const [events, setEvents] = useState<PluginHostEvent[]>([])
   useEffect(() => {
@@ -94,11 +95,12 @@ export function PluginHostPage(): JSX.Element {
     )
   }
 
-  if (plugin.renderer !== null && (entry === 'renderer' || entry === plugin.renderer)) {
+  if (plugin.renderer !== null && (contribution.entry === 'renderer' || contribution.entry === plugin.renderer)) {
     return (
       <div className={styles.hostPage}>
         <PluginFrame
           pluginId={pluginId}
+          panelId={contribution.id}
           entry={plugin.renderer}
           title={contribution.title}
           theme={frameTheme}
@@ -121,17 +123,16 @@ export function PluginHostPage(): JSX.Element {
                 method: 'literature.get',
                 params: { projectId, paperId: id }
               }) as { linkedAt?: string; filePath?: string; fileState?: string }
-              if (!paper.linkedAt || !paper.filePath || paper.fileState === 'missing') throw new Error('PDF unavailable')
+              if (!paper.linkedAt) throw new Error('Paper unavailable')
+              const slots = plugin.contributions.inspector ?? []
+              const location = await readerDestination({projectId,paperId:id},target,
+                slots.some(slot => slot.id.startsWith('reader.')))
+              if (!location.document && !location.anchor && !location.revision &&
+                  (!paper.filePath || paper.fileState === 'missing')) throw new Error('PDF unavailable')
               const href = routeHref('pdf', { projectId, entityId: id })
-              if (!href) throw new Error('Invalid PDF destination')
-              const query = new URLSearchParams()
-              if (target.page && Number.isSafeInteger(target.page) && target.page > 0) {
-                query.set('page', String(target.page))
-              }
-              if (typeof target.annotationId === 'string') {
-                query.set('annotation', target.annotationId.slice(0, 128))
-              }
-              if (plugin.contributions.inspector?.some((slot) => slot.id.startsWith('pdf.'))) {
+              if (!href) throw new Error('Invalid reader destination')
+              const query = paperLocationParams(location)
+              if (slots.some(slot => slot.id.startsWith('pdf.') || slot.id.startsWith('reader.'))) {
                 query.set('reader', plugin.id)
               }
               navigate(query.size > 0 ? href + '?' + query.toString() : href)
@@ -148,6 +149,7 @@ export function PluginHostPage(): JSX.Element {
   return (
     <div className={styles.hostPage}>
       <DeclarativeSlot
+        panelId={contribution.id}
         pluginId={pluginId}
         slot={{
           kind: 'text',

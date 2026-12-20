@@ -27,6 +27,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 mod bundle;
+mod papers;
 mod restore;
 mod snapshot;
 type Result<T = Value> = std::result::Result<T, AppError>;

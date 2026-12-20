@@ -157,8 +157,8 @@ export function Sidebar({
     : pluginEntries.filter((entry) => entry.scope === 'project')
   const pluginHref = (entry: SidebarPluginEntry): string | undefined =>
     activeProject === null || entry.scope === 'workspace'
-      ? `/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.entry)}`
-      : `/projects/${encodeURIComponent(activeProject.id)}/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.entry)}`
+      ? `/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.contributionId)}`
+      : `/projects/${encodeURIComponent(activeProject.id)}/plugins/${encodeURIComponent(entry.pluginId)}/${encodeURIComponent(entry.contributionId)}`
   const renderPlugin = (entry: SidebarPluginEntry): JSX.Element => {
     const href = pluginHref(entry) ?? '/'
     return (

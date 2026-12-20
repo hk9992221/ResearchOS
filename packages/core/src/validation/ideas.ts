@@ -1,3 +1,4 @@
+import { isValidId } from '../ids'
 /**
  * Zod validation for the `ideas.*` IPC commands (plan §3.5). Schemas are the
  * only input gate at the IPC boundary; the service re-checks rune budgets
@@ -41,6 +42,9 @@ export const ideaHistoryKindSchema = z.enum([
 const locatorSchema = z
   .strictObject({
     pageNo: z.number().int().positive().optional(),
+    revisionId: z.string().refine(isValidId).optional(),
+    anchorId: z.string().refine(isValidId).optional(),
+    fileHash: z.string().max(64).optional(),
     blockNo: z.number().int().nonnegative().optional(),
     charStart: z.number().int().nonnegative().optional(),
     charEnd: z.number().int().nonnegative().optional(),

@@ -38,7 +38,14 @@ export function searchJumpHref(hit: SearchHitView, queryText = ''): string | und
   const params = new URLSearchParams()
   const locator = hit.target.locator ?? hit.locator
   if (isPdf) {
+    if (locator.documentId) {
+      params.set('document', locator.documentId)
+      if (locator.translationId) params.set('translation', locator.translationId)
+      if (locator.blockId) params.set('block', locator.blockId)
+      return href + '?' + params.toString()
+    }
     const location = paperLocationParams({
+      revision: locator.revisionId,
       page: locator.pageNo ?? null, query: queryText || undefined, offset: locator.charStart
     }).toString()
     return location ? href + '?' + location : href

@@ -87,6 +87,8 @@ export interface PluginFetch {
 
 export interface PluginRpcRouterOptions {
   store: PluginStore
+  projectWritable?(projectId:string):boolean
+  backgroundApproved?(pluginId: string): boolean
   paths: Paths
   handlers?: Partial<Record<PluginRpcMethod, PluginRpcHandler>>
   fetchImpl?: PluginFetch
@@ -403,6 +405,9 @@ export class PluginRpcRouter {
     // very next request, not only after a restart. Built-in capabilities
     // (scope `null`, e.g. storage.*) only require the enabled check above.
     if (definition.scope !== null) assertPermission(pluginId, record.granted, definition.scope)
+    if (method === 'files.watch.start' && this.options.backgroundApproved?.(pluginId) === false) {
+      throw appError(AppErrorCode.Forbidden, 'background activity requires permission', { pluginId, method })
+    }
     if (definition.scope === 'network' && record.networkDomains.length === 0) {
       throw appError(AppErrorCode.Forbidden, `plugin ${pluginId} has no network domains granted`, { pluginId })
     }
@@ -417,6 +422,20 @@ export class PluginRpcRouter {
       params: paramsObject as Record<string, unknown>,
       record,
       summary
+    }
+    const host = this.options.host
+    const scopedStorage = method.startsWith('storage.') && context.params.projectId !== undefined
+    const projectId = context.params.projectId
+    if (scopedStorage && (typeof projectId !== 'string' || !projectId || projectId.length > 128)) {
+      throw appError(AppErrorCode.InvalidArgument, 'Invalid project storage scope', {pluginId,method})
+    }
+    const projectScoped = scopedStorage || /^(?:literature|notes|relations|databases|records)\./u.test(method)
+    if (host?.context && projectScoped && projectId !== host.context().activeProjectId) {
+      throw appError(AppErrorCode.Forbidden,'This request is outside the active project',{pluginId,method})
+    }
+    if (scopedStorage && ['storage.set','storage.clear','storage.delete'].includes(method) &&
+        typeof projectId === 'string' && this.options.projectWritable?.(projectId) === false) {
+      throw appError(AppErrorCode.ArchivedReadOnly,'This project is read-only',{pluginId,method})
     }
     this.options.audit?.({ pluginId, method, summary, actor: 'user' })
     const handler = this.handlerFor(method as PluginRpcMethod, context)
@@ -615,11 +634,17 @@ export class PluginRpcRouter {
           }
         }
       case 'host.getContext':
-        return (params) => {
+        return (params, ctx) => {
           emptyParams.parse(params)
-          const context = this.options.host?.context
-          if (context === undefined) throw externalUnavailable('host.getContext')
-          return context()
+          const read = this.options.host?.context
+          if (read === undefined) throw externalUnavailable('host.getContext')
+          const backgroundApproved = this.options.backgroundApproved?.(ctx.pluginId)
+          return {
+            ...read(),
+            fileAccessSupported: this.options.files !== undefined,
+            fileWatchSupported: this.options.watch !== undefined,
+            ...(backgroundApproved === undefined ? {} : { backgroundApproved })
+          }
         }
       case 'network.fetch':
         return (params, ctx) => this.networkFetch(params, ctx)

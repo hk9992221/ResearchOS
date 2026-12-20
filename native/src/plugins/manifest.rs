@@ -48,6 +48,7 @@ pub struct Manifest {
     pub renderer: Option<String>,
     pub permissions: Vec<String>,
     pub contributes: Value,
+    pub activation_events: Option<Vec<String>>,
 }
 
 /// One validated contribution row: `{id, title, permissions?}`.
@@ -179,6 +180,7 @@ pub fn parse_manifest(value: &Value) -> Result<Manifest, AppError> {
             "renderer",
             "permissions",
             "contributes",
+            "activationEvents",
         ],
     )?;
     let id = string_field(map, "id")?;
@@ -249,6 +251,10 @@ pub fn parse_manifest(value: &Value) -> Result<Manifest, AppError> {
     if optional_string(map, "description")?.is_some_and(|d| d.chars().count() > 2000) {
         return Err(invalid("description exceeds 2000 characters"));
     }
+    let activation_events = map
+        .get("activationEvents")
+        .map(|events| parse_events(events, &contributes))
+        .transpose()?;
     Ok(Manifest {
         id,
         name,
@@ -259,7 +265,56 @@ pub fn parse_manifest(value: &Value) -> Result<Manifest, AppError> {
         renderer,
         permissions,
         contributes,
+        activation_events,
     })
+}
+
+pub(super) fn valid_contribution_id(id: &str) -> bool {
+    id.len() <= 128
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
+}
+
+fn parse_events(value: &Value, contributes: &Value) -> Result<Vec<String>, AppError> {
+    let events = value
+        .as_array()
+        .filter(|list| list.len() <= 200)
+        .ok_or_else(|| invalid("activationEvents must be an array of at most 200 events"))?;
+    let mut result = Vec::new();
+    for item in events {
+        let event = item
+            .as_str()
+            .ok_or_else(|| invalid("activationEvents must contain strings"))?;
+        if result.iter().any(|prior| prior == event) {
+            return Err(invalid("activationEvents must be unique"));
+        }
+        if !matches!(event, "onPanel" | "onCommand" | "onWorkspaceOpen") {
+            let (kind, id) = event
+                .split_once(':')
+                .ok_or_else(|| invalid("unknown activation event"))?;
+            let has_id = |group: &str| -> Result<bool, AppError> {
+                Ok(contribution_items(contributes, group)?
+                    .iter()
+                    .any(|row| row.get("id").and_then(Value::as_str) == Some(id)))
+            };
+            let valid = valid_contribution_id(id)
+                && match kind {
+                    "onPanel" => has_id("sidebar")? || has_id("inspector")?,
+                    "onCommand" => has_id("commands")?,
+                    "onEvent" => true,
+                    _ => false,
+                };
+            if !valid {
+                return Err(invalid(format!(
+                    "unknown activation event or contribution {event}"
+                )));
+            }
+        }
+        result.push(event.to_owned());
+    }
+    Ok(result)
 }
 
 fn contribution_items<'a>(
@@ -282,6 +337,18 @@ fn contribution_items<'a>(
 }
 
 impl Manifest {
+    /// The existing contributions snapshot also carries activation metadata.
+    pub fn snapshot(&self) -> Value {
+        let mut value = self.contributes.clone();
+        if let Some(map) = value.as_object_mut() {
+            map.remove("activationEvents");
+            if let Some(events) = &self.activation_events {
+                map.insert("activationEvents".into(), serde_json::json!(events));
+            }
+        }
+        value
+    }
+
     pub fn commands(&self) -> Result<Vec<CommandContribution>, AppError> {
         contribution_items(&self.contributes, "commands")?
             .into_iter()
@@ -446,12 +513,6 @@ fn allowed_keys(row: &Map<String, Value>, fields: &[&str]) -> Result<(), AppErro
 }
 fn validate_contributions(value: &Value, declared: &[String]) -> Result<(), AppError> {
     let mut seen = std::collections::HashSet::new();
-    let stable = |s: &str| {
-        s.len() <= 128
-            && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && s.bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
-    };
     for (kind, rows) in value
         .as_object()
         .ok_or_else(|| invalid("expected contributions"))?
@@ -473,7 +534,7 @@ fn validate_contributions(value: &Value, declared: &[String]) -> Result<(), AppE
             allowed_keys(row, fields)?;
             let id = string_field(row, "id")?;
             let title = string_field(row, "title")?;
-            if !stable(&id)
+            if !valid_contribution_id(&id)
                 || !seen.insert(id)
                 || seen.len() > 200
                 || title.trim().is_empty()
@@ -481,7 +542,7 @@ fn validate_contributions(value: &Value, declared: &[String]) -> Result<(), AppE
             {
                 return Err(invalid("invalid or duplicate contribution"));
             }
-            if kind == "editor" && !stable(&string_field(row, "command")?) {
+            if kind == "editor" && !valid_contribution_id(&string_field(row, "command")?) {
                 return Err(invalid("invalid editor command"));
             }
             if fields.contains(&"entry") {
@@ -524,6 +585,37 @@ mod tests {
         assert!(validate_relative_path("renderer.js").is_ok());
         for bad in ["../x", "/etc/passwd", "a//b", "a/./b", "a\\b"] {
             assert!(validate_relative_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn activation_events_are_validated_against_contributions() {
+        let mut manifest = json!({
+            "id": "lab", "name": "Lab", "version": "1.0.0",
+            "apiVersion": 1, "main": "main.js", "permissions": [],
+            "contributes": {
+                "commands": [{"id": "run", "title": "Run"}],
+                "sidebar": [{"id": "view", "title": "View", "entry": "renderer"}]
+            }
+        });
+        for events in [
+            json!([]),
+            json!(["onPanel", "onCommand", "onWorkspaceOpen"]),
+            json!(["onPanel:view", "onCommand:run", "onEvent:project.changed"]),
+        ] {
+            manifest["activationEvents"] = events;
+            assert!(parse_manifest(&manifest).is_ok());
+        }
+        for events in [
+            json!(null),
+            json!(["onPanel:run"]),
+            json!(["onCommand:missing"]),
+            json!(["onEvent:"]),
+            json!(["onPanel", "onPanel"]),
+            json!(["*"]),
+        ] {
+            manifest["activationEvents"] = events;
+            assert!(parse_manifest(&manifest).is_err(), "{manifest}");
         }
     }
 

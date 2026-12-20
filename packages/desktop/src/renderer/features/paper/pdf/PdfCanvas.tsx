@@ -39,6 +39,7 @@ export interface PdfCanvasProps {
   readonly zoom: number
   readonly fit: PdfFit
   readonly annotations: readonly PaperAnnotation[]
+  readonly focusY?: number
   readonly focusAnnotation: { id: string } | null
   readonly search: PageSearch | null
   readonly onSearchChange: (search: PageSearch | null) => void
@@ -70,6 +71,7 @@ export default function PdfCanvas({
   fit,
   annotations,
   focusAnnotation,
+  focusY,
   search,
   onSearchChange,
   onSearchJump,
@@ -301,6 +303,15 @@ export default function PdfCanvas({
   }, [annotations, fileHash, pageNo, readyPage, display.width, display.height])
 
   useEffect(() => {
+    if (focusY === undefined || focusAnnotation || readyPage?.number !== pageNo) return
+    const host = containerRef.current
+    const frame = pageFrameRef.current
+    if (!host || !frame) return
+    const pageBounds = frame.getBoundingClientRect()
+    host.scrollTop += pageBounds.top + pageBounds.height * focusY - host.getBoundingClientRect().top - host.clientHeight * 0.18
+  }, [readyPage, pageNo, focusY, focusAnnotation])
+
+  useLayoutEffect(() => {
     if (focusAnnotation === null || readyPage?.number !== pageNo) return
     const frame = pageFrameRef.current
     if (frame === null) return
@@ -383,9 +394,9 @@ export default function PdfCanvas({
         layer={readyPage?.number === pageNo ? readyPage : null}
       />
     )}
-    <div ref={containerRef} className={styles.canvasArea} onMouseUp={captureSelection}>
+    <div data-pdf-scroll ref={containerRef} className={styles.canvasArea} onMouseUp={captureSelection}>
       {page !== null && (
-        <div ref={pageFrameRef} className={styles.pageFrame} style={pageStyle}>
+        <div data-pdf-frame ref={pageFrameRef} className={styles.pageFrame} style={pageStyle}>
           <canvas ref={canvasRef} className={styles.pageCanvas} />
           <div className={styles.highlightLayer} aria-hidden="true">
             {annotations.map((annotation) => (

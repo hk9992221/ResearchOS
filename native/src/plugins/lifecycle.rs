@@ -39,7 +39,7 @@ fn record(m: &manifest::Manifest, source: Origin) -> PluginRecord {
         permissions: m.permissions.clone(),
         granted: vec![],
         network_domains: vec![],
-        contributions: m.contributes.clone(),
+        contributions: m.snapshot(),
         renderer: m.renderer.clone(),
         warnings: vec![],
         last_error: None,
@@ -181,7 +181,7 @@ impl PluginHandler {
                     self.router.watches.release(Some(&id), None, None);
                 }
                 self.changed(&id, Some(row.enabled));
-                to_info(&row)
+                self.project(w, &row)?
             }
             "plugins.setAutoUpdate" => {
                 let id = plugin_id(map)?;
@@ -242,7 +242,7 @@ impl PluginHandler {
         if activate {
             let mut params = map.clone();
             params.insert("pluginId".into(), json!(id));
-            self.enable(ctx, &Payload::Value(Value::Object(params)))?;
+            self.enable(w, &Payload::Value(Value::Object(params)))?;
         } else {
             self.changed(&id, Some(false))
         }
@@ -260,7 +260,14 @@ impl PluginHandler {
     }
     fn resume_row(&self, ctx: &RequestContext, row: &PluginRecord) -> Result<(), AppError> {
         if row.enabled {
-            self.enable(ctx,&Payload::Value(json!({"pluginId":row.id,"permissions":row.granted,"networkDomains":row.network_domains})))?;
+            self.enable(
+                self.workspace(ctx)?,
+                &Payload::Value(json!({
+                    "pluginId": row.id,
+                    "permissions": row.granted,
+                    "networkDomains": row.network_domains
+                })),
+            )?;
         }
         Ok(())
     }
@@ -302,6 +309,7 @@ impl PluginHandler {
         let mut moved_old = false;
         let mut moved_new = false;
         let mut moved_objects = false;
+        let mut preserved = false;
         let attempt = (|| -> Result<Value, AppError> {
             fs::rename(&dest, &backup).map_err(io_error)?;
             moved_old = true;
@@ -313,6 +321,7 @@ impl PluginHandler {
                 fs::rename(backup.join("blobs"), dest.join("blobs")).map_err(io_error)?;
                 moved_objects = true;
             }
+            preserved = self.store.preserve_activation(w, &old, m)?;
             self.store.save(w, &next, false)?;
             if old.enabled {
                 next.enabled = true;
@@ -333,6 +342,9 @@ impl PluginHandler {
             }
             if moved_old {
                 fs::rename(&backup, &dest).map_err(io_error)?
+            }
+            if preserved {
+                self.store.set_activation(w, id, "developer")?;
             }
             self.store.save(w, &old, false)?;
             self.resume_row(ctx, &old)
@@ -362,10 +374,7 @@ impl PluginHandler {
                 return Err(io_error(error));
             }
         }
-        if let Err(error) =
-            self.store
-                .execute(w, "DELETE FROM plugins WHERE id=?", rusqlite::params![id])
-        {
+        if let Err(error) = self.store.remove(w, id) {
             if exists {
                 if let Err(restore) = fs::rename(&old, &dir) {
                     let recovery = backup.keep();

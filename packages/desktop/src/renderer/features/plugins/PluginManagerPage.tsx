@@ -400,6 +400,11 @@ export function PluginManagerPage(): JSX.Element {
           <InstalledPluginsView
             plugins={plugins}
             busy={busy}
+            onActivation={(plugin, mode, confirmBackground) =>
+              void run(`activation:${plugin.id}`, async () => {
+                await ipc.invoke('plugins.activation.set', { pluginId: plugin.id, mode, confirmBackground })
+              })
+            }
             onEnable={enable}
             onDisable={(plugin) =>
               void run(`disable:${plugin.id}`, async () => {

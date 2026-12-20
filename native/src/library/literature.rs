@@ -150,6 +150,68 @@ impl<'a> Literature<'a> {
         })
     }
 
+    fn require_record(&self, paper_id: &str) -> StorageResult<PaperRecord> {
+        if !is_valid_id(paper_id) {
+            return Err(invalid("无效的文献 ID", "paper_id"));
+        }
+        self.global()?.with_app(|conn| {
+            paper_row(conn, paper_id).map_err(internal)?.ok_or_else(|| {
+                AppError::new(ErrorCode::NotFound, "文献不存在").detail("paper_id", paper_id)
+            })
+        })
+    }
+
+    /// Resolve an explicit version only through its project paper and parent attachment.
+    pub fn revision_path(
+        &self,
+        project_id: &str,
+        paper_id: &str,
+        revision_id: &str,
+    ) -> StorageResult<String> {
+        if !is_valid_id(project_id) || !is_valid_id(paper_id) || !is_valid_id(revision_id) {
+            return Err(invalid("无效的文献附件位置", "revisionId"));
+        }
+        let paper = self.require_record(paper_id)?;
+        let project = self.project_handle(project_id)?;
+        if paper_id == revision_id {
+            let legacy = format!("library/papers/{paper_id}/source.pdf");
+            if paper.file_path.as_deref() == Some(legacy.as_str())
+                && project.with_app(|db| {
+                    db.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM project_papers p
+                         WHERE p.project_id=? AND p.paper_id=?
+                         AND NOT EXISTS (SELECT 1 FROM paper_sources s WHERE s.paper_id=p.paper_id))",
+                        params![project_id, paper_id],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(internal)
+                })?
+            {
+                return Ok(legacy);
+            }
+        }
+        let (hash, size) = project.with_app(|db| {
+            db.query_row(
+                "SELECT r.file_hash,r.file_size FROM project_papers p
+                 JOIN paper_sources s ON s.paper_id=p.paper_id
+                 JOIN paper_attachments a ON a.paper_id=s.paper_id AND a.kind='pdf'
+                 JOIN paper_attachment_revisions r ON r.attachment_id=a.id
+                 WHERE p.project_id=? AND p.paper_id=? AND r.id=?",
+                params![project_id, paper_id, revision_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)),
+            )
+            .optional()
+            .map_err(internal)?
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound, "文献附件不存在"))
+        })?;
+        let relative = object_path(project_id, &hash, "pdf")?;
+        let file = super::resource::WorkspaceFiles::resolve(&self.root()?, &relative)?;
+        if size != file.size {
+            return Err(AppError::new(ErrorCode::Conflict, "文献附件已更改"));
+        }
+        Ok(relative)
+    }
+
     pub(super) fn root(&self) -> StorageResult<std::path::PathBuf> {
         let root = self
             .session
@@ -161,9 +223,7 @@ impl<'a> Literature<'a> {
         Ok(root)
     }
 
-    /// Real page count of the paper's local PDF copy.
-    pub fn paper_page_count(&self, paper_id: &str) -> StorageResult<Option<u32>> {
-        let paper = self.require_paper(paper_id)?;
+    fn page_count(&self, paper: &Value) -> StorageResult<Option<u32>> {
         let Some(relative) = paper.get("filePath").and_then(Value::as_str) else {
             return Ok(None);
         };
@@ -178,6 +238,11 @@ impl<'a> Literature<'a> {
         let Ok(data) = std::fs::read(&file.absolute) else {
             return Ok(None);
         };
+        if paper["revisionId"].is_string()
+            && paper["fileHash"].as_str() != Some(&crate::storage::sha256::hex_digest(&data))
+        {
+            return Err(AppError::new(ErrorCode::Conflict, "文献附件已更改"));
+        }
         let pages = pdf::page_count(&data);
         Ok((pages > 0).then_some(pages))
     }
@@ -211,6 +276,7 @@ impl<'a> Literature<'a> {
                 else {
                     continue;
                 };
+                let paper = paper.in_project(conn, project_id)?;
                 let metadata = link
                     .metadata
                     .clone()
@@ -313,10 +379,44 @@ impl<'a> Literature<'a> {
         Ok(items)
     }
 
+    /// Older clients omit the project on read-only diagnostics. Never guess
+    /// which edition is intended when two projects link the same paper.
+    pub(crate) fn diagnostic_paper(&self, project: Option<&str>, id: &str) -> StorageResult<Value> {
+        if let Some(project) = project {
+            return self.get_paper(project, id);
+        }
+        let mut scope = None;
+        for info in self
+            .session
+            .projects(self.workspace, true)
+            .map_err(storage)?
+        {
+            let p = info.project_id;
+            if self.project_handle(&p)?.with_app(|c| {
+                c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_papers WHERE project_id=? AND paper_id=?)",
+                    params![p, id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(internal)
+            })? {
+                if scope.is_some() {
+                    return Err(invalid("文献已关联多个项目，请指定项目", "projectId"));
+                }
+                scope = Some(p);
+            }
+        }
+        if let Some(project) = scope {
+            self.get_paper(&project, id)
+        } else {
+            self.require_paper(id)
+        }
+    }
+
     pub fn get_paper(&self, project_id: &str, paper_id: &str) -> StorageResult<Value> {
         self.project_info(project_id)?;
         let handle = self.project_handle(project_id)?;
-        let paper = self.require_paper(paper_id)?;
+        let paper = self.require_record(paper_id)?;
         let root = self.root()?;
         handle.with_app(|conn| {
             let metadata = conn
@@ -329,13 +429,7 @@ impl<'a> Literature<'a> {
                 .ok()
                 .flatten()
                 .flatten()
-                .unwrap_or_else(|| {
-                    paper
-                        .get("metadata")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned()
-                });
+                .unwrap_or_else(|| paper.raw_metadata.clone());
             let linked_at = conn
                 .query_row(
                     "SELECT linked_at FROM project_papers WHERE project_id = ? AND paper_id = ?",
@@ -354,7 +448,7 @@ impl<'a> Literature<'a> {
             }
             let note_id = note_ids(conn, project_id)?.get(paper_id).cloned();
             let parsed = parse_metadata(&metadata);
-            let row = PaperRecord::from_value(&paper);
+            let row = paper.in_project(conn, project_id)?;
             Ok(row.view(&metadata, &parsed, note_id, linked_at, row.broken(&root)))
         })
     }
@@ -365,6 +459,7 @@ impl<'a> Literature<'a> {
         self.project_info(project_id)?;
         let handle = self.project_handle(project_id)?;
         handle.with_app(|conn| {
+            require_linked(conn, project_id, paper_id)?;
             let mut statement = conn
                 .prepare(
                     "SELECT id, paper_id, project_id, note_id, evidence_id, page_no, rects,
@@ -392,20 +487,30 @@ impl<'a> Literature<'a> {
         input: &CreateAnnotation,
     ) -> StorageResult<Value> {
         self.require_active(project_id)?;
-        self.require_paper(paper_id)?;
+        let mut paper = self.get_paper(project_id, paper_id)?;
         let handle = self.project_handle(project_id)?;
-        let linked = handle.with_app(|conn| {
-            conn.query_row(
-                "SELECT 1 FROM project_papers WHERE project_id = ? AND paper_id = ?",
-                params![project_id, paper_id],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(internal)
-        })?;
-        if linked.is_none() {
-            return Err(AppError::new(ErrorCode::Conflict, "论文尚未关联到该项目")
-                .detail("paper_id", paper_id));
+        if let Some(locator) = &input.locator {
+            if let Some(revision) = locator.get("revisionId").and_then(Value::as_str) {
+                let file = self.attachment(project_id, paper_id, revision)?;
+                if file["kind"] != "pdf" {
+                    return Err(invalid("请选择 PDF 版本", "revisionId"));
+                }
+                paper["filePath"] = file["path"].clone();
+                paper["fileHash"] = file["hash"].clone();
+                paper["revisionId"] = file["revisionId"].clone();
+            }
+            if locator
+                .get("revisionId")
+                .is_some_and(|id| !id.is_string() || id != &paper["revisionId"])
+                || locator
+                    .get("fileHash")
+                    .is_some_and(|hash| hash != &paper["fileHash"])
+                || ["anchorId", "documentId", "translationId", "blockId"]
+                    .iter()
+                    .any(|key| locator.get(key).is_some())
+            {
+                return Err(invalid("阅读位置不属于当前 PDF", "locator"));
+            }
         }
         if input.page_no < 1 {
             return Err(
@@ -413,7 +518,7 @@ impl<'a> Literature<'a> {
                     .detail("field", "page_no"),
             );
         }
-        let page_count = self.paper_page_count(paper_id)?;
+        let page_count = self.page_count(&paper)?;
         match page_count {
             None => {
                 return Err(AppError::new(
@@ -452,10 +557,14 @@ impl<'a> Literature<'a> {
             Some(Value::Object(map)) => map.clone(),
             _ => Map::new(),
         };
+        if let Some(revision) = paper["revisionId"].as_str() {
+            locator.insert("revisionId".into(), json!(revision));
+        }
         locator.insert("pageNo".into(), json!(input.page_no));
         locator.insert("rects".into(), rects.clone());
         let locator_value = Value::Object(locator);
         handle.with_app(|conn| {
+            require_linked(conn, project_id, paper_id)?;
             conn.execute(
                 "INSERT INTO paper_annotations(id, paper_id, project_id, note_id, evidence_id,
                     page_no, rects, quote, color, locator, created_at, updated_at)
@@ -548,12 +657,13 @@ impl<'a> Literature<'a> {
         let handle = self.project_handle(project_id)?;
         let root = self.root()?;
         handle.with_app(|conn| {
+            require_linked(conn, project_id, paper_id)?;
             let row = conn
                 .query_row(
                     "SELECT id, title, file_path, kind, description, paper_id, meta_json,
                             file_hash, file_mtime, file_state, created_at, updated_at, deleted_at
                        FROM notes
-                      WHERE kind = 'paper_note' AND paper_id = ?
+                      WHERE kind = 'paper_note' AND paper_id = ? AND deleted_at IS NULL
                       ORDER BY created_at, id LIMIT 1",
                     params![paper_id],
                     note_row,
@@ -563,6 +673,12 @@ impl<'a> Literature<'a> {
             let Some(note) = row else {
                 return Ok(Value::Null);
             };
+            if !note
+                .file_path
+                .starts_with(&format!("projects/{project_id}/notes/"))
+            {
+                return Err(invalid("笔记不属于当前项目", "file_path"));
+            }
             let fields = decode_fields(&note.meta_json);
             let (body_md, body_hash) = match read_note_body(&root, &note.file_path) {
                 Ok(file) => (
@@ -583,6 +699,37 @@ impl<'a> Literature<'a> {
 
 /* ------------------------------------------------------------- paper rows */
 
+pub(crate) fn object_path(project_id: &str, hash: &str, kind: &str) -> StorageResult<String> {
+    if !is_valid_id(project_id)
+        || hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase())
+    {
+        return Err(invalid("无效的附件摘要或项目", "fileHash"));
+    }
+    let extension = match kind {
+        "pdf" => "pdf",
+        "document" | "translation" => "json",
+        "file" => "bin",
+        _ => return Err(invalid("无效的附件类型", "kind")),
+    };
+    Ok(format!(
+        "projects/{project_id}/attachments/papers/{hash}.{extension}"
+    ))
+}
+
+fn require_linked(db: &Connection, project: &str, paper: &str) -> StorageResult<()> {
+    db.query_row(
+        "SELECT 1 FROM project_papers WHERE project_id=? AND paper_id=?",
+        params![project, paper],
+        |_| Ok(()),
+    )
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| AppError::new(ErrorCode::NotFound, "论文尚未关联到该项目"))
+}
+
 struct PaperRecord {
     id: String,
     zotero_library_id: String,
@@ -592,6 +739,8 @@ struct PaperRecord {
     file_path: Option<String>,
     file_hash: Option<String>,
     file_size: Option<i64>,
+    revision_id: Option<String>,
+    original_revision: Option<String>,
     file_state: String,
     source_state: String,
     last_synced_at: Option<String>,
@@ -600,38 +749,54 @@ struct PaperRecord {
 }
 
 impl PaperRecord {
-    fn from_value(value: &Value) -> Self {
-        let text = |key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned()
-        };
-        let optional = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-        Self {
-            id: text("id"),
-            zotero_library_id: text("zoteroLibraryId"),
-            zotero_key: text("zoteroKey"),
-            attachment_key: optional("attachmentKey"),
-            raw_metadata: text("metadata"),
-            file_path: optional("filePath"),
-            file_hash: optional("fileHash"),
-            file_size: value.get("fileSize").and_then(Value::as_i64),
-            file_state: text("fileState"),
-            source_state: text("sourceState"),
-            last_synced_at: optional("lastSyncedAt"),
-            imported_at: text("importedAt"),
-            updated_at: text("updatedAt"),
+    /// Missing row means an unmigrated source. A null primary explicitly clears the PDF.
+    fn in_project(mut self, conn: &Connection, project_id: &str) -> StorageResult<Self> {
+        let source = conn.query_row(
+            "SELECT s.primary_id,s.original_revision,s.synced_at,r.id,r.file_hash,r.file_size,s.attachment_key
+             FROM paper_sources s
+             LEFT JOIN paper_attachments a ON a.id=s.primary_id AND a.paper_id=s.paper_id
+                  AND a.kind='pdf' AND a.removed_at IS NULL
+             LEFT JOIN paper_attachment_revisions r ON r.id=a.current_revision AND r.attachment_id=a.id
+             WHERE s.paper_id=?", [&self.id],
+            |row| Ok((row.get::<_,Option<String>>(0)?,row.get::<_,Option<String>>(1)?,
+                  row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?,
+                  row.get::<_,Option<String>>(4)?,row.get::<_,Option<i64>>(5)?,row.get::<_,Option<String>>(6)?))
+        ).optional().map_err(internal)?;
+        if let Some((primary, original, synced, revision, hash, size, key)) = source {
+            if key.is_some() || original.is_none() {
+                self.attachment_key = key;
+            }
+            self.original_revision = original;
+            self.revision_id = revision;
+            self.last_synced_at = synced;
+            self.file_path = hash
+                .as_deref()
+                .map(|h| object_path(project_id, h, "pdf"))
+                .transpose()?;
+            self.file_hash = hash;
+            self.file_size = size;
+            self.file_state = if primary.is_some() && self.revision_id.is_none() {
+                "missing"
+            } else {
+                "ok"
+            }
+            .into();
+        } else if self
+            .file_path
+            .as_deref()
+            .is_some_and(|p| p != format!("library/papers/{}/source.pdf", self.id))
+        {
+            return Err(invalid("无效的文献副本路径", "file_path"));
         }
+        Ok(self)
     }
 
     fn broken(&self, root: &Path) -> bool {
         let Some(relative) = self.file_path.as_deref().filter(|v| !v.trim().is_empty()) else {
-            return true;
+            return self.file_state == "missing";
         };
-        match workspace_path(root, relative) {
-            Ok(path) => !path.exists(),
+        match super::resource::WorkspaceFiles::resolve(root, relative) {
+            Ok(file) => self.revision_id.is_some() && self.file_size != Some(file.size as i64),
             Err(_) => true,
         }
     }
@@ -657,6 +822,8 @@ impl PaperRecord {
             "filePath": self.file_path,
             "fileHash": self.file_hash,
             "fileSize": self.file_size,
+            "revisionId":self.revision_id,
+            "originalRevision":self.original_revision,
             "fileState": if broken { "missing" } else { self.file_state.as_str() },
             "sourceState": self.source_state,
             "lastSyncedAt": self.last_synced_at,
@@ -754,6 +921,8 @@ fn paper_row(conn: &Connection, paper_id: &str) -> rusqlite::Result<Option<Paper
                 file_path: row.get(5)?,
                 file_hash: row.get(6)?,
                 file_size: row.get(7)?,
+                revision_id: None,
+                original_revision: None,
                 file_state: row.get(8)?,
                 source_state: row.get(9)?,
                 last_synced_at: row.get(10)?,

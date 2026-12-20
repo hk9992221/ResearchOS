@@ -44,7 +44,7 @@ function store(db: Db, projectId: string, paperId: string, cell: MatrixCell) {
 
 function clean(entry: MatrixEntry): MatrixEntry {
   const value = entry.value.trim()
-  const hasPage = entry.source === 'pdf' || entry.source === 'annotation'
+  const hasPage = entry.source === 'pdf' || (entry.source === 'annotation' && !entry.anchorId)
   if (entry.missing && value || !entry.missing && !value && entry.confirmed) {
     throw appError(AppErrorCode.InvalidArgument, '请填写对比结果或标记为未提及')
   }
@@ -79,7 +79,8 @@ export class LiteratureMatrixService {
       const meta = paperMetadataOf(row)
       rows.push({
         paperId: row.id, title: meta.title, authors: meta.authors, year: meta.year || null,
-        hasPdf: !!row.filePath && row.fileState === 'ok' && !(broken ?? this.ctx.files.missing(row.id)),
+        hasPdf: !!row.filePath && row.fileState === 'ok' && !(broken ?? this.ctx.files.missing(row.id, row.filePath)),
+        ...(row.revisionId ? { revisionId:row.revisionId } : {}),
         cells: read(row.id)
       })
     }
@@ -169,7 +170,8 @@ export class LiteratureMatrixService {
       if ((prior?.revision ?? null) !== base) {
         throw appError(AppErrorCode.Conflict, '单元格已更新，请重新打开后核对')
       }
-      const title = paperMetadataOf(projectRow(this.ctx, projectId, paperId)).title
+      const paper = projectRow(this.ctx, projectId, paperId)
+      const title = paperMetadataOf(paper).title
       const log = (action: string) => this.ctx.events.emit(handle, {
         type: 'entity.updated', entityType: 'paper', entityId: paperId, actor,
         new: { matrix_column: columnId, confirmed: entry?.confirmed ?? null },
@@ -183,13 +185,24 @@ export class LiteratureMatrixService {
         return null
       }
       const next = clean(entry)
-      if (next.annotationId && (next.annotationId !== prior?.annotationId || next.page !== prior?.page)) {
-        const mark = db.prepare('SELECT page_no FROM paper_annotations WHERE id = ? AND project_id = ? AND paper_id = ?')
-          .get(next.annotationId, projectId, paperId) as { page_no: number } | undefined
+      delete next.revisionId
+      if (next.anchorId) {
+        if (next.source !== 'annotation' || next.annotationId ||
+          !db.prepare('SELECT 1 FROM paper_anchors WHERE paper_id=? AND id=?').get(paperId,next.anchorId))
+          throw appError(AppErrorCode.InvalidArgument, 'Invalid reading anchor')
+      } else if (next.annotationId && next.annotationId === prior?.annotationId && next.page === prior?.page) {
+        next.revisionId = prior.revisionId
+      } else if (next.annotationId) {
+        const mark = db.prepare("SELECT page_no,json_extract(locator,'$.revisionId') rid FROM paper_annotations WHERE id = ? AND project_id = ? AND paper_id = ?")
+          .get(next.annotationId, projectId, paperId) as { page_no: number; rid?: string } | undefined
+        next.revisionId = mark?.rid ?? paper.originalRevision ?? undefined
         if (!mark || mark.page_no !== next.page) throw appError(AppErrorCode.InvalidArgument, '原文高亮不属于该文献或页码不符')
       }
+      if (next.page && !next.annotationId) {
+        next.revisionId = prior && prior.page === next.page && prior.source === next.source ? prior.revisionId : paper.revisionId
+      }
       const confirmedDraft = prior?.origin === 'ai' && next.confirmed &&
-        (['value', 'missing', 'source', 'page', 'quote', 'locator', 'annotationId'] as const).every(key => next[key] === prior[key])
+        (['value', 'missing', 'source', 'page', 'quote', 'locator', 'annotationId', 'anchorId','revisionId'] as const).every(key => next[key] === prior[key])
       const saved = store(db, projectId, paperId, {
         ...next, columnId, revision: newId(this.ctx.clock), origin: confirmedDraft ? 'ai' : 'user'
       })
@@ -238,7 +251,7 @@ export class LiteratureMatrixService {
       for (const [columnId, draft] of drafts) {
         if (now.get(columnId) !== before.get(columnId)?.revision) continue
         saved.push(store(db, projectId, paperId, {
-          ...draft, columnId, revision: newId(this.ctx.clock), origin: 'ai'
+          ...draft, ...(draft.page && paper.revisionId ? { revisionId:paper.revisionId } : {}), columnId, revision: newId(this.ctx.clock), origin: 'ai'
         }))
       }
       if (saved.length) {

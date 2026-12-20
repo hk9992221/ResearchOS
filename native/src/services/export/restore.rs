@@ -137,6 +137,9 @@ fn validate(
         if preflight.version != schema {
             return Err(integrity());
         }
+        let project =
+            storage::open_read_only(&path, DatabaseKind::Project).map_err(|e| to_app_error(&e))?;
+        papers::validate_bundle(&project, pid, contents, &papers)?;
     }
     let warnings = manifest["warnings"]
         .as_array()
@@ -225,6 +228,10 @@ fn remap(db: &Connection, old: &str, new: &str) -> Result<()> {
     db.execute("DELETE FROM project_papers WHERE paper_id=?", [old])
         .map_err(sql)?;
     for q in [
+        "UPDATE paper_sources SET paper_id=? WHERE paper_id=?",
+        "UPDATE paper_attachments SET paper_id=? WHERE paper_id=?",
+        "UPDATE paper_anchors SET paper_id=? WHERE paper_id=?",
+        "UPDATE paper_annotations SET paper_id=? WHERE paper_id=?",
         "UPDATE notes SET paper_id=? WHERE paper_id=?",
         "UPDATE OR IGNORE entity_relations SET dst_id=? WHERE dst_type='paper' AND dst_id=?",
         "UPDATE evidence SET source_id=? WHERE source_type='paper' AND source_id=?",
@@ -269,7 +276,7 @@ impl Publication {
         raw: &Path,
         p: &Value,
         check: Check,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let old = required(p, "id")?;
         safe_id(old)?;
         let key = text(p, "zotero_key");
@@ -278,12 +285,19 @@ impl Publication {
         let final_id = existing.as_deref().unwrap_or(old);
         safe_id(final_id)?;
         remap(project, old, final_id)?;
+        let managed: bool = project
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM paper_sources WHERE paper_id=?)",
+                [final_id],
+                |row| row.get(0),
+            )
+            .map_err(sql)?;
         let relative = format!("library/papers/{final_id}/source.pdf");
         let target = root.join(&relative);
         ensure(root, &target)?;
         let src = raw.join(format!("workspace/library/papers/{old}/source.pdf"));
         let mut copied = false;
-        if !target.exists() && p["missing"] != true && src.is_file() {
+        if !managed && !target.exists() && p["missing"] != true && src.is_file() {
             let dir = target.parent().ok_or_else(integrity)?;
             if !dir.exists() {
                 fs::create_dir_all(dir).map_err(io)?;
@@ -296,7 +310,7 @@ impl Publication {
             self.papers.push(target.clone());
             copied = true;
         }
-        let available = target.is_file();
+        let available = !managed && target.is_file();
         let (bytes, hash) = if available {
             backup::sha256_file(&target)?
         } else {
@@ -318,7 +332,7 @@ impl Publication {
         } else if copied {
             db.execute("UPDATE papers SET file_path=?,file_hash=?,file_size=?,file_state='ok',updated_at=? WHERE id=?",params![relative,hash,bytes,now(),final_id]).map_err(sql)?;
         }
-        Ok(())
+        Ok(final_id.to_owned())
     }
 }
 fn rewrite(db: &Connection, old: &str, pid: &str) -> Result<i64> {
@@ -344,11 +358,13 @@ fn rewrite(db: &Connection, old: &str, pid: &str) -> Result<i64> {
             params![format!("projects/{pid}/"), prefix.len() + 1],
         )
         .map_err(sql)?;
-        db.execute(
+        for statement in [
             "UPDATE index_docs SET project_id=? WHERE project_id=?",
-            [pid, old],
-        )
-        .map_err(sql)?;
+            "UPDATE index_dirty SET project_id=? WHERE project_id=?",
+            "UPDATE paper_annotations SET project_id=? WHERE project_id=?",
+        ] {
+            db.execute(statement, [pid, old]).map_err(sql)?;
+        }
     }
     let mut broken = 0;
     let mut stmt = db
@@ -486,9 +502,10 @@ pub(super) fn run(core: &Core, ctx: &JobRunContext, plan: &Plan, args: &Value) -
         let staged = storage::open_for_write(&database, kind).map_err(|e| to_app_error(&e))?;
         let project = staged.unchecked_transaction().map_err(sql)?;
         let broken = rewrite(&project, old, &pid)?;
+        let mut changed = BTreeMap::new();
         for paper in &verified.papers {
             check()?;
-            publication.install_paper(
+            let resolved = publication.install_paper(
                 &global,
                 &project,
                 &workspace,
@@ -496,7 +513,14 @@ pub(super) fn run(core: &Core, ctx: &JobRunContext, plan: &Plan, args: &Value) -
                 paper,
                 &check,
             )?;
+            let from = required(paper, "id")?;
+            if from != resolved {
+                changed.insert(from.to_owned(), resolved);
+            }
         }
+        papers::remap_links(&project, &path, &pid, &changed, &check)?;
+        papers::clear_fulltext(&project)?;
+        backup::verify_paper_references(&pid, &project).map_err(|_| integrity())?;
         let at = now();
         let actor = if args["actor"] == "mcp" {
             "mcp"

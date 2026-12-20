@@ -77,9 +77,13 @@ export class PaperFileStore {
     return this.paths.abs(this.paths.paperDir(paperId))
   }
 
-  stat(paperId: string): CopyTarget {
+  stat(paperId: string, relative?: string | null): CopyTarget {
     validPaperId(paperId)
-    const absolutePath = this.paths.abs(this.paths.paperPdf(paperId))
+    if (relative === null) throw appError(AppErrorCode.NotFound, 'No PDF selected')
+    if (relative !== undefined && relative !== this.paths.paperPdf(paperId) &&
+        !/^projects\/[\w-]+\/attachments\/papers\/[a-f0-9]{64}\.pdf$/u.test(relative))
+      throw appError(AppErrorCode.InvalidArgument, 'Invalid PDF object path')
+    const absolutePath = this.paths.abs(relative ?? this.paths.paperPdf(paperId))
     let info
     try {
       info = statSync(absolutePath)
@@ -97,9 +101,9 @@ export class PaperFileStore {
     return { absolutePath, size: info.size, mtime: info.mtime }
   }
 
-  missing(paperId: string): boolean {
+  missing(paperId: string, relative?: string | null): boolean {
     try {
-      this.stat(paperId)
+      this.stat(paperId, relative)
       return false
     } catch {
       return true

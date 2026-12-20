@@ -77,6 +77,15 @@ export function resolveDocFilter(
   if (target.partition === 'project') {
     conditions.push('project_id = ?')
     args.push(target.projectId)
+    conditions.push("(entity_type <> 'paper' OR entity_id IN (SELECT paper_id FROM project_papers))")
+    // Never expose a retired revision while asynchronous reindexing is still pending.
+    conditions.push(`(source <> 'paper_fulltext' OR
+      (doc_id='paper:' || entity_id || ':fulltext' AND NOT EXISTS (
+        SELECT 1 FROM paper_sources s WHERE s.paper_id=entity_id))
+      OR EXISTS (SELECT 1 FROM paper_attachments a WHERE a.paper_id=entity_id AND a.removed_at IS NULL
+        AND doc_id='paper:' || a.paper_id || ':fulltext:' || a.current_revision))`)
+  } else {
+    conditions.push("source <> 'paper_fulltext'")
   }
   if (filters.sources !== undefined && filters.sources.length > 0) {
     for (const source of filters.sources) {
@@ -125,7 +134,7 @@ export function resolveDocFilter(
 
   const paperScope = paperScopeIds(globalDb, filters)
   if (paperScope !== undefined) {
-    const scoped = (filters.yearMin !== undefined || filters.yearMax !== undefined || filters.authors?.length) && target.partition === 'project' ? [] : paperDocIds(target, paperScope)
+    const scoped = paperDocIds(target, paperScope)
     allowed = restricted ? intersect(allowed ?? [], scoped) : scoped
     restricted = true
   }
@@ -222,6 +231,9 @@ function paperDocIds(target: SearchTarget, paperIds: readonly string[]): string[
     return out
   }
   if (paperIds.length === 0) return out
+  const bodies = target.db.prepare("SELECT doc_id FROM index_docs WHERE entity_type='paper' AND entity_id IN (" + placeholders(paperIds.length) + ")")
+    .pluck().all(...paperIds) as string[]
+  out.push(...bodies)
   const rows = target.db
     .prepare(`SELECT id FROM notes WHERE paper_id IN (${placeholders(paperIds.length)})`)
     .all(...paperIds) as Array<{ id: string }>

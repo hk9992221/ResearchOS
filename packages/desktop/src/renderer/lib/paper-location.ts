@@ -3,6 +3,11 @@ import { routeHref } from '../routes'
 
 export interface PaperLocation {
   readonly page: number | null
+  readonly document?: string
+  readonly translation?: string
+  readonly block?: string
+  readonly revision?: string
+  readonly anchor?: string
   readonly annotation?: string
   readonly query?: string
   readonly offset?: number
@@ -16,6 +21,11 @@ export function readPaperLocation(params: URLSearchParams): PaperLocation {
   const query = params.get('q')?.trim()
   return {
     page: Number.isSafeInteger(page) && page > 0 ? page : null,
+    ...(params.get('document') ? { document: params.get('document')! } : {}),
+    ...(params.get('translation') ? { translation: params.get('translation')! } : {}),
+    ...(params.get('block') ? { block: params.get('block')! } : {}),
+    ...(params.get('revision') ? { revision: params.get('revision')! } : {}),
+    ...(params.get('anchor') ? { anchor: params.get('anchor')! } : {}),
     ...(annotation ? { annotation } : {}),
     ...(query ? { query } : {}),
     ...(rawOffset !== null && rawOffset.trim() !== '' && Number.isSafeInteger(offset) && offset >= 0 ? { offset } : {})
@@ -23,12 +33,17 @@ export function readPaperLocation(params: URLSearchParams): PaperLocation {
 }
 
 export function hasPaperLocation(location: PaperLocation): boolean {
-  return location.page !== null || !!location.annotation || !!location.query || location.offset !== undefined
+  return !!location.document || !!location.translation || !!location.anchor || !!location.revision || location.page !== null || !!location.annotation || !!location.query || location.offset !== undefined
 }
 
 export function paperLocationParams(location: PaperLocation): URLSearchParams {
   const params = new URLSearchParams()
   if (location.page !== null) params.set('page', String(location.page))
+  if (location.document) params.set('document', location.document)
+  if (location.translation) params.set('translation', location.translation)
+  if (location.block) params.set('block', location.block)
+  if (location.anchor) params.set('anchor', location.anchor)
+  if (location.revision) params.set('revision', location.revision)
   if (location.annotation) params.set('annotation', location.annotation)
   if (location.query) params.set('q', location.query)
   if (location.offset !== undefined) params.set('offset', String(location.offset))

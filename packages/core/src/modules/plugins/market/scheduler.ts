@@ -56,7 +56,7 @@ export class PluginUpdateScheduler {
   start(): void {
     if (this.running) return
     this.running = true
-    this.arm(this.startupDelayMs)
+    if (this.market.pollIntervalMs() !== null) this.arm(this.startupDelayMs)
   }
 
   stop(): void {

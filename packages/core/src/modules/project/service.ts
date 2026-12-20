@@ -1,3 +1,4 @@
+import { hasPaperCopy } from '../literature/library/attachments'
 import { existsSync, rmSync } from 'node:fs'
 import * as path from 'node:path'
 
@@ -588,7 +589,7 @@ export class ProjectService {
 
   researchResume(id: string, positions: ResearchPosition[]): ResearchResume {
     this.get(id)
-    return readResearchResume(this.projectDb(id), this.clock, positions, (paperId) => this.paperRef(paperId), id)
+    return readResearchResume(this.projectDb(id), this.clock, positions, (paperId,reading) => this.paperRef(id,paperId,reading), id)
   }
 
   endSession(id: string, reminder: string, positions: ResearchPosition[]): ResearchSession {
@@ -719,7 +720,7 @@ export class ProjectService {
     const links = db
       .prepare(`SELECT paper_id FROM project_papers ORDER BY linked_at DESC, paper_id LIMIT ?`)
       .all(RESOURCE_LIMIT) as Array<{ paper_id: string }>
-    const papers: ResourcePaperRef[] = links.map((link) => this.paperRef(link.paper_id))
+    const papers: ResourcePaperRef[] = links.map((link) => this.paperRef(projectId,link.paper_id))
 
     const noteCounts: Record<string, number> = {}
     for (const row of db
@@ -808,7 +809,7 @@ export class ProjectService {
     return { papers, noteCounts, notes, experiments, taskBuckets, tasks }
   }
 
-  private paperRef(paperId: string): ResourcePaperRef {
+  private paperRef(projectId:string,paperId: string,reading?:ResearchPosition['reading']): ResourcePaperRef {
     const row = this.workspace.global.db
       .prepare(`SELECT metadata, file_path, file_state FROM papers WHERE id = ?`)
       .get(paperId) as { metadata: string; file_path: string | null; file_state: string } | undefined
@@ -824,6 +825,7 @@ export class ProjectService {
         missing = true
       }
     }
+    missing = !hasPaperCopy(this.projectDb(projectId),this.workspace.paths,paperId,!missing,reading)
     return { id: paperId, title: metadata.title, authors: metadata.authors, year: metadata.year, missing }
   }
 

@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 
 import type { PluginSlot, PluginSlotField } from '@researchos/shared'
 
+import { usePanelActivation } from './usePanelActivation'
 import { FramePanel } from './FramePanel'
 import styles from './DeclarativeSlot.module.css'
 
@@ -16,10 +17,17 @@ import styles from './DeclarativeSlot.module.css'
 export interface DeclarativeSlotProps {
   readonly slot: PluginSlot
   readonly pluginId: string
+  readonly panelId?: string
   readonly onCommand?: (command: string, values?: Record<string, string | boolean>) => void
 }
 
-export function DeclarativeSlot({ slot, pluginId, onCommand }: DeclarativeSlotProps): JSX.Element | null {
+export function DeclarativeSlot(props: DeclarativeSlotProps): JSX.Element {
+  return <MountedSlot key={JSON.stringify([props.pluginId, props.panelId])} {...props} />
+}
+
+function MountedSlot({ slot, pluginId, panelId, onCommand }: DeclarativeSlotProps): JSX.Element | null {
+  const { ready, fallback } = usePanelActivation(pluginId, panelId)
+  if (!ready) return fallback
   switch (slot.kind) {
     case 'text':
       return (

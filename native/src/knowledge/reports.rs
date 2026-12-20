@@ -33,7 +33,73 @@ pub(super) fn short(s: &str, limit: usize) -> String {
         )
     }
 }
-pub(super) fn paper(g: &Connection, d: &Domain, id: &str) -> Result<Value> {
+// Overview and resume run inside paired database locks. Resolve the exact
+// edition here without re-entering the project handle.
+fn has_edition(
+    c: &Connection,
+    d: &Domain,
+    pid: &str,
+    id: &str,
+    reading: &Value,
+    legacy: &Value,
+) -> Result<bool> {
+    let source = query(
+        c,
+        "SELECT primary_id FROM paper_sources WHERE paper_id=?",
+        [id],
+    )?
+    .pop();
+    let Some(source) = source else {
+        return Ok(!reading["document"].is_string()
+            && !reading["translation"].is_string()
+            && reading["revision"].as_str().is_none_or(|r| r == id)
+            && legacy["file_state"] == "ok"
+            && text(legacy, "file_path") == format!("library/papers/{id}/source.pdf")
+            && write::abs_path(d.root(), text(legacy, "file_path")).is_ok());
+    };
+    let available = |kind: &str, revision: Option<&str>, parent: Option<&str>| -> Result<bool> {
+        let file = query(
+            c,
+            "SELECT r.file_hash,r.file_size,r.parent_revision FROM paper_attachments a
+          JOIN paper_attachment_revisions r ON r.attachment_id=a.id
+          WHERE a.paper_id=?1 AND a.kind=?2 AND ((?3 IS NOT NULL AND r.id=?3) OR
+             (?3 IS NULL AND a.id=?4 AND r.id=a.current_revision AND a.removed_at IS NULL))",
+            params![id, kind, revision, source["primary_id"].as_str()],
+        )?
+        .pop();
+        let Some(f) = file else { return Ok(false) };
+        if parent.is_some_and(|v| f["parent_revision"] != v) {
+            return Ok(false);
+        }
+        let rel = crate::library::literature::object_path(pid, text(&f, "file_hash"), kind)?;
+        Ok(
+            crate::library::managed_path(d.root(), &rel).is_ok_and(|path| {
+                path.metadata()
+                    .is_ok_and(|m| Some(m.len()) == f["file_size"].as_u64())
+            }),
+        )
+    };
+    let pdf = reading["revision"].as_str();
+    if let Some(doc) = reading["document"].as_str() {
+        if !available("document", Some(doc), pdf)? {
+            return Ok(false);
+        }
+        if let Some(translation) = reading["translation"].as_str() {
+            return available("translation", Some(translation), Some(doc));
+        }
+        return Ok(true);
+    }
+    available("pdf", pdf, None)
+}
+
+pub(super) fn paper(
+    c: &Connection,
+    g: &Connection,
+    d: &Domain,
+    pid: &str,
+    id: &str,
+    reading: &Value,
+) -> Result<Value> {
     let Some(row) = query(
         g,
         "SELECT metadata,file_path,file_state FROM papers WHERE id=?",
@@ -44,7 +110,18 @@ pub(super) fn paper(g: &Connection, d: &Domain, id: &str) -> Result<Value> {
             json!({"id":id,"title":id.chars().take(8).collect::<String>(),"authors":"","year":0,"missing":true}),
         );
     };
-    let m = parsed(text(&row, "metadata"));
+    let local = query(
+        c,
+        "SELECT metadata FROM paper_library WHERE project_id=? AND paper_id=?",
+        params![pid, id],
+    )?
+    .pop();
+    let m = parsed(
+        local
+            .as_ref()
+            .and_then(|v| v["metadata"].as_str())
+            .unwrap_or_else(|| text(&row, "metadata")),
+    );
     let mut names = vec![];
     for k in ["creators", "author"] {
         for v in array(&m[k]) {
@@ -65,20 +142,19 @@ pub(super) fn paper(g: &Connection, d: &Domain, id: &str) -> Result<Value> {
         .or_else(|| text(&m, "date").get(..4)?.parse().ok())
         .or_else(|| m["year"].as_i64())
         .unwrap_or(0);
-    let missing =
-        row["file_state"] != "ok" || write::abs_path(d.root(), text(&row, "file_path")).is_err();
+    let missing = !has_edition(c, d, pid, id, reading, &row)?;
     Ok(
         json!({"id":id,"title":text(&m,"title"),"authors":names.join(", "),"year":year,"missing":missing}),
     )
 }
-fn papers(c: &Connection, g: &Connection, d: &Domain, limit: i64) -> Result<Vec<Value>> {
+fn papers(c: &Connection, g: &Connection, d: &Domain, pid: &str, limit: i64) -> Result<Vec<Value>> {
     query(
         c,
         "SELECT paper_id FROM project_papers ORDER BY linked_at DESC,paper_id LIMIT ?",
         [limit],
     )?
     .iter()
-    .map(|v| paper(g, d, text(v, "paper_id")))
+    .map(|v| paper(c, g, d, pid, text(v, "paper_id"), &Value::Null))
     .collect()
 }
 fn notes(c: &Connection, limit: i64) -> Result<Vec<Value>> {
@@ -190,7 +266,7 @@ fn overview(
                     json!({"weekPlanned":false,"items":tasks(c,"my")?})
                 }
                 "recentNotes" => json!(notes(c, 5)?),
-                "literature" => json!(papers(c, g, d, 5)?),
+                "literature" => json!(papers(c, g, d, &p.id, 5)?),
                 "blockedTasks" => {
                     pending = true;
                     json!({"items":tasks(c,"blocked")?})
@@ -239,7 +315,7 @@ pub(super) fn handle(d: &Domain, a: &Args, ch: &str) -> Result<Value> {
         )?);
         let buckets=counts(query(c,&format!("SELECT \"column\" k,count(*) n FROM tasks WHERE deleted_at IS NULL{} GROUP BY \"column\"",task_terminal_scope(c)?),[])?);
         Ok(
-            json!({"papers":papers(c,g,d,20)?,"noteCounts":note_counts,"notes":notes(c,20)?,"experiments":experiments(c,20)?,"taskBuckets":buckets,"tasks":tasks(c,"resources")?}),
+            json!({"papers":papers(c,g,d,&pid,20)?,"noteCounts":note_counts,"notes":notes(c,20)?,"experiments":experiments(c,20)?,"taskBuckets":buckets,"tasks":tasks(c,"resources")?}),
         )
     })
 }

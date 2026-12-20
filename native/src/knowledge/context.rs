@@ -115,7 +115,7 @@ impl Data {
             [pid],
         )? {
             let id = text(&link, "paper_id");
-            let mut p = reports::paper(g, d, id)?;
+            let mut p = reports::paper(c, g, d, pid, id, &Value::Null)?;
             p["createdAt"] = link["linked_at"].clone();
             rows.insert(key("paper", id), p);
         }

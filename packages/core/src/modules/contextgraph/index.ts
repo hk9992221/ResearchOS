@@ -1,3 +1,4 @@
+import { hasPaperCopy } from '../literature/library/attachments'
 import type {
   ContextBacklink,
   ContextEntityKind,
@@ -749,7 +750,7 @@ export class ContextGraphService {
         id,
         title: metadata.title === '' ? shortId(id) : metadata.title,
         year,
-        hasCopy: row.file_path !== null && row.file_path !== ''
+        hasCopy: hasPaperCopy(db,this.workspace.paths,id,!!row.file_path)
       })
     }
     items.sort((left, right) => {

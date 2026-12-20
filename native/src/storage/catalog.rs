@@ -291,8 +291,26 @@ pub const PROJECT: &[Migration] = &[
             "../../../packages/core/src/db/migrations/project/0511_search_lifecycle.sql"
         ),
     },
+    Migration {
+        version: 512,
+        name: "paper_attachments",
+        checksum: "7bd9c56ae57087703fc5fbf4f3cda52454aec5222fde574edc1f40e36231ca2d",
+        band: "rewrite",
+        sql: include_str!(
+            "../../../packages/core/src/db/migrations/project/0512_paper_attachments.sql"
+        ),
+    },
+    Migration {
+        version: 513,
+        name: "paper_source_key",
+        checksum: "9551daa162cf504012c31be9c233e35ce70d1d68c315d63fd6e70acb872a4fe3",
+        band: "rewrite",
+        sql: include_str!(
+            "../../../packages/core/src/db/migrations/project/0513_paper_source_key.sql"
+        ),
+    },
 ];
 
 /// Version this build migrates each database kind to.
 pub const TARGET_GLOBAL: i64 = 511;
-pub const TARGET_PROJECT: i64 = 511;
+pub const TARGET_PROJECT: i64 = 513;

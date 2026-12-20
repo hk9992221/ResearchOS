@@ -15,7 +15,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tempfile::NamedTempFile;
 
 pub(super) type Progress<'a> = dyn Fn(usize, usize, &str) -> Result<()> + 'a;
 
@@ -218,7 +217,15 @@ pub(super) fn dispatch(h: &LibraryHandlers, ctx: &RequestContext, ch: &str, m: &
     Ok(json!({"jobId":id}))
 }
 
-fn stream(path: &Path, mut output: Option<&mut fs::File>) -> Result<(String, u64)> {
+fn stream(path: &Path, output: Option<&mut fs::File>) -> Result<(String, u64)> {
+    stream_object(path, output, true)
+}
+
+pub(super) fn stream_object(
+    path: &Path,
+    mut output: Option<&mut fs::File>,
+    pdf: bool,
+) -> Result<(String, u64)> {
     let mut file = fs::File::open(path).map_err(db)?;
     if !file.metadata().map_err(db)?.is_file() {
         return Err(bad("只支持常规 PDF 文件"));
@@ -228,7 +235,8 @@ fn stream(path: &Path, mut output: Option<&mut fs::File>) -> Result<(String, u64
     let mut size = 0u64;
     loop {
         let n = file.read(&mut buffer).map_err(db)?;
-        if size == 0
+        if pdf
+            && size == 0
             && !buffer[..n.min(1024)]
                 .windows(5)
                 .any(|head| head == b"%PDF-")
@@ -262,88 +270,16 @@ pub(super) fn local(l: &Literature, row: &Value) -> Result<PathBuf> {
     }
     Ok(WorkspaceFiles::resolve(&l.root()?, relative)?.absolute)
 }
-pub(super) fn store_copy(
-    l: &Literature,
-    id: &str,
-    source: &Path,
-    expected: Option<&str>,
-    old: Option<(&Path, &str)>,
-    save: impl FnOnce(&Connection, &str, &str, u64) -> Result<()>,
-) -> Result<()> {
-    if !super::ids::is_valid_id(id) {
-        return Err(bad("文献 ID 无效"));
-    }
-    let relative = format!("library/papers/{id}/source.pdf");
-    let root = l.root()?.canonicalize().map_err(db)?;
-    let mut dir = root.clone();
-    for name in ["library", "papers", id] {
-        dir.push(name);
-        if !dir.exists() {
-            fs::create_dir(&dir).map_err(db)?;
-        }
-        if dir.symlink_metadata().map_err(db)?.is_symlink()
-            || !dir.canonicalize().map_err(db)?.starts_with(&root)
-        {
-            return Err(AppError::new(ErrorCode::PathEscape, "PDF 目标路径越界"));
-        }
-    }
-    let target = dir.join("source.pdf");
-    let mut staged = NamedTempFile::new_in(&dir).map_err(db)?;
-    let (hash, size) = stream(source, Some(staged.as_file_mut()))?;
-    if expected.is_some_and(|value| value != hash) {
-        return Err(conflict("源文件已变更，请重新检查"));
-    }
-    staged.as_file().sync_all().map_err(db)?;
-    let mut backup = None;
-    if let Some((path, expected)) = old {
-        if fingerprint(path)?.0 != expected {
-            return Err(conflict("本地副本已变更，请重新检查"));
-        }
-        if target == path {
-            let mut copy = NamedTempFile::new_in(&dir).map_err(db)?;
-            if stream(path, Some(copy.as_file_mut()))?.0 != expected {
-                return Err(conflict("本地副本已变更"));
-            }
-            backup = Some(copy);
-        }
-    }
-    let handle = l.global()?;
-    let mut persisted = false;
-    let saved = handle.with_app(|c| {
-        tx(c, |t| {
-            save(t, &relative, &hash, size)?;
-            if backup.is_some() {
-                staged.persist(&target).map_err(db)?;
-            } else {
-                staged.persist_noclobber(&target).map_err(db)?;
-            }
-            persisted = true;
-            Ok(())
-        })
-    });
-    if saved.is_err() && persisted {
-        if let Some(copy) = backup {
-            copy.persist(&target).map_err(db)?;
-        } else {
-            fs::remove_file(&target).map_err(db)?;
-        }
-    }
-    saved
-}
-pub(super) fn index(l: &Literature, id: &str, pdf: bool) -> Result<()> {
+pub(super) fn index(l: &Literature, id: &str) -> Result<()> {
     let row = l.require_paper(id)?;
     let source = extract::PaperSource {
         id: id.into(),
         metadata: text(&row, "metadata").into(),
-        file_path: if pdf {
-            local(l, &row).ok().map(|_| text(&row, "filePath").into())
-        } else {
-            None
-        },
-        file_hash: row["fileHash"].as_str().map(str::to_owned),
+        file_path: None,
+        file_hash: None,
         updated_at: text(&row, "updatedAt").into(),
     };
-    let result = extract::paper_docs(&l.root()?, &source, pdf);
+    let result = extract::paper_docs(&l.root()?, &source, false);
     let handle = l.global()?;
     handle
         .with(|c| {

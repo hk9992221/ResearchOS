@@ -19,8 +19,9 @@ import {
 } from '../types'
 import { authorsOf, yearOf } from '../types'
 import { metadataJson, toPaperMetadata } from '../zotero/metadata'
+import { PaperAttachments } from './attachments'
 import { hashFile } from './files'
-import { findPaperByZotero } from './query'
+import { findPaperByZotero, projectRow } from './query'
 import { addToFolder, ensureFolder, requireFolder } from './folders'
 
 const PAGE_LIMIT = 100
@@ -181,6 +182,7 @@ async function expandItems(
 
 async function previewEntry(
   ctx: LiteratureContext,
+  projectId:string,
   reader: ZoteroReader,
   item: ZoteroItemRecord,
   attachments: ZoteroAttachmentRecord[],
@@ -191,8 +193,9 @@ async function previewEntry(
   const existing = findPaperByZotero(ctx, item.libraryId, item.key)
   const warnings: string[] = []
   if (existing !== null) {
+    const local = projectRow(ctx,projectId,existing.id)
     try {
-      ctx.files.stat(existing.id)
+      ctx.files.stat(existing.id,local.filePath)
     } catch {
       warnings.push('local_file_missing')
     }
@@ -200,7 +203,7 @@ async function previewEntry(
       try {
         const resolved = await reader.resolveAttachment(chosen.attachment)
         const sourceHash = hashFile(resolved.path)
-        if (existing.fileHash !== null && existing.fileHash !== sourceHash) {
+        if (local.fileHash !== null && local.fileHash !== sourceHash) {
           warnings.push('source_hash_differs')
         }
       } catch {
@@ -249,7 +252,7 @@ async function prepareImport(ctx: LiteratureContext, projectId: string, raw: Imp
       const attachments = await reader.listAttachments(selection.libraryId, item.key)
       entries.push(
         await previewEntry(
-          ctx,
+          ctx,projectId,
           reader,
           item,
           attachments,
@@ -288,7 +291,9 @@ export function linkImported(
   fileHash: string | null,
   actor: Actor,
   folderIds: readonly string[],
-  created: boolean
+  created: boolean,
+  sourcePath?: string,
+  attachmentKey?: string
 ): ImportOutcome {
   ctx.requireActive(projectId)
   const handle = ctx.workspace.project(projectId)
@@ -297,6 +302,31 @@ export function linkImported(
       `INSERT INTO project_papers(project_id, paper_id, linked_at, linked_by)
        VALUES (?, ?, ?, ?) ON CONFLICT(project_id, paper_id) DO NOTHING`
     ).run(projectId, paperId, ctx.now(), actor === 'mcp' ? 'mcp' : 'user').changes
+    const db = handle.db
+    const legacy = ctx.global().db.prepare('SELECT file_path,file_hash FROM papers WHERE id=?')
+      .get(paperId) as {file_path:string|null;file_hash:string|null}
+    // Preserve a pre-migration selection until the user explicitly accepts a Zotero replacement.
+    if (!linked && legacy.file_path) new PaperAttachments(ctx).pin(projectId, paperId)
+    const empty = !db.prepare("SELECT 1 FROM paper_attachments WHERE paper_id=? AND kind='pdf'").get(paperId)
+    let attached = false
+    if (fileHash && empty) {
+      const attachments = new PaperAttachments(ctx)
+      if (fileHash === legacy.file_hash && !ctx.files.missing(paperId)) {
+        attachments.pin(projectId, paperId, true)
+        attached = true
+      } else if (sourcePath) {
+        db.prepare('INSERT OR IGNORE INTO paper_sources(paper_id) VALUES(?)').run(paperId)
+        const stored = attachments.add(projectId, paperId, sourcePath)
+        if (stored.hash !== fileHash || stored.kind !== 'pdf') throw appError(AppErrorCode.Conflict, 'Zotero PDF changed during import')
+        attached = true
+      }
+    }
+    if (attached && attachmentKey) {
+      db.prepare('UPDATE paper_sources SET attachment_key=? WHERE paper_id=?').run(attachmentKey, paperId)
+    }
+    if (linked && !attached && legacy.file_path) {
+      db.prepare('INSERT OR IGNORE INTO paper_sources(paper_id) VALUES(?)').run(paperId)
+    }
     let filed = false
     for (const folderId of folderIds) {
       requireFolder(handle.db, folderId)
@@ -313,7 +343,7 @@ export function linkImported(
         actor
       })
     }
-    return !!linked || filed
+    return !!linked || filed || attached
   })
   ctx.notifyIndex(paperId, 'paper.imported', '导入文献')
   return {
@@ -352,11 +382,6 @@ async function importOne(
     const attachments = await reader.listAttachments(selection.libraryId, item.key)
     const chosen = chooseAttachment(attachments, selection.attachmentChoices[item.key] ?? '')
     const existing = findPaperByZotero(ctx, item.libraryId, item.key)
-    if (existing && !chosen.attachment && !ctx.files.missing(existing.id)) {
-      const linked = linkImported(ctx, projectId, item, existing.id, existing.fileHash, actor, folderIds, false)
-      linked.warnings.push(chosen.status === 'no_pdf' ? 'no_pdf_attachment' : 'multiple_pdf_attachments')
-      return linked
-    }
     if (chosen.status === 'no_pdf') {
       outcome.status = 'skipped'
       outcome.warnings.push('no_pdf_attachment')
@@ -375,17 +400,20 @@ async function importOne(
 
     if (existing !== null) {
       let sourceHash: string | null = null
+      let sourcePath: string | undefined
       try {
-        sourceHash = hashFile((await reader.resolveAttachment(attachment)).path)
+        sourcePath = (await reader.resolveAttachment(attachment)).path
+        sourceHash = hashFile(sourcePath)
       } catch {
         // The local copy is authoritative; a missing source is only a warning.
       }
-      const linked = linkImported(ctx, projectId, item, existing.id, sourceHash, actor, folderIds, false)
-      if (sourceHash !== null && existing.fileHash !== null && sourceHash !== existing.fileHash) {
+      const linked = linkImported(ctx, projectId, item, existing.id, sourceHash, actor, folderIds, false, sourcePath, attachment.key)
+      const selected = projectRow(ctx,projectId,existing.id)
+      if (sourceHash !== null && selected.fileHash !== null && sourceHash !== selected.fileHash) {
         linked.warnings.push('source_hash_differs')
       }
       try {
-        ctx.files.stat(existing.id)
+        ctx.files.stat(existing.id,selected.filePath)
       } catch {
         linked.warnings.push('local_file_missing')
       }
@@ -438,11 +466,11 @@ async function importOne(
 
     if (!result.created) {
       ctx.files.remove(tempId)
-      return linkImported(ctx, projectId, item, result.id, stored.hash, actor, folderIds, false)
+      return linkImported(ctx, projectId, item, result.id, stored.hash, actor, folderIds, false, resolved.path, attachment.key)
     }
 
     try {
-      return linkImported(ctx, projectId, item, tempId, stored.hash, actor, folderIds, true)
+      return linkImported(ctx, projectId, item, tempId, stored.hash, actor, folderIds, true, resolved.path, attachment.key)
     } catch (error) {
       discardNewCopy(ctx, projectId, tempId)
       throw error

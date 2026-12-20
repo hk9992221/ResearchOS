@@ -27,6 +27,9 @@ const rect = z
 const locator = z
   .strictObject({
     pageNo: z.number().int().min(1).optional(),
+    revisionId: z.string().refine(isValidId).optional(),
+    anchorId: z.string().refine(isValidId).optional(),
+    fileHash: z.string().max(64).optional(),
     blockNo: z.number().int().min(0).optional(),
     charStart: z.number().int().min(0).optional(),
     charEnd: z.number().int().min(0).optional(),
@@ -129,7 +132,7 @@ const matrixEntry = z.strictObject({
   page: z.number().int().min(1).max(100000).nullable(),
   quote: z.string().trim().max(4000),
   locator: z.string().trim().max(200),
-  annotationId: id.optional()
+  annotationId: id.optional(), anchorId:id.optional(), revisionId:id.optional()
 })
 
 const validators = {
@@ -138,6 +141,23 @@ const validators = {
     z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200), filters: z.strictObject(paperFilters) }),
     z.strictObject({ projectId, offset: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200) })
   ]),
+  'literature.attachments.list': z.strictObject({ projectId, paperId: id, history: z.boolean().optional() }),
+  'literature.attachments.add': z.strictObject({ projectId, paperId: id, replace: id.optional() }),
+  'literature.attachments.update': z.strictObject({ projectId, paperId: id, id,
+    action: z.enum(['primary','remove','rename']), name: z.string().trim().min(1).max(240).optional() }),
+  'literature.attachments.export': z.strictObject({ projectId, paperId: id, revisionId: id }),
+  'literature.reading.load': z.strictObject({ projectId, paperId:id, documentId:id, translationId:id.optional() }),
+  'literature.reading.anchors': z.strictObject({ projectId, paperId:id }),
+  'literature.reading.mark': z.strictObject({ projectId, paperId:id, quote:z.string().min(1).max(20000),
+    locator: z.strictObject({ documentId:id, translationId:id.optional(), blockId:z.string().min(1).max(128),
+      endBlockId:z.string().min(1).max(128).optional(), language:z.enum(['source','zh-CN']),
+      charStart:z.number().int().nonnegative(), charEnd:z.number().int().nonnegative() }) }),
+  'literature.reading.configure': z.strictObject({token:z.string().trim().min(1).max(8192).nullable().optional()}),
+  'literature.reading.start': z.strictObject({projectId,paperId:id,revisionId:id,documentId:id.optional(),
+    translate:z.boolean(),confirmed:z.literal(true),reparse:z.boolean().optional(),refreshTranslation:z.boolean().optional(),glossary:z.string().max(8000).optional(),
+    model:z.string().max(512).optional()}),
+  'literature.reading.status': z.strictObject({projectId,paperId:id,revisionId:id}),
+  'literature.reading.cancel': z.strictObject({projectId,paperId:id,revisionId:id}),
   'literature.matrix.get': z.strictObject({
     projectId, paperIds: z.array(id).max(10000).optional(), filters: z.strictObject(paperFilters).optional()
   }),

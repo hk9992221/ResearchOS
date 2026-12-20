@@ -157,13 +157,13 @@ impl Ranking {
         let part = target.partition;
         let allowed = allowed.map(|names| names.iter().map(String::as_str).collect::<HashSet<_>>());
         target.handle.with_app(|c|{
-            let sql=format!("SELECT v.chunk_id,v.doc_id,v.vector,b.text,b.locator_json FROM {} v JOIN {} b ON b.chunk_id=v.chunk_id AND v.doc_id=b.doc_id JOIN {} d ON d.doc_id=b.doc_id WHERE v.profile_id=? AND v.dim=? AND d.index_status='ok'",table(part),part.chunks_table(),part.docs_table());
+            let sql=format!("SELECT v.chunk_id,v.doc_id,v.vector,b.text,b.locator_json FROM {} v JOIN {} b ON b.chunk_id=v.chunk_id AND v.doc_id=b.doc_id JOIN {} d ON d.doc_id=b.doc_id WHERE v.profile_id=? AND v.dim=? AND d.index_status='ok'{}",table(part),part.chunks_table(),part.docs_table(),part.visible_docs());
             let mut stmt=c.prepare(&sql).map_err(db)?;
             let mut rows=stmt.query(params![profile,query.len()]).map_err(db)?;
             let mut best=Vec::<ChunkHit>::new();
             while let Some(row)=rows.next().map_err(db)?{
                 let id:String=row.get(1).map_err(db)?;
-                if allowed.as_ref().is_some_and(|set|!set.contains(id.as_str())){continue}
+                if allowed.as_ref().is_some_and(|set|!set.contains(super::model::base_doc_id(&id))){continue}
                 let bytes:Vec<u8>=row.get(2).map_err(db)?;
                 let Some(score)=cosine(query,&bytes)else{continue};
                 if best.len()>=50&&best.last().is_some_and(|hit|hit.score>=score){continue}

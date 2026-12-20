@@ -66,7 +66,7 @@ export function parseFrameMessage(value: unknown): FrameMessage {
   }
   const method = message['method']
   // These two methods are handled by the mounted reader, never by the main process.
-  if (method !== 'reader.current' && method !== 'reader.open' && !isPluginRpcMethod(method)) {
+  if (method !== 'reader.current' && method !== 'reader.open' && method !== 'reader.mark' && !isPluginRpcMethod(method)) {
     throw new TypeError(`unknown plugin RPC method: ${String(method)}`)
   }
   const params = message['params']

@@ -311,7 +311,7 @@ fn internal(error: impl std::fmt::Display) -> AppError {
     )
 }
 
-/// One partition's share of a rebuild: papers live in `Global`, notes in
+/// One partition's share of a rebuild: metadata is global, file content lives in
 /// `Project`; a global rebuild walks all of them under one job row.
 struct Unit {
     partition: Partition,
@@ -507,13 +507,73 @@ impl Worker {
         Ok(Outcome::Finished { processed, failed })
     }
 
-    /// Every registered project as its own indexing unit (notes only).
+    fn catalog(&self) -> Result<HashMap<String, extract::PaperSource>, AppError> {
+        let handle = open_partition(&self.session, &self.workspace, &Scope::Global)?;
+        Ok(handle
+            .with(paper_sources)
+            .map_err(internal)?
+            .into_iter()
+            .map(|p| (p.id.clone(), p))
+            .collect())
+    }
+
+    fn project_docs(
+        &self,
+        handle: &crate::storage::DbHandle,
+        root: &std::path::Path,
+        project_id: &str,
+        papers: &HashMap<String, extract::PaperSource>,
+    ) -> Result<ExtractResult, AppError> {
+        let mut result = handle
+            .with(|db| extract::project_docs(db, root, project_id))
+            .map_err(internal)?;
+        let sources = store::with_app(handle, |db| {
+            extract::project_pdfs(
+                db,
+                project_id,
+                papers,
+                self.reparse_pdf || self.rebuild_vector,
+            )
+        })?;
+        for (paper, revision) in sources {
+            if self.token.is_cancelled() {
+                break;
+            }
+            let parsed = extract::project_pdf_doc(root, project_id, &paper, revision.as_deref());
+            result.docs.extend(parsed.docs);
+            result.problems.extend(parsed.problems);
+        }
+        let library = super::Literature {
+            session: &self.session,
+            workspace: &self.workspace,
+        };
+        let reading = store::with_app(handle, |db| {
+            super::attachment_index::versions(db, project_id)
+        })?;
+        for (paper, id) in reading {
+            if self.token.is_cancelled() {
+                break;
+            }
+            match library.revision_doc(project_id, &paper, &id) {
+                Ok(Some(doc)) => result.docs.push(doc),
+                Ok(None) => (),
+                Err(error) => result.problems.push(super::model::ExtractProblem {
+                    doc_id: format!("{}:{id}", super::model::paper_fulltext_doc_id(&paper)),
+                    error: error.message().to_string(),
+                }),
+            }
+        }
+        Ok(result)
+    }
+
+    /// Each registered project owns its note and paper body index.
     fn project_units(&self, root: &std::path::Path) -> Result<Vec<Unit>, AppError> {
         let projects = self
             .session
             .projects(&self.workspace, true)
             .map_err(|error| crate::storage::session::to_app_error(&error))?;
         let mut units = Vec::new();
+        let papers = self.catalog()?;
         for project in projects {
             if self
                 .session
@@ -530,11 +590,7 @@ impl Worker {
                 Ok(handle) => handle,
                 Err(_) => continue,
             };
-            let project_id = project.project_id.clone();
-            let root = root.to_path_buf();
-            let result: ExtractResult = handle
-                .with(|conn| extract::project_docs(conn, &root, &project_id))
-                .map_err(internal)?;
+            let result = self.project_docs(&handle, root, &project.project_id, &papers)?;
             units.push(Unit {
                 partition: Partition::Project,
                 handle,
@@ -547,6 +603,7 @@ impl Worker {
                     "idea".to_owned(),
                     "experiment_outline".to_owned(),
                     "experiment_results".to_owned(),
+                    "paper_fulltext".to_owned(),
                 ],
             });
             if self.token.is_cancelled() {
@@ -649,11 +706,7 @@ impl Worker {
     > {
         match &self.scope {
             Scope::Project(project_id) => {
-                let project_id = project_id.clone();
-                let root = root.to_path_buf();
-                let result: ExtractResult = handle
-                    .with(|conn| extract::project_docs(conn, &root, &project_id))
-                    .map_err(internal)?;
+                let result = self.project_docs(handle, root, project_id, &self.catalog()?)?;
                 Ok((
                     result.docs,
                     result.problems,
@@ -664,6 +717,7 @@ impl Worker {
                         "idea".to_owned(),
                         "experiment_outline".to_owned(),
                         "experiment_results".to_owned(),
+                        "paper_fulltext".to_owned(),
                     ],
                 ))
             }

@@ -19,6 +19,8 @@ import * as path from 'node:path'
 
 import { AppErrorCode, type ExportFormat } from '@researchos/shared'
 
+import { retainedRevisions } from './paper-objects'
+import { hashFile } from '../literature/library/files'
 import type { Clock } from '../../clock'
 import { appError } from '../../errors'
 import { newId } from '../../ids'
@@ -361,6 +363,8 @@ function addPapers(collector: Collector): void {
   const { deps, plan } = collector
   const global = deps.workspace.global.db
   const paths = deps.workspace.paths
+  const keep = retainedRevisions(collector.handle.db,collector.projectId,plan.files)
+  plan.retainedRevisions = [...keep]
   for (const paperId of linkedPaperIds(collector)) {
     const planned: PlannedPaper = {
       id: paperId,
@@ -385,6 +389,30 @@ function addPapers(collector: Collector): void {
       continue
     }
     planned.zoteroKey = row.zotero_key
+    // Project-managed files live under the project, including the selected PDF.
+    // Never put a project-specific revision in the global library on restore.
+    if (collector.handle.db.prepare('SELECT 1 FROM paper_sources WHERE paper_id=?').get(paperId)) {
+      planned.metadata = row.metadata
+      planned.recordedPath = ''
+      const revisions = collector.handle.db.prepare(
+        'SELECT r.id,a.kind, r.file_hash, r.file_size FROM paper_attachment_revisions r JOIN paper_attachments a ON a.id=r.attachment_id WHERE a.paper_id=?'
+      ).all(paperId) as { id:string; kind: string; file_hash: string; file_size: number }[]
+      for (const rev of revisions) {
+        if (!keep.has(rev.id)) continue
+        const relative = paths.paperObject(collector.projectId, rev.file_hash, rev.kind)
+        const bundlePath = 'workspace/' + relative
+        if (collector.seen.has(bundlePath)) continue
+        const sourceAbs = paths.abs(relative)
+        if (sourceAbs !== path.resolve(paths.root, relative) || !lstatSync(sourceAbs).isFile() ||
+            hashFile(sourceAbs) !== rev.file_hash) throw appError(AppErrorCode.Integrity, 'Invalid paper attachment')
+        collector.seen.add(bundlePath)
+        plan.files.push({ sourceAbs, bundlePath, kind: 'attachment', bytes: rev.file_size })
+        plan.attachmentCount++
+        plan.totalBytes += rev.file_size
+      }
+      plan.papers.push(planned)
+      continue
+    }
     planned.fileHash = row.file_hash ?? ''
     planned.metadata = row.metadata
     planned.bytes = row.file_size ?? 0

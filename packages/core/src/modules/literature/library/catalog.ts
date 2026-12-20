@@ -109,7 +109,7 @@ export class LibraryCatalog extends PaperOrganization {
     let title = meta.title.trim()
     if (!doi && this.parser && row.filePath) {
       try {
-        const file = this.ctx.files.stat(paperId)
+        const file = this.ctx.files.stat(paperId, row.filePath)
         if (file.size <= 64 * 1024 * 1024) {
           const data = await readFile(file.absolutePath, { signal: this.abort.signal })
           const { blocks } = await this.parser.parse(data, { maxPage: 1 })

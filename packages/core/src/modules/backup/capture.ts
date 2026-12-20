@@ -1,3 +1,4 @@
+import { verifyPaperReferences } from '../literature/library/integrity'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -56,7 +57,7 @@ function cleanCopy(file: string, kind: DbKind): void {
   try {
     checkDb(db, kind)
     db.pragma('secure_delete = ON')
-    for (const table of kind === 'global' ? globalPrivate : ['index_jobs']) {
+    for (const table of kind === 'global' ? globalPrivate : ['index_jobs', 'paper_reading_jobs']) {
       db.exec('DELETE FROM ' + table)
     }
     if (kind === 'global') {
@@ -102,6 +103,15 @@ export function verifyWorkspace(root: string): void {
           if (notes.checkAttachmentReferences(row.id).some((issue) => issue.kind === 'missing_reference')) {
             throw Error('Missing or changed managed content')
           }
+        }
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_attachments'").get()) {
+          verifyPaperReferences(db)
+          const paths = new Paths(root)
+          const rows = db.prepare('SELECT DISTINCT a.kind,r.file_hash FROM paper_attachments a JOIN paper_attachment_revisions r ON a.id=r.attachment_id')
+            .all() as { kind: string; file_hash: string }[]
+          for (const item of rows) validateFile({
+            file_path: paths.paperObject(id, item.file_hash, item.kind), file_hash: item.file_hash
+          }, 'projects/' + id + '/attachments/papers/')
         }
         for (const row of db.prepare('SELECT project_id, paper_id FROM project_papers').all() as { project_id: string; paper_id: string }[]) {
           if (row.project_id !== id || !papers.has(row.paper_id)) throw Error('Unresolved paper reference')

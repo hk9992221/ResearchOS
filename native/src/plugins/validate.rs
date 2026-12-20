@@ -7,6 +7,8 @@ pub(super) fn request(channel: &str, payload: &Payload) -> Result<(), AppError> 
         | "plugins.market.checkUpdates"
         | "plugins.registries.list"
         | "plugins.market.settings.get" => return Ok(()),
+        "plugins.activate" => &["pluginId", "kind", "id"],
+        "plugins.activation.set" => &["pluginId", "mode", "confirmBackground"],
         "plugins.install" => &["sourcePath", "enable"],
         "plugins.update" => &["pluginId", "sourcePath"],
         "plugins.disable" | "plugins.uninstall" => &["pluginId"],
@@ -59,6 +61,12 @@ pub(super) fn request(channel: &str, payload: &Payload) -> Result<(), AppError> 
         };
         let valid = match field {
             "params" => true,
+            "id" if channel == "plugins.activate" => {
+                item.as_str().is_some_and(manifest::valid_contribution_id)
+            }
+            "kind" => matches!(item.as_str(), Some("command" | "panel")),
+            "mode" => matches!(item.as_str(), Some("developer" | "workspace" | "onDemand")),
+            "confirmBackground" => item.is_boolean(),
             "pluginId" | "registryId" | "id" => {
                 item.as_str().is_some_and(manifest::validate_plugin_id)
             }
