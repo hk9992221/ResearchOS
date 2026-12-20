@@ -387,7 +387,7 @@
   "pages.settings.update.checking": "Checking…",
   "pages.settings.update.download": "Download update",
   "pages.settings.update.downloading": "Downloading and verifying…",
-  "pages.settings.update.unpublished": "No stable release has been published on GitHub yet.",
+  "pages.settings.update.unpublished": "You’re up to date.",
   "pages.settings.update.current": "You’re up to date.",
   "pages.settings.update.unsupported": "A newer release is available, but there is no verifiable package for this system and architecture.",
   "pages.settings.update.limited": "GitHub’s request limit has been reached. Try again later.",
