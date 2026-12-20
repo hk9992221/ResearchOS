@@ -248,7 +248,7 @@ fn writing_context(p: &Project, v: &Value) -> Result {
     let mut project = p.meta.clone();
     project["id"] = json!(p.pid);
     Ok(json!({
-        "project": project, "digest": d, "skill": selected_skill(p, v)?,
+        "project": project, "digest": d, "skill": selected_skill(p.global, v)?,
         "template": digest::template(),
         "templateMd": digest::skeleton(s(&project, "name"), start, end, &Value::Null),
         "existingReports": existing

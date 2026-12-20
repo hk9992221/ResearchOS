@@ -536,3 +536,12 @@
   color: var(--accent-hover);
   text-decoration: underline;
 }
+
+
+.historyRow {
+  cursor: pointer;
+}
+
+.historyRow:hover {
+  background: var(--bg-hover);
+}

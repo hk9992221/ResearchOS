@@ -827,3 +827,15 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+
+.folderNav {
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.previewWrap {
+  overflow-x: auto;
+}

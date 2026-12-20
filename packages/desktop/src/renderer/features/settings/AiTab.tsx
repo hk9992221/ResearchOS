@@ -11,14 +11,14 @@ import {
   ConfirmDialog,
   ErrorState,
   SelectField,
-  Skeleton,
-  Table
+  Skeleton
 } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import styles from './Settings.module.css'
 import ai from './AiTab.module.css'
+import { ModelCache } from './ModelCache'
 import { ProviderForm } from './ProviderForm'
 import type { ProviderFormValues } from './provider-form'
 
@@ -69,17 +69,6 @@ export function AiTab(): JSX.Element {
     value: provider.id,
     label: provider.name
   }))
-
-  const effectiveProviderId =
-    providers.some(provider => provider.id === selectedProviderId)
-      ? selectedProviderId
-      : (providers[0]?.id ?? '')
-
-  const modelsQuery = useQuery({
-    queryKey: queryKeys.ai.models(effectiveProviderId),
-    queryFn: () => ipc.invoke('ai.models.list', { providerId: effectiveProviderId }),
-    enabled: effectiveProviderId !== ''
-  })
 
   const refreshRoles = async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.ai.roles })
@@ -285,55 +274,7 @@ export function AiTab(): JSX.Element {
               />
             ))}
           </Card>
-          <Card title={t('pages.settings.ai.card_models')} collapsible>
-            <SelectField
-              label={t('pages.settings.ai.field_provider')}
-              value={effectiveProviderId}
-              options={providerOptions}
-              onChange={setSelectedProviderId}
-            />
-            {modelsQuery.isPending && <Skeleton rows={2} />}
-            {modelsQuery.isError && <Banner tone="danger">{modelsQuery.error.message}</Banner>}
-            {modelsQuery.data?.length === 0 && (
-              <p className={styles.secondary}>{t('pages.settings.ai.empty_models')}</p>
-            )}
-            {modelsQuery.data !== undefined && modelsQuery.data.length > 0 && (
-              <div className={styles.tableScroll}>
-                <Table
-                  label={t('pages.settings.ai.card_models')}
-                  columns={[
-                    t('pages.settings.ai.col_model_id'),
-                    t('pages.settings.ai.col_model_name'),
-                    t('pages.settings.ai.col_capability'),
-                    t('pages.settings.ai.col_source'),
-                    t('pages.settings.ai.col_available')
-                  ]}
-                >
-                  {modelsQuery.data.map((model) => (
-                    <tr key={model.modelId}>
-                      <td>{model.modelId}</td>
-                      <td>{model.displayName}</td>
-                      <td>
-                        {model.capabilities
-                          .map((capability) => t(`pages.settings.ai.capability.${capability}`))
-                          .join(', ')}
-                      </td>
-                      <td>
-                        {model.source === 'manual'
-                          ? t('pages.settings.ai.source_manual')
-                          : t('pages.settings.ai.source_listed')}
-                      </td>
-                      <td>
-                        {model.available
-                          ? t('pages.settings.ai.available')
-                          : t('pages.settings.ai.unavailable')}
-                      </td>
-                    </tr>
-                  ))}
-                </Table>
-              </div>
-            )}
-          </Card>
+          <ModelCache providers={providerOptions} selected={selectedProviderId} onSelect={setSelectedProviderId} />
         </>
       )}
 

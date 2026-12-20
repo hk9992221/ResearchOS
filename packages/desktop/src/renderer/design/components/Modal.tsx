@@ -104,7 +104,7 @@ export function Modal({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open, escapeCloses, onClose])
 
-  if (!rendered || typeof document === 'undefined') return null
+  if ((!open && !rendered) || typeof document === 'undefined') return null
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Tab') return

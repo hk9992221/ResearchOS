@@ -657,3 +657,67 @@
   outline: var(--border-focus-width) solid var(--accent-default);
   outline-offset: var(--border-focus-width);
 }
+
+.overviewMain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.overviewSide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--panel-padding);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.sideRows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.sideRow {
+  display: grid;
+  grid-template-columns: minmax(96px, 120px) 1fr;
+  gap: var(--space-2);
+  align-items: baseline;
+  font-size: var(--text-secondary-size);
+}
+
+.sideRow dt {
+  color: var(--text-muted);
+}
+
+.sideRow dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  min-width: 0;
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--text-section-title-size);
+  font-weight: var(--text-section-title-weight);
+  color: var(--text-primary);
+}

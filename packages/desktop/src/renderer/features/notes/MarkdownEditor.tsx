@@ -19,7 +19,7 @@ import {
 } from '@codemirror/view'
 
 import { useT, type Translations } from '../../i18n'
-import { IconButton } from '../../design/components'
+import { Button, IconButton } from '../../design/components'
 import { iconFor } from '../../app/icons'
 import { noteMatches, type NoteJump, type TextHit } from './note-matches'
 import {

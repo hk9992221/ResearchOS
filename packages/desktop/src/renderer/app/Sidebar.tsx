@@ -214,8 +214,8 @@ export function Sidebar({
               (projectItems.length > 0 || projectPlugins.length > 0) && (
                 <div className={styles.subGroup}>
                   {!collapsed && (
-                    <p className={styles.subGroupLabel} title={activeProject.name}>
-                      {activeProject.name}
+                    <p className={styles.subGroupLabel} title={project.name}>
+                      {project.name}
                     </p>
                   )}
                   {projectItems.map(renderEntry)}
