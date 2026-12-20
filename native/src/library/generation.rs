@@ -147,6 +147,10 @@ struct Job {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failed: Option<usize>,
+    #[serde(default)]
+    translated_chunks: usize,
+    #[serde(default)]
+    total_chunks: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     glossary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,6 +177,8 @@ struct Saved {
     multiple: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     completed: Vec<translation::Entry>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    fragments: HashMap<String, String>,
 }
 
 impl Saved {
@@ -511,9 +517,34 @@ impl LibraryHandlers {
             source_hash: text(&source, "hash").into(),
             document_hash: document.as_ref().map(|v| text(v, "hash").into()),
             completed: Vec::new(),
+            fragments: HashMap::new(),
         };
         let token = token_entry(l)?;
         let vault = self.generation.vault();
+        // A retry is a new confirmation. Never adopt output from a different
+        // document revision, model, glossary or a requested fresh translation.
+        if let Some(prior) = previous.as_ref().filter(|old| {
+            matches!(old.job.state.as_str(), "failed" | "partial" | "cancelled")
+                && saved.params.translate
+                && !saved.params.refresh_translation
+                && !saved.params.reparse
+                && saved.job.document_id.is_some()
+                && old.job.document_id == saved.job.document_id
+                && old.document_hash == saved.document_hash
+                && old.source_hash == saved.source_hash
+                && old.profile == saved.profile
+                && old.params.glossary.as_deref().unwrap_or_default()
+                    == saved.params.glossary.as_deref().unwrap_or_default()
+        }) {
+            saved.completed = prior.completed.clone();
+            saved.fragments = prior.fragments.clone();
+            saved.job.translated_chunks = prior.job.translated_chunks;
+            saved.job.total_chunks = prior.job.total_chunks;
+            // A failed refresh must not silently fill gaps from the older edition.
+            if prior.job.state != "partial" {
+                saved.params.refresh_translation = prior.params.refresh_translation;
+            }
+        }
         let old = previous.as_ref().filter(|prior| prior.retry_batch());
         if let Some(prior) = old {
             if !saved.params.reparse
@@ -590,7 +621,7 @@ impl LibraryHandlers {
         let ids=l.write(project,|c|{
             linked(c,project,paper)?;
             rows(c,"UPDATE paper_reading_jobs SET state='cancelled',
-                progress=json_set(json_remove(progress,'$.completed'),'$.job.state','cancelled'),updated_at=?1
+                progress=json_set(progress,'$.job.state','cancelled'),updated_at=?1
                 WHERE paper_id=?2 AND (?3 IS NULL OR revision_id=?3) AND state IN ('queued','parsing','translating')
                 RETURNING id",params![now_iso(),paper,revision],|r|r.get::<_,String>(0))
         })?;
@@ -669,6 +700,14 @@ fn public_error(error: &AppError, translated: bool) -> String {
     }
     if !translated {
         return "Parsing failed".into();
+    }
+    if error
+        .details()
+        .and_then(|d| d.get("httpStatus"))
+        .and_then(Value::as_u64)
+        == Some(402)
+    {
+        return "Translation failed (billing)".into();
     }
     match error
         .details()
@@ -798,6 +837,9 @@ impl Task<'_> {
 
     fn finish(&self, s: &mut Saved) -> Result<()> {
         s.completed.clear();
+        if s.job.failed.unwrap_or_default() == 0 {
+            s.fragments.clear();
+        }
         s.job.state = if s.job.failed.unwrap_or_default() > 0 {
             "partial"
         } else {

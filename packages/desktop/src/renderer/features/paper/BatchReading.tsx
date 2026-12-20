@@ -8,7 +8,7 @@ import { Banner, Button, Modal, Skeleton } from '../../design/components'
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { Credentials, fileInfo, jobError, MinerUModes, useConfiguration } from './MinerUControls'
-import { planPdf, preferredMode, running, splitList } from './mineru'
+import { canResume, planPdf, preferredMode, running, splitList } from './mineru'
 import styles from './attachments.module.css'
 
 type Target = { paperId: string; revisionId?: string; title: string }
@@ -34,8 +34,9 @@ function mergeJobs(rows: Row[], updates: ReadingProgress[], submitted: boolean) 
     if (!item || item.paperId !== row.paperId) return row
     const done = item.job?.state === 'done' || item.job?.state === 'partial'
     return { ...row, ...item, submitted: submitted || row.submitted,
-      documentId: done ? item.job?.documentId : row.documentId,
-      translationId: done ? item.job?.translationId : row.translationId }
+      error: item.error,
+      documentId: item.job?.documentId ?? row.documentId,
+      translationId: done || (item.job?.documentId && item.job.documentId !== row.documentId) ? item.job?.translationId : row.translationId }
   })
 }
 
@@ -168,6 +169,13 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
 
+  function retryFailed() {
+    setExcluded(new Set(rows.flatMap(row =>
+      row.revisionId && !(row.submitted && (row.error || row.job?.state === 'failed' || row.job?.state === 'partial'))
+        ? [row.revisionId] : [])))
+    refresh()
+  }
+
   function refresh() {
     setRows([])
     setChecking(true)
@@ -181,6 +189,8 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
   return <Modal open title={t('pages.pdf.miner_batch')} width={680} onClose={() => { if (!busy) onClose() }}
     footer={<>
       <Button variant="ghost" disabled={busy} onClick={onClose}>{t('pages.pdf.miner_close')}</Button>
+      {submitted && failed > 0 && <Button variant="primary" disabled={busy || active > 0}
+        onClick={retryFailed}>{t('pages.pdf.retry_failed')}</Button>}
       {submitted || (!checking && rows.length !== targets.length)
         ? <Button disabled={busy || active > 0} onClick={refresh}>{t('pages.pdf.miner_again')}</Button>
         : <Button variant="primary" disabled={blocked} onClick={() => void start()}>
@@ -228,6 +238,8 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
           const job = row.job
           const showJob = running(job) || row.submitted
           const info = fileInfo(t,row)
+          const chunks = job?.totalChunks && (showJob || (translate && !reparse && canResume(job,row.documentId)))
+            ? t('pages.pdf.chunks',{done:job.translatedChunks ?? 0,total:job.totalChunks}) : ''
           const failure = row.error || (showJob && job?.state === 'failed' ? jobError(t,job.error) : '')
           return <div key={id || row.paperId} className={styles.batchRow}>
             {!submitted && <input type="checkbox" aria-label={row.title} checked={selected}
@@ -239,7 +251,7 @@ function BatchDialog({ projectId, targets, onClose, initiallyEmpty, initialJob }
               }} />}
             <div className={styles.fileTitle}>
               <strong title={row.title}>{row.title}</strong>
-              <span className={styles.size}>{[row.name !== row.title && row.name,info].filter(Boolean).join(' · ')}</span>
+              <span className={styles.size}>{[row.name !== row.title && row.name,info,chunks].filter(Boolean).join(' · ')}</span>
             </div>
             <span className={styles.outcome} data-issue={!!failure || (!showJob && !selectable && action !== 'exists')}>
               {failure || (showJob && job
@@ -345,6 +357,9 @@ export function ReadingJobs({projectId,disabled}: Pick<Props,'projectId'|'disabl
               <div className={styles.fileTitle}>
                 <strong title={task.title || name}>{task.title || name}</strong>
                 <span className={styles.size}>{[task.title && name,t('pages.pdf.miner_' + (job.mode ?? 'precision'))].filter(Boolean).join(' · ')}</span>
+                {!!job.totalChunks && <span className={styles.size}>
+                  {t('pages.pdf.chunks',{done:job.translatedChunks ?? 0,total:job.totalChunks})}
+                </span>}
                 {pending && <progress className={styles.progress} max={100} value={job.percent}/>}
               </div>
               <span className={styles.outcome} data-issue={failed}>
@@ -355,7 +370,7 @@ export function ReadingJobs({projectId,disabled}: Pick<Props,'projectId'|'disabl
                 onClick={()=>void cancel(task)}>{t('pages.pdf.stop_task')}</Button>}
               {!pending && to && <Button size="sm" onClick={()=>navigate(to)}>{t('pages.pdf.open_edition')}</Button>}
               {(failed || job.state==='cancelled') && !disabled && <Button size="sm"
-                onClick={()=>setRetry(task)}>{t('pages.literature.btn_retry')}</Button>}
+                onClick={()=>setRetry(task)}>{t(canResume(job,job.documentId) ? 'pages.pdf.resume_translation' : 'pages.literature.btn_retry')}</Button>}
             </div>
           })}
         </div>}

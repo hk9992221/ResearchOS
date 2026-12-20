@@ -29,7 +29,7 @@ impl Work<'_> {
         if let Err(e) = outcome {
             s.job.state = "failed".into();
             s.job.error = Some(public_error(&e, s.job.document_id.is_some()));
-            s.completed.clear();
+            // Keep completed translations so a confirmed retry can resume.
             if !s.retry_batch() || generation.vault().set(&task.permit, &s.permit()).is_err() {
                 let _ = generation.vault().delete(&task.permit);
             }

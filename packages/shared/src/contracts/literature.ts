@@ -499,6 +499,8 @@ export interface ReadingRequest extends PaperScope {
   model?: string
 }
 export interface ReadingJob {
+  translatedChunks?: number
+  totalChunks?: number
   mode?: MinerUMode
   id: string
   state: 'queued' | 'parsing' | 'translating' | 'partial' | 'done' | 'cancelled' | 'failed'

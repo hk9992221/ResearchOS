@@ -4,7 +4,7 @@ import type { PaperScope, MinerUMode } from '@researchos/shared'
 import { Badge, Banner, Button, Card, Modal } from '../../design/components'
 import { ipc } from '../../lib/ipc'
 import { useT } from '../../i18n'
-import { preferredMode, running, planPdf } from './mineru'
+import { canResume, preferredMode, running, planPdf } from './mineru'
 import { Credentials, fileInfo, jobError, MinerUModes, useConfiguration } from './MinerUControls'
 import type { Edition } from './useEdition'
 import styles from './attachments.module.css'
@@ -35,6 +35,7 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
   const job = status.data
   const active = running(job)
   const doc = edition.doc?.removed || edition.doc?.missing ? undefined : edition.doc
+  const resume = canResume(job,doc?.revisionId)
   const upload = !doc || reparse
   const check = useQuery({
     queryKey:['literature',projectId,'mineru-check',paperId,revisionId],
@@ -52,7 +53,7 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
     if (result && !edition.files.some(f => f.revisionId === result))
       void client.invalidateQueries({queryKey:['literature',projectId,'attachments',paperId]})
   }, [client,projectId,paperId,result,edition.files])
-  const label = t(!doc ? 'pages.pdf.generate' : job?.state === 'partial' ? 'pages.pdf.retry_ranges' :
+  const label = t(!doc ? 'pages.pdf.generate' : resume ? 'pages.pdf.resume_translation' :
     edition.translation ? 'pages.pdf.retranslate' : 'pages.pdf.translate')
   async function run(cancel: boolean) {
     setError('')
@@ -62,7 +63,7 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
       const next = cancel ? await ipc.invoke('literature.reading.cancel',scope)
         : await ipc.invoke('literature.reading.start',{...scope,confirmed:true,translate:ai,reparse,mode,
           ...(!upload ? {documentId:doc!.revisionId,
-            refreshTranslation:!!edition.translation && job?.state !== 'partial'} : {}),
+            refreshTranslation:!!edition.translation && !resume} : {}),
           ...(ai ? {model,glossary:glossary.trim()} : {})})
       client.setQueryData(key,next)
       void client.invalidateQueries({queryKey:['literature',projectId,'reading-jobs']})
@@ -83,7 +84,7 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
       setOpen(true)
       setReparse(false)
       setError('')
-      setGlossary(edition.reading.data?.translation?.glossary ?? job?.glossary ?? '')
+      setGlossary(resume ? job?.glossary ?? '' : edition.reading.data?.translation?.glossary ?? '')
       setTranslate(!!doc)
     }}>{active ? stage + ' ' + job!.percent + '%' : label}</Button>
     <Modal open={open} title={t('pages.pdf.generate')} onClose={() => setOpen(false)}
@@ -97,6 +98,9 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
           </>}
       </>}>
       <div className={styles.list}>
+        {!!job?.totalChunks && (active || resume) && !reparse && <span className={styles.size}>
+          {t('pages.pdf.chunks',{done:job.translatedChunks ?? 0,total:job.totalChunks})}
+        </span>}
         {active ? <>
           {job?.mode && t('pages.pdf.miner_' + job.mode)} · {stage} {job!.percent}%
           <progress max={100} value={job!.percent} />

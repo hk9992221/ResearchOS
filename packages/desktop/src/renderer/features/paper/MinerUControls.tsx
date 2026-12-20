@@ -72,6 +72,14 @@ export function fileInfo(t: Translations, row: ReadingCheck) {
 
 export function jobError(t: Translations, message?: string) {
   switch (message) {
+    case 'Translation failed (network)': return t('pages.pdf.translate_network')
+    case 'Translation failed (billing)': return t('pages.pdf.translate_billing')
+    case 'Translation failed (auth)': return t('pages.pdf.translate_auth')
+    case 'Translation failed (rate_limited)': return t('pages.pdf.translate_rate_limited')
+    case 'Translation failed (invalid_request)': return t('pages.pdf.translate_invalid_request')
+    case 'Translation failed (model_not_found)': return t('pages.pdf.translate_model_not_found')
+    case 'Translation failed (server_error)': return t('pages.pdf.translate_server_error')
+    case 'Translation failed': return t('pages.pdf.translate_failed')
     case 'MinerU error -30001': case 'MinerU error -60005': return t('pages.pdf.miner_size')
     case 'MinerU error -30003': case 'MinerU error -60006': return t('pages.pdf.miner_pages')
     case 'MinerU error A0202': case 'MinerU error A0211': case 'MinerU HTTP 401':

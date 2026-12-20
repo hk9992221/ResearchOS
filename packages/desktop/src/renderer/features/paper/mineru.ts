@@ -8,12 +8,17 @@ export function preferredMode(choice: MinerUMode | undefined, configured: boolea
   return choice ?? (configured ? 'precision' : 'lite')
 }
 
+export function canResume(job: ReadingJob | null | undefined, documentId?: string) {
+  return !!job && !!documentId && job.documentId === documentId &&
+    (job.state === 'partial' || (!!job.model && (job.state === 'failed' || job.state === 'cancelled')))
+}
+
 export function planPdf(row: ReadingCheck, mode: MinerUMode, reparse: boolean, translate: boolean) {
   if (running(row.job)) return 'active'
   if (!reparse && row.documentId) {
-    const partial = row.job?.state === 'partial' && row.job.documentId === row.documentId &&
-      row.job.translationId === row.translationId
-    return translate && (!row.translationId || partial) ? 'reuse' : 'exists'
+    const resume = canResume(row.job, row.documentId) &&
+      (row.job?.state !== 'partial' || row.job.translationId === row.translationId)
+    return translate && (!row.translationId || resume) ? 'reuse' : 'exists'
   }
   if (row[mode] && row.revisionId) return 'upload'
   return row.issue ?? (mode === 'lite' ? row.liteIssue : undefined) ?? 'missing'
