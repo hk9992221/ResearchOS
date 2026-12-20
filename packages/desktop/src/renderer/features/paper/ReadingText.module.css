@@ -6,7 +6,7 @@
 .scroll p { margin: 0; white-space: pre-wrap; }
 .scroll section[data-kind="heading"] { font-size: 1.22em; font-weight: 650; line-height: 1.55; margin-top: 1.8em; }
 .scroll section[data-kind="heading"]:first-child { margin-top: 0; font-size: 1.65em; }
-.scroll p + p { color: var(--text-secondary); margin-top: 0.42em; }
+.scroll [data-language] + [data-language] { color: var(--text-secondary); margin-top: 0.42em; }
 .scroll img { max-width: 100%; display: block; margin: 1em auto; border-radius: 4px; }
 .scroll mark { background: #efc04359; color: inherit; }
 .scroll [data-kind="table"], .scroll [data-kind="formula"] { font-family: monospace; white-space: pre; overflow-x: auto; font-size: .9em; }
@@ -15,3 +15,16 @@
 .scroll td { border: 1px solid var(--border-default); padding: 5px 12px; white-space: pre-wrap; }
 .scroll tr:first-child { font-weight: 600; background: var(--bg-subtle); }
 .scroll caption { font-family: Georgia, serif; margin-bottom: 8px; white-space: normal; }
+
+.scroll [data-language] { position: relative; }
+.scroll mark { cursor: pointer; border-radius: 2px; }
+.scroll mark:hover { outline: 1px solid var(--accent-default); }
+.notes {
+  position: absolute; inset-inline-start: -28px; top: 2px;
+  display: grid; gap: 3px; user-select: none; max-height: 100%; overflow: auto; scrollbar-width: thin;
+}
+.notes button {
+  display: grid; place-items: center; width: 24px; height: 24px;
+  padding: 0; border: none; border-radius: 5px; color: var(--text-primary); cursor: pointer;
+}
+.notes button:hover { outline: 1px solid var(--accent-default); }

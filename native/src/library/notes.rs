@@ -17,7 +17,7 @@ fn annotation(l: &Literature, p: &str, ch: &str, m: &Args, ctx: &RequestContext)
     let deleting = ch == "literature.annotations.delete";
     let mut keys = vec!["projectId", "annotationId"];
     if !deleting {
-        keys.extend(["quote", "color", "noteId", "evidenceId"])
+        keys.extend(["quote", "color", "noteId", "evidenceId", "comment"])
     }
     // These two fields are supplied only by a verified MCP write. Check the
     // selection and its revision in the same transaction as the mutation.
@@ -44,7 +44,7 @@ fn annotation(l: &Literature, p: &str, ch: &str, m: &Args, ctx: &RequestContext)
         }
     }
     l.write(p,|c|{
-        let read=||c.query_row("SELECT id,paper_id,project_id,note_id,evidence_id,page_no,rects,quote,color,locator,created_at,updated_at FROM paper_annotations WHERE id=? AND project_id=?",params![id,p],annotation_row).optional().map_err(db)?.ok_or_else(||absent("批注不存在"));
+        let read=||c.query_row("SELECT id,paper_id,project_id,note_id,evidence_id,page_no,rects,quote,color,locator,created_at,updated_at,comment FROM paper_annotations WHERE id=? AND project_id=?",params![id,p],annotation_row).optional().map_err(db)?.ok_or_else(||absent("批注不存在"));
         let current=read()?;
         linked(c,p,text(&current,"paperId"))?;
         if let Some((paper,stamp))=&selection{
@@ -61,7 +61,9 @@ fn annotation(l: &Literature, p: &str, ch: &str, m: &Args, ctx: &RequestContext)
         if !text(&current["locator"],"fileHash").is_empty()&&current["quote"]!=quote{return Err(invalid("原文引用不可修改","quote"))}
         let previous=parse_timestamp(text(&current,"updatedAt")).unwrap_or_default();
         let next=format_timestamp(now_ms().max(previous.saturating_add(1)));
-        c.execute("UPDATE paper_annotations SET quote=?,color=?,note_id=?,evidence_id=?,updated_at=? WHERE id=? AND project_id=?",params![quote,patch("color")?,patch("noteId")?,patch("evidenceId")?,next,id,p]).map_err(db)?;
+        let comment = super::reading::comment(m)?.unwrap_or_else(|| text(&current,"comment"));
+        c.execute("UPDATE paper_annotations SET quote=?,color=?,note_id=?,evidence_id=?,updated_at=?,comment=? WHERE id=? AND project_id=?",
+            params![quote,patch("color")?,patch("noteId")?,patch("evidenceId")?,next,comment,id,p]).map_err(db)?;
         read()
     })
 }

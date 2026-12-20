@@ -2,7 +2,7 @@
 name = "researchos-native"
 version = "2.0.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.92"
 publish = false
 description = "ResearchOS native shell (Tauri 2 + Rust): dispatch core, contracts, build entry"
 license = "UNLICENSED"
@@ -58,6 +58,7 @@ ureq = { version = "3.1", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
 semver = "1"
 tempfile = "3"
+hayro-syntax = { version = "=0.10.0", default-features = false }
 
 [profile.release]
 codegen-units = 1

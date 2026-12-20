@@ -2,6 +2,8 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReadingAnchor, ReadingLocation } from '@researchos/shared'
+import { StickyNote } from 'lucide-react'
+import { defaultInk } from './ReadingMarks'
 import { Banner, Skeleton } from '../../design/components'
 import { useT } from '../../i18n'
 import { readStorage, writeStorage } from '../../lib/storage'
@@ -19,20 +21,25 @@ function boundary(node: Node, offset: number) {
   return { element, offset: range.toString().length }
 }
 
-function highlight(text: string, marks: ReadingAnchor[], language: string) {
-  const ranges = marks.filter(m => m.locator.language === language && !m.locator.endBlockId)
-    .map(m => m.locator).sort((a,b) => a.charStart - b.charStart)
+// Split only at annotation boundaries. Nested marks must never duplicate
+// text nodes or change the UTF-16 offsets used by browser selections.
+function highlight(text: string, marks: ReadingAnchor[], language: string, edit: (id:string)=>void) {
+  const ranges = marks.filter(m => m.locator.language === language)
   if (!ranges.length) return text
-  let at = 0
-  const result = []
-  for (const range of ranges) {
-    if (range.charEnd <= at) continue
-    if (range.charStart > at) result.push(text.slice(at, range.charStart))
-    result.push(<mark key={range.charEnd}>{text.slice(Math.max(at, range.charStart), range.charEnd)}</mark>)
-    at = range.charEnd
+  const cuts = new Set([0,text.length])
+  for (const {locator} of ranges) {
+    cuts.add(locator.charStart)
+    cuts.add(locator.charEnd)
   }
-  result.push(text.slice(at))
-  return result
+  const ordered = Array.from(cuts).sort((a,b)=>a-b)
+  return ordered.slice(1).map((end,i)=>{
+    const start = ordered[i]!
+    const marked = ranges.find(m=>m.locator.charStart<=start && m.locator.charEnd>=end)
+    const value = text.slice(start,end)
+    if (!marked) return value
+    return <mark key={start} style={{backgroundColor:marked.color ?? defaultInk}}
+      onClick={()=>{if (window.getSelection()?.isCollapsed) edit(marked.id)}}>{value}</mark>
+  })
 }
 
 function Formula({text}: {text:string}) {
@@ -60,13 +67,14 @@ function Table({text}:{text:string}) {
   </table>
 }
 
-export function ReadingText({ edition, page, storageKey, focus, onBlock, onSelect }: {
+export function ReadingText({ edition, page, storageKey, focus, onBlock, onSelect, onEdit }: {
   edition: Edition
   page?: number
   storageKey: string
   focus: string
   onBlock: (id: string) => void
   onSelect: (selection: TextSelection | null) => void
+  onEdit: (anchor: ReadingAnchor) => void
 }) {
   const t = useT()
   const root = useRef<HTMLDivElement>(null)
@@ -83,7 +91,7 @@ export function ReadingText({ edition, page, storageKey, focus, onBlock, onSelec
     const positions = new Map(blocks.map((b,index)=>[b.id,index]))
     for (const a of edition.anchors) {
       const loc = a.locator
-      if (loc.documentId !== doc?.revisionId || (loc.language !== 'source' && loc.translationId !== translation?.revisionId)) continue
+      if (a.hidden || loc.documentId !== doc?.revisionId || (loc.language !== 'source' && loc.translationId !== translation?.revisionId)) continue
       const start = positions.get(loc.blockId)
       const end = loc.endBlockId ? positions.get(loc.endBlockId) : start
       if (start === undefined || end === undefined) continue
@@ -99,6 +107,11 @@ export function ReadingText({ edition, page, storageKey, focus, onBlock, onSelec
     }
     return byBlock
   },[view,doc,translation,translated,edition.anchors])
+  const byId = useMemo(()=>new Map(edition.anchors.map(a=>[a.id,a])),[edition.anchors])
+  function edit(id:string) {
+    const anchor = byId.get(id)
+    if (anchor) onEdit(anchor)
+  }
   const blockTarget = edition.block
   useLayoutEffect(() => {
     if (!view || !root.current) return
@@ -136,11 +149,11 @@ export function ReadingText({ edition, page, storageKey, focus, onBlock, onSelec
     const chosen = elements.slice(elements.indexOf(start.element), elements.indexOf(end.element) + 1)
     const quote = chosen.map(({ textContent }, i) => (textContent ?? '').slice(i === 0 ? start.offset : 0,
       i === chosen.length - 1 ? end.offset : undefined)).join('\n')
-    const blockId = start.element.parentElement?.dataset.block
+    const blockId = start.element.closest<HTMLElement>('[data-block]')?.dataset.block
     if (!quote.trim() || !blockId) return onSelect(null)
     onSelect({ quote, locator: { documentId: doc.revisionId, blockId, language,
       ...(language === 'zh-CN' ? { translationId: translation?.revisionId } : {}),
-      ...(chosen.length > 1 ? { endBlockId: end.element.parentElement?.dataset.block } : {}),
+      ...(chosen.length > 1 ? { endBlockId: end.element.closest<HTMLElement>('[data-block]')?.dataset.block } : {}),
       charStart: start.offset, charEnd: end.offset } })
     onBlock(blockId)
   }
@@ -161,12 +174,27 @@ export function ReadingText({ edition, page, storageKey, focus, onBlock, onSelec
     {view.document.blocks.map(b => {
       const zh = translated.get(b.id)
       const group = marks.get(b.id) ?? []
+      function paragraph(value: string, language: 'source'|'zh-CN') {
+        const notes = group.filter(item=>item.comment && item.locator.language===language &&
+          byId.get(item.id)?.locator.blockId===b.id)
+        return <div data-language={language}>
+          {notes.length>0 && <div className={styles.notes}>
+            {notes.map(note=><button key={note.id} type="button" title={note.comment}
+              aria-label={t('pages.pdf.sticky_read') + ' · ' + note.comment}
+              style={{backgroundColor:note.color ?? defaultInk}}
+              onClick={()=>edit(note.id)}><StickyNote size={15}/></button>)}
+          </div>}
+          <p lang={language==='zh-CN' ? language : undefined} data-quote={language}>
+            {highlight(value,group,language,edit)}
+          </p>
+        </div>
+      }
       return <section key={b.id} data-block={b.id} data-kind={b.kind}
         className={b.id === blockTarget ? styles.active : undefined}>
         {b.image && <img src={b.image} alt={b.text} loading="lazy" />}
         {b.kind === 'formula' ? <Formula text={b.text} /> : b.kind === 'table' ? <Table text={b.text} /> :
-          b.text && (mode !== 'zh' || !zh) && <p data-quote="source">{highlight(b.text, group, 'source')}</p>}
-        {zh && mode !== 'original' && <p lang="zh-CN" data-quote="zh-CN">{highlight(zh, group, 'zh-CN')}</p>}
+          b.text && (mode !== 'zh' || !zh) && paragraph(b.text,'source')}
+        {zh && mode !== 'original' && paragraph(zh,'zh-CN')}
       </section>
     })}
   </div>

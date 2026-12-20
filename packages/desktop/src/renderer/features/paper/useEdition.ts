@@ -75,8 +75,10 @@ export function useEdition(projectId: string, paperId: string) {
     const q = new URLSearchParams(params)
     for (const key of ['revision','document','translation','anchor','block','page','annotation','offset','q','mode','vertical']) q.delete(key)
     if (location.vertical !== undefined) q.set('vertical',String(location.vertical))
-    if (location.anchor) q.set('anchor', location.anchor)
-    else if (next === 'pdf') {
+    if (location.anchor) {
+      q.set('anchor', location.anchor)
+      if (next === 'parallel') q.set('mode',next)
+    } else if (next === 'pdf') {
       const to = location.revision ?? revision
       if (to) q.set('revision', to)
       if (mode !== 'pdf' && doc && to === doc.parentRevision) {

@@ -4,7 +4,7 @@
  * the overview, the paper page and the PDF viewer.
  */
 
-import type { McpJob, Paper, PaperAnnotation } from '@researchos/shared'
+import type { McpJob, Paper, PaperAnnotation, ProjectPaper } from '@researchos/shared'
 import { parsePaperLocation, paperLocationHref } from '../../lib/paper-location'
 
 import { routeHref, type RouteKind } from '../../routes'
@@ -229,4 +229,21 @@ export function annotationsForPage(
 
 export function annotationColor(annotation: PaperAnnotation): string {
   return annotation.color ?? 'var(--accent-subtle)'
+}
+// Replace the selection only after all pages in this filter have been read.
+export async function collectPapers(total: number,
+  page: (offset: number) => Promise<{ total: number; items: readonly ProjectPaper[] }>,
+  current: () => boolean
+) {
+  const result = new Map<string,ProjectPaper>()
+  while (result.size < total) {
+    if (!current()) throw new Error('Selection cancelled')
+    const next = await page(result.size)
+    if (!current() || !next.items.length || next.total !== total) throw new Error('Results changed')
+    for (const item of next.items) {
+      if (result.has(item.id) || result.size >= total) throw new Error('Results changed')
+      result.set(item.id,item)
+    }
+  }
+  return result
 }

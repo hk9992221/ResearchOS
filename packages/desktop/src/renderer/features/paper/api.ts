@@ -72,7 +72,7 @@ export const paperApi = {
   updateAnnotation: (
     projectId: string,
     annotationId: string,
-    patch: { noteId?: string | null; evidenceId?: string | null }
+    patch: { comment?: string; color?: string | null; noteId?: string | null; evidenceId?: string | null }
   ): Promise<PaperAnnotation> =>
     ipc.invoke('literature.annotations.update', { projectId, annotationId, ...patch }),
 

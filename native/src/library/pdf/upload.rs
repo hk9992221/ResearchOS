@@ -91,7 +91,7 @@ fn visit(
 
 pub(in crate::library) fn pages(data: &[u8]) -> Result<u32, &'static str> {
     static ENCRYPT: LazyLock<regex::bytes::Regex> =
-        LazyLock::new(|| regex::bytes::Regex::new(r"/Encrypt\s*(?:\d+\s+\d+\s+R|<<)").unwrap());
+        LazyLock::new(|| regex::bytes::Regex::new(r"/Encrypt\s*(?:(\d+)\s+(\d+)\s+R|<<)").unwrap());
     if !data.starts_with(b"%PDF-")
         || !data[data.len().saturating_sub(1024)..]
             .windows(5)
@@ -99,8 +99,32 @@ pub(in crate::library) fn pages(data: &[u8]) -> Result<u32, &'static str> {
     {
         return Err("invalid");
     }
-    if ENCRYPT.is_match(data) {
-        return Err("encrypted");
+    // Editing permissions alone do not require an opening password. Let a
+    // normal reader open the PDF without credentials. Never re-save it: the
+    // upload must match the confirmed attachment's hash byte for byte.
+    if let Some(marker) = ENCRYPT.captures_iter(data).last() {
+        use hayro_syntax::object::{dict::Dict, ObjectIdentifier};
+        let pdf = hayro_syntax::Pdf::new(data.to_vec()).map_err(|_| "encrypted")?;
+        // A tolerant reader may silently ignore a broken indirect reference.
+        if let (Some(number), Some(generation)) = (marker.get(1), marker.get(2)) {
+            let id = ObjectIdentifier::new(
+                std::str::from_utf8(number.as_bytes())
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("invalid")?,
+                std::str::from_utf8(generation.as_bytes())
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("invalid")?,
+            );
+            if pdf.xref().get::<Dict>(id).is_none() {
+                return Err("encrypted");
+            }
+        }
+        return u32::try_from(pdf.pages().len())
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or("invalid");
     }
     let mut objects = scan_objects(data, true);
     let mut budget = 32 * 1024 * 1024;

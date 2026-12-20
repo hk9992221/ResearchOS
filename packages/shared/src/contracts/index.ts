@@ -241,6 +241,8 @@ export const COMMAND_CHANNELS = [
   'literature.reading.load',
   'literature.reading.anchors',
   'literature.reading.mark',
+  'literature.reading.decorate',
+  'literature.reading.jobs',
   'literature.reading.configure',
   'literature.reading.check',
   'literature.reading.batch',

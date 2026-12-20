@@ -49,7 +49,7 @@ fn check_pdf(l: &Literature, source: &Value, mode: Mode) -> Result<()> {
     }
     let pages = measure(l, source).map_err(|reason| {
         bad(match reason {
-            "encrypted" => "请先解密 PDF",
+            "encrypted" => "无法在不输入密码的情况下打开 PDF",
             "missing" => "源 PDF 不可用",
             "changed" => "源 PDF 已改变",
             _ => "PDF 损坏或无法确认页数",

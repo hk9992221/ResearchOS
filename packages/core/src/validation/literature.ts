@@ -72,11 +72,14 @@ const importSelection = z.discriminatedUnion('kind', [
     .strict()
 ])
 
+const comment = z.string().max(4000).refine(value => !value.includes('\0')).optional()
+const markColor = z.string().regex(/^#[a-fA-F0-9]{8}$/u).optional()
 const annotationInput = z
   .strictObject({
     pageNo: z.number().int().min(1),
     rects: z.array(rect),
     quote: z.string().max(20_000),
+    comment,
     color: z.string().max(64).nullable().optional(),
     noteId: id.nullable().optional(),
     evidenceId: id.nullable().optional(),
@@ -150,7 +153,9 @@ const validators = {
   'literature.attachments.export': z.strictObject({ projectId, paperId: id, revisionId: id }),
   'literature.reading.load': z.strictObject({ projectId, paperId:id, documentId:id, translationId:id.optional() }),
   'literature.reading.anchors': z.strictObject({ projectId, paperId:id }),
-  'literature.reading.mark': z.strictObject({ projectId, paperId:id, quote:z.string().min(1).max(20000),
+  'literature.reading.decorate': z.strictObject({ projectId, paperId:id, id, comment, color:markColor, hidden:z.boolean().optional() }),
+  'literature.reading.jobs': z.strictObject({ projectId }),
+  'literature.reading.mark': z.strictObject({ projectId, paperId:id, comment, color:markColor, quote:z.string().min(1).max(20000),
     locator: z.strictObject({ documentId:id, translationId:id.optional(), blockId:z.string().min(1).max(128),
       endBlockId:z.string().min(1).max(128).optional(), language:z.enum(['source','zh-CN']),
       charStart:z.number().int().nonnegative(), charEnd:z.number().int().nonnegative() }) }),
@@ -306,6 +311,7 @@ const validators = {
     projectId,
     annotationId: id,
     quote: z.string().max(20_000).optional(),
+    comment,
     color: z.string().max(64).nullable().optional(),
     noteId: id.nullable().optional(),
     evidenceId: id.nullable().optional()

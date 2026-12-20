@@ -13,7 +13,7 @@ import {
 } from '@researchos/shared'
 
 import { WritingDialog } from '../writing/WritingDialog'
-import { Banner, Button, EmptyState, ErrorState, Page, PageHeader, Skeleton, Tabs } from '../../design/components'
+import { Banner, Button, EmptyState, ErrorState, Menu, Page, PageHeader, Skeleton, Tabs } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { iconFor } from '../../app/icons'
 import { useT } from '../../i18n'
@@ -30,8 +30,8 @@ import {
 import { ProjectPapersTable } from './ProjectPapersTable'
 import { UnlinkDialog, type UnlinkOutcome } from './UnlinkDialog'
 import { literatureApi } from './api'
-import { paperDisplay, waitForJob } from './model'
-import { BatchReading } from '../paper/BatchReading'
+import { collectPapers, paperDisplay, waitForJob } from './model'
+import { BatchReading, ReadingJobs } from '../paper/BatchReading'
 import styles from './literature.module.css'
 
 const Matrix = lazy(() => import('./matrix/Matrix'))
@@ -91,6 +91,13 @@ export default function LiteraturePage({
   const filtering = draft !== applied
   const [offset, setOffset] = useState(0)
   const [selected, setSelected] = useState<ReadonlyMap<string, ProjectPaper>>(new Map())
+  const [selecting, setSelecting] = useState(false)
+  const selectionRun = useRef(0)
+  useEffect(() => {
+    setSelecting(false)
+    setUnlinkTargets(null)
+    return () => { selectionRun.current++ }
+  }, [resolvedProjectId, scope, draft, tab])
   const [matrixResults, setMatrixResults] = useState<string[] | null>(null)
   const [exporting, setExporting] = useState(false)
   const [unlinkTargets, setUnlinkTargets] = useState<readonly ProjectPaper[] | null>(null)
@@ -291,29 +298,53 @@ export default function LiteraturePage({
     } else {
       pushToast({ tone: 'warning', title: t('pages.literature.toast_delete_partial', { failed }) })
     }
-    libraryChanged()
+    setSelected(new Map(outcomes.filter(item => !item.ok).map(({paper}) => [paper.id,paper])))
+    void queryClient.invalidateQueries({queryKey:queryKeys.literature.all(resolvedProjectId)})
   }
 
+  const allOnPage = !!papers.length && papers.every(row=>selected.has(row.id))
+  const locked = selecting || filtering || !papersQuery.isSuccess
+  function togglePage(checked: boolean) {
+    if (locked) return
+    setSelected(current => {
+      const next = new Map(current)
+      for (const paper of papers) {
+        if (checked) next.set(paper.id,paper)
+        else next.delete(paper.id)
+      }
+      return next
+    })
+  }
+  async function selectAll() {
+    if (locked || !resolvedProjectId) return
+    const token = ++selectionRun.current
+    setSelecting(true)
+    try {
+      const all = await collectPapers(total, offset=>literatureApi.papers({
+        projectId:resolvedProjectId,...filters,offset,limit:200
+      }),()=>token===selectionRun.current)
+      if (token===selectionRun.current) setSelected(all)
+    } catch {
+      if (token===selectionRun.current) {
+        pushToast({tone:'warning',title:t('pages.literature.selection_changed')})
+        void papersQuery.refetch()
+      }
+    } finally { if (token===selectionRun.current) setSelecting(false) }
+  }
   const headerActions =
     tab === 'list' ? (
       <div className={styles.headerActions}>
         <Button variant="secondary" onClick={() => setWriting(true)}>{t('writing.title')}</Button>
-        <Button
-          variant="secondary"
-          disabled={readOnly || refreshing}
-          onClick={() => void refreshMetadata()}
-          aria-busy={refreshing}
-        >
-          {t('pages.literature.btn_refresh_metadata')}
-        </Button>
-        <Button variant="secondary" disabled={readOnly} onClick={() => setSyncOpen(true)}>
-          {t('pages.literature.btn_sync_check')}
-        </Button>
         <FolderImport projectId={resolvedProjectId} folderId={scope ?? undefined}
           disabled={readOnly} onComplete={(root) => foldersChanged(root ?? scope)} />
         <Button variant="primary" disabled={readOnly} onClick={() => setImportOpen(true)}>
           {t('pages.literature.btn_import')}
         </Button>
+        <Menu label={t('pages.literature.maintenance')} items={[
+          {id:'sync',label:t('pages.literature.btn_sync_check'),disabled:readOnly,onSelect:()=>setSyncOpen(true)},
+          {id:'refresh',label:t('pages.literature.btn_refresh_metadata'),disabled:readOnly || refreshing,
+            onSelect:()=>void refreshMetadata()}
+        ]}/>
       </div>
     ) : <Button variant="secondary" onClick={() => setWriting(true)}>{t('writing.title')}</Button>
 
@@ -380,32 +411,44 @@ export default function LiteraturePage({
                 archived={readOnly || filtering} selected={selectedPapers} onChanged={libraryChanged} />
             </FilterBar>
 
-            {selectedPapers.length > 0 && (
-              <div className={styles.selection}>
-                <BatchReading key={resolvedProjectId} projectId={resolvedProjectId} disabled={readOnly || filtering}
-                  targets={selectedPapers.map(paper => ({
-                    paperId:paper.id, title:paperDisplay(paper).title || t('pages.paper.untitled')
+            <div className={styles.selection} role="group" aria-label={t('pages.literature.batch_actions')}
+              data-selected={selected.size>0}>
+              <div className={styles.pickGroup}>
+                <Button size="sm" variant="ghost" aria-pressed={allOnPage} disabled={locked || !papers.length}
+                  onClick={()=>togglePage(!allOnPage)}>
+                  {t(allOnPage ? 'pages.literature.unselect_page' : 'pages.literature.select_all_page')}
+                </Button>
+                {total>papers.length && selected.size<total && <Button size="sm" disabled={locked}
+                  aria-busy={selecting} onClick={()=>void selectAll()}>
+                  {t('pages.literature.select_filtered',{count:total})}
+                </Button>}
+                {selected.size>0 && <>
+                  <strong aria-live="polite">{t('pages.literature.import_selected_count',{count:selected.size})}</strong>
+                  <Button variant="ghost" size="sm" disabled={selecting} onClick={()=>setSelected(new Map())}>
+                    {t('pages.literature.btn_clear_selection')}
+                  </Button>
+                </>}
+              </div>
+              <div className={styles.pickGroup}>
+                <BatchReading key={resolvedProjectId} projectId={resolvedProjectId} disabled={readOnly || locked}
+                  initiallyEmpty={!selected.size}
+                  targets={(selected.size ? selectedPapers : papers).map(paper => ({
+                    paperId:paper.id,title:paperDisplay(paper).title || t('pages.paper.untitled')
                   }))} />
-                <Button size="sm" disabled={filtering} onClick={() => setTab('matrix')}>
-                  {t('matrix.compare')}
-                </Button>
-                <Button size="sm" icon={iconFor('folderOpen')} disabled={readOnly || filtering}
-                  onClick={() => setFiling(selectedPapers.map((paper) => paper.id))}>
-                  {t('pages.literature.file_selected')}
-                </Button>
-                <Button size="sm" icon={iconFor('edit')} disabled={!canEdit}
-                  onClick={() => setDialog({ kind: 'edit', papers: selectedPapers })}>
-                  {t('pages.literature.tags_and_reading')}
-                </Button>
-                <Button variant="danger" size="sm" disabled={readOnly || filtering}
-                  onClick={() => setUnlinkTargets(selectedPapers)}>
-                  {t('pages.literature.btn_delete_selected', { count: selectedPapers.length })}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setSelected(new Map())}>
-                  {t('pages.literature.btn_clear_selection')}
+                <ReadingJobs key={'jobs-' + resolvedProjectId} projectId={resolvedProjectId} disabled={readOnly}/>
+                <Button variant={selected.size ? 'danger' : 'secondary'} icon={iconFor('trash')} size="sm"
+                  disabled={!selected.size || readOnly || locked} onClick={()=>setUnlinkTargets(selectedPapers)}>
+                  {t('pages.literature.batch_remove')}
                 </Button>
               </div>
-            )}
+              {selected.size>0 && <div className={styles.extraActions}>
+                <Button size="sm" disabled={locked} onClick={()=>setTab('matrix')}>{t('matrix.compare')}</Button>
+                <Button size="sm" icon={iconFor('folderOpen')} disabled={readOnly || locked}
+                  onClick={()=>setFiling(selectedPapers.map(paper=>paper.id))}>{t('pages.literature.file_selected')}</Button>
+                <Button size="sm" icon={iconFor('edit')} disabled={!canEdit || locked}
+                  onClick={()=>setDialog({kind:'edit',papers:selectedPapers})}>{t('pages.literature.tags_and_reading')}</Button>
+              </div>}
+            </div>
             {papersQuery.isPending ? (
               <Skeleton rows={7} />
             ) : papersQuery.isError ? (
@@ -449,16 +492,8 @@ export default function LiteraturePage({
                       return next
                     })
                   }
-                  onTogglePage={(checked) =>
-                    setSelected((current) => {
-                      const next = new Map(current)
-                      for (const paper of papers) {
-                        if (checked) next.set(paper.id, paper)
-                        else next.delete(paper.id)
-                      }
-                      return next
-                    })
-                  }
+                  onTogglePage={togglePage}
+                  selectionDisabled={locked}
                   onOpenPaper={openPaper}
                   onOpenPdf={openPdf}
                   onUnlink={(paper) => setUnlinkTargets([paper])}

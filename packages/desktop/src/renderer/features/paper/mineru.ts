@@ -10,7 +10,11 @@ export function preferredMode(choice: MinerUMode | undefined, configured: boolea
 
 export function planPdf(row: ReadingCheck, mode: MinerUMode, reparse: boolean, translate: boolean) {
   if (running(row.job)) return 'active'
-  if (!reparse && row.documentId) return translate && !row.translationId ? 'reuse' : 'exists'
+  if (!reparse && row.documentId) {
+    const partial = row.job?.state === 'partial' && row.job.documentId === row.documentId &&
+      row.job.translationId === row.translationId
+    return translate && (!row.translationId || partial) ? 'reuse' : 'exists'
+  }
   if (row[mode] && row.revisionId) return 'upload'
   return row.issue ?? (mode === 'lite' ? row.liteIssue : undefined) ?? 'missing'
 }

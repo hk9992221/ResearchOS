@@ -258,5 +258,11 @@
   "pages.literature.unlink_ok": "Removed",
   "pages.literature.unlink_outcomes": "Removal results",
   "pages.literature.warning_file_missing": "Copy missing",
-  "pages.literature.warning_hash_differs": "Source file changed"
+  "pages.literature.warning_hash_differs": "Source file changed",
+  "pages.literature.batch_actions": "Batch actions",
+  "pages.literature.batch_remove": "Remove selected",
+  "pages.literature.unselect_page": "Deselect page",
+  "pages.literature.select_filtered": "Select all {count} results",
+  "pages.literature.selection_changed": "The results changed. Select the papers again.",
+  "pages.literature.maintenance": "More actions"
 }

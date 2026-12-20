@@ -243,7 +243,10 @@ impl<'a> Literature<'a> {
         {
             return Err(AppError::new(ErrorCode::Conflict, "文献附件已更改"));
         }
-        let pages = pdf::page_count(&data);
+        let pages = match pdf::page_count(&data) {
+            0 => pdf::upload::pages(&data).unwrap_or_default(),
+            n => n,
+        };
         Ok((pages > 0).then_some(pages))
     }
 
@@ -463,7 +466,7 @@ impl<'a> Literature<'a> {
             let mut statement = conn
                 .prepare(
                     "SELECT id, paper_id, project_id, note_id, evidence_id, page_no, rects,
-                            quote, color, locator, created_at, updated_at
+                            quote, color, locator, created_at, updated_at, comment
                        FROM paper_annotations
                       WHERE project_id = ? AND paper_id = ?
                       ORDER BY page_no, created_at, id",
@@ -567,8 +570,8 @@ impl<'a> Literature<'a> {
             require_linked(conn, project_id, paper_id)?;
             conn.execute(
                 "INSERT INTO paper_annotations(id, paper_id, project_id, note_id, evidence_id,
-                    page_no, rects, quote, color, locator, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    page_no, rects, quote, color, locator, created_at, updated_at, comment)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     id,
                     paper_id,
@@ -581,13 +584,14 @@ impl<'a> Literature<'a> {
                     input.color,
                     locator_value.to_string(),
                     now,
-                    now
+                    now,
+                    input.comment
                 ],
             )
             .map_err(internal)?;
             conn.query_row(
                 "SELECT id, paper_id, project_id, note_id, evidence_id, page_no, rects,
-                        quote, color, locator, created_at, updated_at
+                        quote, color, locator, created_at, updated_at, comment
                    FROM paper_annotations WHERE id = ? AND project_id = ?",
                 params![id, project_id],
                 annotation_row,
@@ -1109,6 +1113,7 @@ pub struct CreateAnnotation {
     pub rects: Vec<super::model::Rect>,
     pub quote: String,
     pub color: Option<String>,
+    pub comment: String,
     pub note_id: Option<String>,
     pub evidence_id: Option<String>,
     pub locator: Option<Value>,
@@ -1178,6 +1183,7 @@ impl CreateAnnotation {
             rects,
             quote,
             color: optional_text("color")?,
+            comment: super::reading::comment(object)?.unwrap_or_default().to_owned(),
             note_id: optional_text("noteId")?,
             evidence_id: optional_text("evidenceId")?,
             locator: object.get("locator").filter(|v| v.is_object()).cloned(),
@@ -1206,6 +1212,7 @@ pub(super) fn annotation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value>
         "locator": locator,
         "createdAt": row.get::<_, String>(10)?,
         "updatedAt": row.get::<_, String>(11)?,
+        "comment": row.get::<_, String>(12)?,
     }))
 }
 

@@ -38,6 +38,7 @@ export function UnlinkDialog({
   const t = useT()
   const [outcomes, setOutcomes] = useState<readonly UnlinkOutcome[]>([])
   const [busy, setBusy] = useState(false)
+  const [completed, setCompleted] = useState(0)
 
   useEffect(() => {
     if (!open) {
@@ -52,7 +53,9 @@ export function UnlinkDialog({
   const finished = outcomes.length > 0
 
   const run = async (): Promise<void> => {
+    if (busy || finished) return
     setBusy(true)
+    setCompleted(0)
     const next: UnlinkOutcome[] = []
     for (const paper of papers) {
       try {
@@ -65,6 +68,7 @@ export function UnlinkDialog({
           error: cause instanceof Error ? cause.message : t('pages.literature.toast_delete_fail')
         })
       }
+      setCompleted(next.length)
     }
     setOutcomes(next)
     setBusy(false)
@@ -108,6 +112,12 @@ export function UnlinkDialog({
               : t('pages.literature.delete_batch_message', { count: papers.length })}
           </p>
         )}
+        {!finished && !single && <ul className={styles.outcomeList}>
+          {papers.map(paper=><li className={styles.outcomeRow} key={paper.id}>
+            <span className={styles.outcomeTitle}>{paperDisplay(paper).title || t('pages.paper.untitled')}</span>
+          </li>)}
+        </ul>}
+        {busy && <progress max={papers.length} value={completed} aria-label={t('pages.literature.batch_remove')}/>}
         {!finished && notesKept > 0 && (
           <p className={styles.subtle}>{t('pages.literature.delete_notes_kept', { count: notesKept })}</p>
         )}

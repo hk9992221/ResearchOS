@@ -372,6 +372,7 @@ export interface MetadataRefreshResult {
 /* ----------------------------------------------------------- annotations */
 
 export interface PaperAnnotation {
+  comment?: string
   id: string
   paperId: string
   projectId: string
@@ -387,6 +388,7 @@ export interface PaperAnnotation {
 }
 
 export interface AnnotationInput {
+  comment?: string
   pageNo: number
   rects: Rect[]
   quote: string
@@ -539,7 +541,15 @@ export interface ReadingLocation {
   charEnd: number
   pageNo?: number
 }
+export interface ReadingTask extends ReadingFile {
+  title?: string
+  name: string
+  job: ReadingJob
+}
 export interface ReadingAnchor {
+  color?: string | null
+  comment?: string
+  hidden?: boolean
   id: string
   locator: ReadingLocation
   quote: string
@@ -561,7 +571,9 @@ export interface LiteratureCommands {
   'literature.attachments.export': { req: PaperScope & { revisionId: string }; res: { exported: boolean } }
   'literature.reading.load': { req: PaperScope & { documentId: string; translationId?: string }; res: ReadingView }
   'literature.reading.anchors': { req: PaperScope; res: ReadingAnchor[] }
-  'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string }; res: ReadingAnchor }
+  'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string; color?: string; comment?: string }; res: ReadingAnchor }
+  'literature.reading.decorate': { req: PaperScope & { id: string; color?: string; comment?: string; hidden?: boolean }; res: { updated: boolean } }
+  'literature.reading.jobs': { req: { projectId: string }; res: ReadingTask[] }
   'literature.reading.configure': { req: { token?: string | null }; res: { configured: boolean; model: string } }
   'literature.reading.check': { req: { projectId: string; items: Array<{ paperId: string; revisionId?: string }> }; res: ReadingCheck[] }
   'literature.reading.batch': { req: ReadingBatch; res: ReadingProgress[] }
@@ -702,6 +714,7 @@ export interface LiteratureCommands {
     req: {
       projectId: string
       annotationId: string
+      comment?: string
       quote?: string
       color?: string | null
       noteId?: string | null

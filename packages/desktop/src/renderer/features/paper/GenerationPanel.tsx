@@ -65,6 +65,7 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
             refreshTranslation:!!edition.translation && job?.state !== 'partial'} : {}),
           ...(ai ? {model,glossary:glossary.trim()} : {})})
       client.setQueryData(key,next)
+      void client.invalidateQueries({queryKey:['literature',projectId,'reading-jobs']})
       setReparse(false)
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }

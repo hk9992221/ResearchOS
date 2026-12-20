@@ -309,10 +309,80 @@ fn status(l: &Literature, project: &str, paper: &str, revision: &str) -> Result 
     })
 }
 
+// Project overrides take precedence over the shared catalogue. Read all
+// fallback titles in one query after releasing the project connection.
+fn reading_tasks(l: &Literature, project: &str) -> Result {
+    let mut tasks = l.project_handle(project)?.with_app(|c| {
+        rows(
+            c,
+            "SELECT j.paper_id,j.revision_id,a.name,j.progress -> '$.job',
+                    CASE WHEN json_valid(m.metadata) THEN m.metadata ->> '$.title' END
+             FROM paper_reading_jobs j
+             JOIN (SELECT MAX(rowid) latest FROM paper_reading_jobs
+                   GROUP BY paper_id,revision_id) t ON j.rowid=t.latest
+             JOIN project_papers p ON p.paper_id=j.paper_id AND p.project_id=?
+             JOIN paper_attachment_revisions r ON r.id=j.revision_id
+             JOIN paper_attachments a ON a.id=r.attachment_id AND a.paper_id=j.paper_id
+             LEFT JOIN paper_library m ON m.project_id=p.project_id AND m.paper_id=j.paper_id
+             WHERE a.removed_at IS NULL AND a.current_revision=r.id
+             ORDER BY (j.state IN ('queued','parsing','translating')) DESC,
+                      j.updated_at DESC,j.rowid DESC",
+            [project],
+            |r| {
+                let raw = r.get::<_, Option<String>>(3)?;
+                let job = raw.and_then(|s| serde_json::from_str::<Job>(&s).ok());
+                let title = r.get::<_, String>(4).unwrap_or_default();
+                Ok(json!({"paperId":r.get::<_,String>(0)?,
+                    "revisionId":r.get::<_,String>(1)?, "name":r.get::<_,String>(2)?,
+                    "title":title, "job":job}))
+            },
+        )
+    })?;
+    tasks.retain(|row| !row["job"].is_null());
+    let missing = tasks
+        .iter()
+        .filter(|row| text(row, "title").is_empty())
+        .map(|row| text(row, "paperId"))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        let titles = l
+            .global()?
+            .with_app(|c| {
+                rows(
+                    c,
+                    "SELECT id,metadata ->> '$.title' FROM papers
+                     WHERE id IN (SELECT value FROM json_each(?)) AND json_valid(metadata)",
+                    [json!(missing).to_string()],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1).unwrap_or_default(),
+                        ))
+                    },
+                )
+            })?
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        for row in &mut tasks {
+            if text(row, "title").is_empty() {
+                if let Some(title) = titles.get(text(row, "paperId")) {
+                    row["title"] = json!(title);
+                }
+            }
+        }
+    }
+    Ok(Value::Array(tasks))
+}
+
 impl LibraryHandlers {
     pub(super) fn generation_command(&self, w: &WorkspaceId, channel: &str, m: &Args) -> Result {
         let l = self.literature(w);
         match channel {
+            "literature.reading.jobs" => {
+                reject_unknown(m, &["projectId"], channel)?;
+                let project = required_id(m, "projectId")?;
+                reading_tasks(&l, &project)
+            }
             "literature.reading.configure" => {
                 reject_unknown(m, &["token"], channel)?;
                 let token = token_entry(&l)?;

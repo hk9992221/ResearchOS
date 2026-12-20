@@ -37,6 +37,7 @@ import { rememberWork, useWorkspaceStatus } from '../../../lib/work-resume'
 import { routeHref } from '../../../routes'
 import { pushToast } from '../../../state/toasts'
 import { readerPayload, readerDestination, markFromReader } from '../readerBridge'
+import { defaultInk, MarkEditor, SelectionActions, type MarkTarget } from '../ReadingMarks'
 import { GenerationPanel } from '../GenerationPanel'
 import { PluginFrame } from '../../../plugins'
 import { ipc } from '../../../lib/ipc'
@@ -133,6 +134,9 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
 
   const structured = edition.mode !== 'pdf'
   const [textSelection, setTextSelection] = useState<TextSelection | null>(null)
+  const [placing, setPlacing] = useState(false)
+  const [editing, setEditing] = useState<MarkTarget>()
+  const [removing, setRemoving] = useState<MarkTarget>()
   const [block, setBlock] = useState('')
   const [textEvidence, setTextEvidence] = useState<ReadingAnchor | null>(null)
   const pendingText = useRef<{ anchor: ReadingAnchor; noteId: string } | null>(null)
@@ -217,6 +221,9 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
   }, [])
 
   useLayoutEffect(() => {
+    setPlacing(false)
+    setEditing(undefined)
+    setRemoving(undefined)
     setTextSelection(null)
     setSelection(null)
   }, [edition.mode, edition.doc?.revisionId, edition.translation?.revisionId, edition.anchor?.id, edition.block])
@@ -319,9 +326,14 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     edition.doc,edition.translation,edition.reading.data])
 
   useEffect(() => {
-    if (structured || pageCount === 0 || loadError !== null || evidenceOpen) return
+    if (structured || pageCount === 0 || loadError !== null || evidenceOpen || editing || removing) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.altKey) return
+      if (placing && event.key === 'Escape') {
+        event.preventDefault()
+        setPlacing(false)
+        return
+      }
       const target = event.target
       const viewer = viewerRef.current
       if (
@@ -370,7 +382,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [jumpToPage, pageNo, pageCount, loadError, evidenceOpen, structured])
+  }, [jumpToPage, pageNo, pageCount, loadError, evidenceOpen, structured, editing, removing, placing])
 
   const onPageCount = useCallback((count: number) => {
     setPageCount(count)
@@ -391,7 +403,8 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     })
   }, [paperId, queryClient, resolvedProjectId])
 
-  const ensureAnnotation = async (current: PdfSelection, evidence = false): Promise<PaperAnnotation> => {
+  const ensureAnnotation = async (current: PdfSelection, evidence = false,
+    decoration?: { color:string; comment?:string }): Promise<PaperAnnotation> => {
     if (resolvedProjectId === null) throw new Error('no project')
     const previous = lastAnnotation.current
     if (previous && sameSelection(previous.selection, current) && (!evidence || !previous.annotation.evidenceId)) {
@@ -403,8 +416,10 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     let annotation = known?.find(matches)
     if (!annotation) {
       try {
-        annotation = await paperApi.createAnnotation(resolvedProjectId, paperId, edition.revision ?
-          { ...current, locator: { revisionId: edition.revision } } : current)
+        annotation = await paperApi.createAnnotation(resolvedProjectId, paperId, {
+          pageNo:current.pageNo, rects:current.rects, quote:current.quote, ...decoration,
+          ...(edition.revision ? { locator:{revisionId:edition.revision} } : {})
+        })
       } catch (cause) {
         // A lost response is ambiguous. Check the persisted selection before asking for a retry.
         const refreshed = await annotationsQuery.refetch()
@@ -450,22 +465,67 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     }
   }
 
-  const highlight = async (): Promise<void> => {
-    if (selection === null || resolvedProjectId === null) return
+  const saveMark = async (target: MarkTarget, color: string, comment?: string): Promise<void> => {
+    if (!resolvedProjectId || archived || busyAction) return
     setBusyAction('highlight')
     setActionError(null)
+    const patch = {color, ...(comment !== undefined ? {comment} : {})}
     try {
-      await ensureAnnotation(selection)
-      invalidateAnnotations()
+      if (target.kind === 'text') {
+        const scope = {projectId:resolvedProjectId,paperId}
+        if (target.saved) {
+          await ipc.invoke('literature.reading.decorate',{...scope,id:target.saved.id,...patch})
+        } else {
+          await ipc.invoke('literature.reading.mark',{...scope,...target.range,...patch})
+        }
+        await queryClient.invalidateQueries({queryKey:edition.anchorsKey})
+      } else {
+        const item = target.saved ?? await ensureAnnotation(target.range,false,patch)
+        if (item.color !== color || (comment !== undefined && item.comment !== comment)) {
+          const updated = await paperApi.updateAnnotation(resolvedProjectId,item.id,patch)
+          lastAnnotation.current = {selection:target.range,annotation:updated}
+        }
+        invalidateAnnotations()
+      }
       clearSelection()
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusyAction(null)
     }
   }
 
-  const saveText = async (action: 'highlight' | 'excerpt' | 'evidence') => {
+  function chooseColor(target:MarkTarget,color:string) {
+    void saveMark(target,color).catch(cause=>setActionError(cause instanceof Error ? cause.message : String(cause)))
+  }
+
+  async function removeMark(target:MarkTarget,confirmed=false) {
+    if (!resolvedProjectId || !target.saved || archived || busyAction) return
+    if (target.saved.comment && !confirmed) {
+      setRemoving(target)
+      return
+    }
+    setRemoving(undefined)
+    if (target.kind==='pdf') return removeHighlight(target.saved)
+    setBusyAction('remove')
+    setActionError(null)
+    try {
+      await ipc.invoke('literature.reading.decorate',{
+        projectId:resolvedProjectId,paperId,id:target.saved.id,hidden:true
+      })
+      await queryClient.invalidateQueries({queryKey:edition.anchorsKey})
+      clearSelection()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause))
+    } finally {setBusyAction(null)}
+  }
+
+  function editPdf(item: PaperAnnotation) {
+    setEditing({kind:'pdf',range:item,saved:item})
+  }
+  function editText(item: ReadingAnchor) {
+    setEditing({kind:'text',range:item,saved:item})
+  }
+
+  const saveText = async (action: 'excerpt' | 'evidence') => {
     if (!textSelection || !resolvedProjectId || archived || busyAction) return
     setBusyAction(action)
     setActionError(null)
@@ -649,7 +709,20 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     () => annotations.filter((annotation) => annotation.pageNo === pageNo),
     [annotationsQuery.data, pageNo, edition.revision]
   )
-  const selectedHighlight = selection && pageAnnotations.find((item) => sameSelection(item, selection))
+  const selectedHighlight = selection ? pageAnnotations.find(item => sameSelection(item, selection)) : undefined
+  const visibleAnchors = edition.anchors.filter(item=>!item.hidden)
+  const selectedAnchor = textSelection && visibleAnchors.find(({locator})=>{
+    const loc = textSelection.locator
+    return loc.documentId===locator.documentId && loc.translationId===locator.translationId &&
+      loc.language===locator.language && loc.blockId===locator.blockId && loc.endBlockId===locator.endBlockId &&
+      loc.charStart===locator.charStart && loc.charEnd===locator.charEnd
+  })
+  const selectedMark:MarkTarget | undefined = structured && textSelection ?
+    {kind:'text',range:textSelection,saved:selectedAnchor ?? undefined} :
+    !structured && selection ? {kind:'pdf',range:selection,saved:selectedHighlight} : undefined
+  const markButtons = selectedMark && <SelectionActions target={selectedMark} busy={!!busyAction} readOnly={archived}
+    onHighlight={color=>chooseColor(selectedMark,color)} onNote={()=>setEditing(selectedMark)}
+    onRemove={()=>void removeMark(selectedMark)}/>
   const ideas = ideasQuery.data?.items ?? []
 
   const readerContext = useMemo(() => readerPayload({
@@ -774,11 +847,10 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
                 <Banner tone="warning">{t('pages.pdf.translation_missing')} {edition.anchor?.quote}</Banner>}
               <Suspense fallback={<Skeleton rows={8} />}>
                 <ReadingText edition={edition} page={pageHint(searchParams) ?? undefined} storageKey={progressKey}
-                  focus={block} onBlock={setBlock} onSelect={setTextSelection} />
+                  focus={block} onBlock={setBlock} onSelect={setTextSelection} onEdit={editText} />
               </Suspense>
-              {textSelection && <div className={styles.selectionBar}>
-                <span className={styles.selectionQuote}>{textSelection.quote}</span>
-                <Button size="sm" disabled={archived || !!busyAction} onClick={() => void saveText('highlight')}>{t('pages.pdf.create_highlight')}</Button>
+              {textSelection && <div className={styles.selectionBar} role="toolbar" aria-label={t('pages.pdf.selection_actions')}>
+                {markButtons}
                 <Button size="sm" disabled={noteModel.readOnly || !!busyAction} onClick={() => void saveText('excerpt')}>{t('pages.pdf.create_excerpt')}</Button>
                 <Button size="sm" variant="primary" disabled={archived || !!busyAction} onClick={() => void saveText('evidence')}>{t('pages.pdf.create_evidence')}</Button>
               </div>}
@@ -862,6 +934,11 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
               >
                 {t('pages.pdf.fit_page')}
               </Button>
+              {!archived && <Button variant={placing ? 'primary' : 'secondary'} size="sm" icon={iconFor('note')}
+                disabled={!pageCount || rendering || !!busyAction} aria-pressed={placing}
+                onClick={()=>{clearSelection();setPlacing(!placing)}}>
+                {t(placing ? 'pages.pdf.sticky_placing' : 'pages.pdf.sticky_place')}
+              </Button>}
               <IconButton
                 icon={iconFor('search')}
                 label={t('pages.pdf.find')}
@@ -916,6 +993,11 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
                   zoom={zoom}
                   fit={fit}
                   annotations={pageAnnotations}
+                  onEdit={editPdf}
+                  onPlace={placing && !archived ? point=>{
+                    setPlacing(false)
+                    setEditing({kind:'pdf',range:point})
+                  } : undefined}
                   focusAnnotation={focusAnnotation}
                   focusY={edition.vertical}
                   search={search}
@@ -934,17 +1016,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
 
             {selection !== null && (
               <div className={styles.selectionBar} role="toolbar" aria-label={t('pages.pdf.selection_actions')}>
-                <span className={styles.selectionQuote} title={selection.quote}>
-                  {selection.quote}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={archived || busyAction !== null}
-                  onClick={() => void (selectedHighlight ? removeHighlight(selectedHighlight) : highlight())}
-                >
-                  {t(selectedHighlight ? 'pages.pdf.remove_highlight' : 'pages.pdf.create_highlight')}
-                </Button>
+                {markButtons}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -978,7 +1050,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
                   ...readers.map(({ id, label }) => ({ id, label }))
                 ]}
               />
-              {panel === 'highlights' && <Badge tone="neutral">{annotations.length + edition.anchors.length}</Badge>}
+              {panel === 'highlights' && <Badge tone="neutral">{annotations.length + visibleAnchors.length}</Badge>}
             </div>
             {reader ? (
               <div className={styles.sidebarBody}>
@@ -1017,14 +1089,27 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
               <PdfNote projectId={resolvedProjectId} paperId={paperId} model={noteModel} onJump={openReference} />
             ) : (
             <div className={styles.sidebarBody}>
-              {edition.anchors.map(item => <article key={item.id} className={styles.annotation}>
+              {visibleAnchors.map(item => <article key={item.id} className={styles.annotation}
+                style={{borderInlineStartColor:item.color ?? defaultInk}}>
                 <button type="button" className={styles.annotationButton}
-                  onClick={() => edition.target('original', { anchor: item.id })}>{item.quote}</button>
-                <span className={styles.annotationMeta}>{t(item.locator.language === 'zh-CN' ? 'pages.pdf.chinese' : 'pages.pdf.original')}</span>
+                  onClick={() => edition.target(edition.mode==='parallel' ? 'parallel' : 'original', { anchor: item.id })}>{item.quote}</button>
+                {item.comment && <button type="button" className={styles.memoPreview} onClick={()=>editText(item)}>{item.comment}</button>}
+                <div className={styles.annotationMeta}>
+                  <span>{t(item.locator.language === 'zh-CN' ? 'pages.pdf.chinese' : 'pages.pdf.original')}</span>
+                  {item.locator.pageNo && <span>{t('pages.pdf.highlight_page',{page:item.locator.pageNo})}</span>}
+                  {!archived && <>
+                    <button type="button" className={styles.linkBadge} disabled={!!busyAction}
+                      onClick={()=>editText(item)}>{t(item.comment ? 'pages.pdf.sticky_edit':'pages.pdf.sticky_add')}</button>
+                    <button type="button" className={styles.removeHighlight} disabled={!!busyAction}
+                      onClick={()=>void removeMark({kind:'text',range:item,saved:item})}>
+                      {t('pages.pdf.remove_highlight')}
+                    </button>
+                  </>}
+                </div>
               </article>)}
               {annotationsQuery.isPending ? (
                 <Skeleton rows={4} />
-              ) : annotations.length === 0 && !edition.anchors.length ? (
+              ) : annotations.length === 0 && !visibleAnchors.length ? (
                 <p className={styles.muted}>{t('pages.pdf.highlight_empty')}</p>
               ) : (
                 annotations.map((annotation) => {
@@ -1037,15 +1122,18 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
                         })
                   const evidenceId = annotation.evidenceId
                   return (
-                    <article key={annotation.id} className={styles.annotation}>
+                    <article key={annotation.id} className={styles.annotation}
+                      style={{borderInlineStartColor:annotation.color ?? defaultInk}}>
                       <button
                         type="button"
                         className={styles.annotationButton}
                         disabled={!structured && (pageCount === 0 || annotation.pageNo > pageCount)}
                         onClick={() => openReference(annotation.pageNo, annotation.id)}
                       >
-                        {annotation.quote}
+                        {annotation.quote || t('pages.pdf.sticky_title')}
                       </button>
+                      {annotation.comment && <button type="button" className={styles.memoPreview}
+                        onClick={()=>editPdf(annotation)}>{annotation.comment}</button>}
                       <div className={styles.annotationMeta}>
                         <span>
                           {t('pages.pdf.highlight_page', { page: annotation.pageNo })}
@@ -1068,13 +1156,17 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
                             {t('pages.pdf.link_evidence')}
                           </button>
                         )}
+                        {!archived && <button type="button" className={styles.linkBadge}
+                          disabled={!!busyAction} onClick={()=>editPdf(annotation)}>
+                          {t(annotation.comment ? 'pages.pdf.sticky_edit':'pages.pdf.sticky_add')}
+                        </button>}
                         <button
                           type="button"
                           className={styles.removeHighlight}
                           disabled={archived || busyAction !== null}
-                          onClick={() => void removeHighlight(annotation)}
+                          onClick={() => void removeMark({kind:'pdf',range:annotation,saved:annotation})}
                         >
-                          {t('pages.pdf.remove_highlight')}
+                          {t(annotation.quote ? 'pages.pdf.remove_highlight' : 'pages.pdf.sticky_remove')}
                         </button>
                       </div>
                     </article>
@@ -1087,6 +1179,18 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
         </PdfSplit>
       )}
 
+      {editing && <MarkEditor target={editing} readOnly={archived} onClose={()=>setEditing(undefined)}
+        onSave={(comment,color)=>saveMark(editing,color,comment)}/>}
+      {removing && <Modal open title={t('pages.pdf.sticky_remove')} onClose={()=>setRemoving(undefined)}
+        footer={<>
+          <Button onClick={()=>setRemoving(undefined)}>{t('pages.pdf.btn_cancel')}</Button>
+          <Button variant="danger" onClick={()=>void removeMark(removing,true)}>
+            {t(removing.range.quote ? 'pages.pdf.sticky_remove_both':'pages.pdf.sticky_remove')}
+          </Button>
+        </>}>
+        <p>{t(removing.range.quote ? 'pages.pdf.sticky_confirm' : 'pages.pdf.sticky_confirm_point')}</p>
+        <p className={styles.memoPreview}>{removing.saved?.comment}</p>
+      </Modal>}
       <Modal
         open={evidenceOpen}
         title={t('pages.pdf.evidence_title')}

@@ -34,7 +34,7 @@ export function readerPayload(input: PaperScope & {
     ...shared, capabilities:{...shared.capabilities,anchors:shared.capabilities.anchors &&
       !!(selection || (text && block?.kind !== 'table' && block?.kind !== 'formula'))},
     text:selection?.quote ?? text, quote:selection?.quote ?? '', locator:{revisionId:revision,...locator},
-    annotations:edition.anchors.filter(a => a.locator.documentId === doc?.revisionId &&
+    annotations:edition.anchors.filter(a => !a.hidden && a.locator.documentId === doc?.revisionId &&
       (!a.locator.translationId || a.locator.translationId === translation?.revisionId))
       .map(({id,quote,locator:position}) => ({id,quote,locator:{...position,anchorId:id,revisionId:revision}}))
   }
