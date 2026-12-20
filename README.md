@@ -51,6 +51,8 @@ You can verify a download against the matching `SHA256SUMS.txt`. If you already 
 | Trace experiments | Compare results across runs and check changes in a linked Git repository to see how the code evolved. |
 | Manage plugins | Browse **Plugins → Discover** and open a plugin's details to read its README. Use **Installed** to enable plugins and adjust their settings. |
 
+Open the [plugin catalog](https://github.com/hk9992221/researchos-plugin-registrmain) for the source and guides for all three plugins. If **Discover** is empty in ResearchOS 2.0.0, [update the registry URL](https://github.com/hk9992221/researchos-plugin-registrmain#researchos-200), then refresh and install from **Discover**.
+
 ## Optional services and your data
 
 - **PDF parsing** uploads selected PDFs to MinerU after you confirm. Lite mode works without a token. For precision mode, get a token from [MinerU API management](https://mineru.net/apiManage/token). You can view or edit its expiry date in settings.

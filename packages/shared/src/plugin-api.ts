@@ -243,7 +243,7 @@ export const PLUGIN_MARKET_INTERVAL_MS: Readonly<Record<Exclude<PluginMarketInte
 
 export const PLUGIN_MARKET_OFFICIAL_REGISTRY_ID = 'official'
 export const PLUGIN_MARKET_OFFICIAL_REGISTRY_URL =
-  'https://raw.githubusercontent.com/ResearchOS/researchos-plugin-registry/main/registry.json'
+  'https://raw.githubusercontent.com/hk9992221/researchos-plugin-registrmain/main/registry.json'
 
 /** Workspace settings that steer the market client. */
 export const PLUGIN_MARKET_SETTING_KEYS = {

@@ -582,8 +582,16 @@ export class PluginMarketService {
 
   private effectiveOfficialUrl(fallback?: string): string {
     const override = (this.settings.get(PLUGIN_MARKET_SETTING_KEYS.registryUrl) ?? '').trim()
-    if (override !== '') return override
-    return fallback ?? this.registryStore.metadata().find(row => row.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)?.url ?? PLUGIN_MARKET_OFFICIAL_REGISTRY_URL
+    const url = override || fallback ||
+      this.registryStore.metadata().find(row => row.id === PLUGIN_MARKET_OFFICIAL_REGISTRY_ID)?.url
+    switch (url) {
+      case undefined:
+      case 'https://raw.githubusercontent.com/ResearchOS/plugin-registry/main/registry.json':
+      case 'https://raw.githubusercontent.com/ResearchOS/researchos-plugin-registry/main/registry.json':
+        return PLUGIN_MARKET_OFFICIAL_REGISTRY_URL
+      default:
+        return url
+    }
   }
 
   private effectiveUrl(row: { id: string; url: string }): string {

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 const OFFICIAL: &str = "official";
 const OFFICIAL_URL: &str =
-    "https://raw.githubusercontent.com/ResearchOS/researchos-plugin-registry/main/registry.json";
+    "https://raw.githubusercontent.com/hk9992221/researchos-plugin-registrmain/main/registry.json";
 const INDEX_CAP: u64 = 4 * 1024 * 1024;
 const SETTINGS: [(&str, &str); 3] = [
     ("registryUrl", "plugins.market.registry_url"),
@@ -229,6 +229,12 @@ impl PluginHandler {
             url.as_str()
         } else {
             field(0)
+        };
+        // Older workspaces can store the shipped URL in either the registry or settings.
+        let registry = match registry {
+            "https://raw.githubusercontent.com/ResearchOS/plugin-registry/main/registry.json"
+            | "https://raw.githubusercontent.com/ResearchOS/researchos-plugin-registry/main/registry.json" => OFFICIAL_URL,
+            other => other,
         };
         let interval = match field(2) {
             "6h" | "12h" | "24h" | "off" => field(2),

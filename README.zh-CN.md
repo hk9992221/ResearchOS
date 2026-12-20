@@ -51,6 +51,8 @@ ResearchOS 是一款以项目为单位的桌面科研工具。读文献时，你
 | 实验与追溯 | 比较多次运行的结果，查看关联 Git 仓库的代码差异，追溯实验条件的变化。 |
 | 插件 | 在「插件 → 发现」浏览插件，点开详情阅读 README。在「已安装」中管理启用状态和插件设置。 |
 
+[插件市场](https://github.com/hk9992221/researchos-plugin-registrmain)提供项目资源库、论文阅读器增强和知识图谱与研究分析的源码及使用说明。如果 ResearchOS 2.0.0 的「发现」页为空，请按[插件源设置说明](https://github.com/hk9992221/researchos-plugin-registrmain#researchos-200)更新地址，刷新后在「发现」中安装。
+
 ## 可选服务与数据
 
 - **PDF 解析**　确认转写后，选中的 PDF 会上传到 MinerU。轻量解析免令牌，精准解析需要在 [MinerU API 管理](https://mineru.net/apiManage/token) 获取令牌。设置里可以查看和修改令牌到期日。
