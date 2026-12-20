@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { WeeklyCommands } from '@researchos/shared'
+import { WEEKLY_SKILL_LIMITS, type WeeklyCommands } from '@researchos/shared'
 
 /**
  * Zod schemas for the weekly review IPC commands. The router validates with
@@ -131,17 +131,16 @@ export const weeklyReportsRevertSchema = z.object({ projectId, reportId }).stric
 
 export const weeklyReportsDeleteSchema = z.object({ projectId, reportId }).strict()
 
-export const weeklySkillsSaveSchema = z
-  .object({
-    skill: z
-      .object({
-        id: z.string().min(1).max(128).optional(),
-        name: z.string().min(1).max(200),
-        prompt: z.string().min(1).max(20000)
-      })
-      .strict()
-  })
-  .strict()
+export const weeklySkillsSaveSchema = z.strictObject({
+  skill: z.union([
+    z.strictObject({
+      id: z.string().min(1).max(128).optional(),
+      name: z.string().trim().min(1).refine(name => Array.from(name).length <= WEEKLY_SKILL_LIMITS.name),
+      prompt: z.string().trim().min(1).refine(text => Buffer.byteLength(text) <= WEEKLY_SKILL_LIMITS.promptBytes)
+    }),
+    z.strictObject({ id: z.literal('default'), reset: z.literal(true) })
+  ])
+})
 
 export const weeklySkillsDeleteSchema = z.object({ id: z.string().min(1).max(128) }).strict()
 

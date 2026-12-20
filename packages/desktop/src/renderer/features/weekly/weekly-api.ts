@@ -21,6 +21,7 @@ import type {
   WeeklyReportsListQuery,
   WeeklyRevisionResult,
   WeeklySectionKey,
+  WeeklySkillInput,
   WeeklySkillSet,
   WeeklyTemplate,
   WeeklyValidationReport
@@ -140,6 +141,9 @@ export const weeklyApi = {
     ipc.invoke('weekly.digest.get', period === undefined ? { projectId } : { projectId, period }),
   template: (): Promise<WeeklyTemplate> => ipc.invoke('weekly.template.get'),
   skills: (): Promise<WeeklySkillSet> => ipc.invoke('weekly.skills.list'),
+  saveSkill: (skill: WeeklySkillInput) => ipc.invoke('weekly.skills.save', { skill }),
+  deleteSkill: (id: string) => ipc.invoke('weekly.skills.delete', { id }),
+  setDefaultSkill: (id: string) => ipc.invoke('weekly.skills.setDefault', { id }),
   preferences: (): Promise<AppPreferences> => ipc.invoke('app.preferences.get'),
   pickFolder: (title: string, defaultPath?: string): Promise<OpenPathResult> =>
     ipc.invoke(

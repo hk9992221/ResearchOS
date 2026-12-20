@@ -12,12 +12,23 @@ import {
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
+import { MinerUSettings } from '../paper/GenerationPanel'
+import styles from './Settings.module.css'
 
-/** External data section: the Zotero storage directory. */
 export function ExternalTab(): JSX.Element {
+  return (
+    <>
+      <ZoteroSettings />
+      <MinerUSettings />
+    </>
+  )
+}
+
+function ZoteroSettings(): JSX.Element {
   const t = useT()
   const queryClient = useQueryClient()
   const [edited, setEdited] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [pickerError, setPickerError] = useState<string | null>(null)
@@ -46,7 +57,7 @@ export function ExternalTab(): JSX.Element {
     setPickerError(null)
     try {
       const result = await ipc.invoke('app.pickFolder', {
-        title: t('boot.dialog.select_workspace'),
+        title: t('pages.settings.zotero_label'),
         defaultPath: value === '' ? undefined : value
       })
       const picked = result.paths[0]
@@ -60,6 +71,7 @@ export function ExternalTab(): JSX.Element {
   }
 
   const save = async (): Promise<void> => {
+    setBusy(true)
     setError(null)
     setSaved(false)
     try {
@@ -71,44 +83,44 @@ export function ExternalTab(): JSX.Element {
       setSaved(true)
     } catch (cause) {
       setError(cause)
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
-    <>
-      <Card title={t('pages.settings.tab_external')}>
-        <TextInput
-          label={t('pages.settings.zotero_label')}
-          value={value}
-          onChange={(next) => {
-            setEdited(next)
-            setSaved(false)
-          }}
-          hint={t('pages.settings.zotero_desc')}
-          placeholder="C:/Users/me/Zotero"
-        />
-        <p>
-          {configured === null
-            ? t('pages.settings.status_not_configured')
-            : t('pages.settings.status_configured', { path: configured })}
-        </p>
-        {pickerError !== null && <Banner tone="warning">{pickerError}</Banner>}
-        {saved && <Banner tone="success">{t('pages.settings.toast_saved_title')}</Banner>}
-        {error !== null && (
-          <Banner tone="danger" title={t('pages.settings.external_save_failed')}>
-            {error instanceof Error ? error.message : String(error)}
-          </Banner>
-        )}
-        <div>
-          <Button variant="secondary" size="sm" onClick={() => void browse()}>
-            {t('pages.common.btn_browse')}
-          </Button>{' '}
-          <Button variant="primary" size="sm" onClick={() => void save()}>
-            {t('pages.settings.task_save_zotero')}
-          </Button>
-        </div>
-      </Card>
-      <Banner tone="info">{t('pages.settings.external_check_missing')}</Banner>
-    </>
+    <Card title="Zotero">
+      <TextInput
+        label={t('pages.settings.zotero_label')}
+        value={value}
+        disabled={busy}
+        onChange={next => {
+          setEdited(next)
+          setSaved(false)
+          setError(null)
+        }}
+        placeholder="C:/Users/me/Zotero"
+      />
+      {pickerError !== null && <Banner tone="warning">{pickerError}</Banner>}
+      {saved && <Banner tone="success">{t('pages.settings.toast_saved_title')}</Banner>}
+      {error !== null && (
+        <Banner tone="danger" title={t('pages.settings.external_save_failed')}>
+          {error instanceof Error ? error.message : String(error)}
+        </Banner>
+      )}
+      <div className={styles.actions}>
+        <Button size="sm" disabled={busy} onClick={() => void browse()}>
+          {t('pages.common.btn_browse')}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={busy || value.trim() === (configured ?? '')}
+          onClick={() => void save()}
+        >
+          {t('common.save')}
+        </Button>
+      </div>
+    </Card>
   )
 }

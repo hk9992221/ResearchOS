@@ -360,22 +360,8 @@ export interface ExportResult {
 
 /* ------------------------------------------------------------------- skills */
 
-export interface WeeklySkill {
-  id: string
-  name: string
-  prompt: string
-  source: 'builtin' | 'custom' | 'plugin'
-  /** Read-only skills cannot be overwritten or deleted. */
-  builtin?: boolean
-}
-
-export interface SkillSet {
-  skills: WeeklySkill[]
-  default: string
-}
-
-export interface SkillInput {
-  id?: string
-  name: string
-  prompt: string
-}
+export type {
+  WeeklySkill,
+  WeeklySkillSet as SkillSet,
+  WeeklySkillInput as SkillInput
+} from '@researchos/shared'

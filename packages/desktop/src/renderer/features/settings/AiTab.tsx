@@ -17,7 +17,8 @@ import {
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
-import { MinerUSettings } from '../paper/GenerationPanel'
+import styles from './Settings.module.css'
+import ai from './AiTab.module.css'
 import { ProviderForm } from './ProviderForm'
 import type { ProviderFormValues } from './provider-form'
 
@@ -36,7 +37,7 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** AI section: availability, providers, model cache, role assignments, skills. */
+/** AI section: availability, providers, model cache, role assignments. */
 export function AiTab(): JSX.Element {
   const t = useT()
   const queryClient = useQueryClient()
@@ -52,10 +53,6 @@ export function AiTab(): JSX.Element {
   const availabilityQuery = useQuery({
     queryKey: queryKeys.ai.availability,
     queryFn: () => ipc.invoke('ai.availability', { refresh: false })
-  })
-  const skillsQuery = useQuery({
-    queryKey: queryKeys.weeklySkills,
-    queryFn: () => ipc.invoke('weekly.skills.list')
   })
 
   const [formOpen, setFormOpen] = useState(false)
@@ -74,7 +71,7 @@ export function AiTab(): JSX.Element {
   }))
 
   const effectiveProviderId =
-    selectedProviderId !== ''
+    providers.some(provider => provider.id === selectedProviderId)
       ? selectedProviderId
       : (providers[0]?.id ?? '')
 
@@ -201,29 +198,12 @@ export function AiTab(): JSX.Element {
 
   return (
     <>
-      {availability !== undefined && availability.available && (
-        <Banner tone="success" title={t('pages.settings.ai.ready_title')}>
-          {availability.chatProfile === null
-            ? t('pages.settings.ai.ready_generic')
-            : t('pages.settings.ai.ready_message', {
-                target: `${availability.chatProfile.providerName} / ${availability.chatProfile.modelId}`
-              })}
-        </Banner>
-      )}
-      {availability !== undefined && !availability.available && (
-        <Banner tone="warning" title={t('pages.settings.ai.not_ready_title')}>
-          {t('pages.settings.ai.not_ready_message')}
-        </Banner>
-      )}
-      {lastAction !== null && (
-        <Banner tone={lastAction.tone}>{lastAction.text}</Banner>
-      )}
-
+      {lastAction !== null && <Banner tone={lastAction.tone}>{lastAction.text}</Banner>}
       <Card
         title={t('pages.settings.ai.card_providers')}
         actions={
           <Button
-            variant="secondary"
+            variant="primary"
             size="sm"
             onClick={() => {
               setEditing(null)
@@ -235,72 +215,77 @@ export function AiTab(): JSX.Element {
           </Button>
         }
       >
-        {providers.length === 0 ? (
-          <p>{t('pages.settings.ai.empty_providers')}</p>
-        ) : (
-          <Table
-            label={t('pages.settings.ai.card_providers')}
-            columns={[
-              t('pages.settings.ai.col_name'),
-              t('pages.settings.ai.col_protocol'),
-              t('pages.settings.ai.col_base_url'),
-              t('pages.settings.ai.col_key'),
-              t('pages.settings.ai.col_enabled'),
-              t('pages.settings.ai.col_actions')
-            ]}
-          >
-            {providers.map((provider) => (
-              <tr key={provider.id}>
-                <td>{provider.name}</td>
-                <td>{t(`pages.settings.ai.protocol.${provider.protocol}`)}</td>
-                <td>{provider.baseUrl}</td>
-                <td>
-                  {provider.hasKey
-                    ? t('pages.settings.ai.key_saved')
-                    : t('pages.settings.ai.key_missing')}
-                </td>
-                <td>
-                  {provider.enabled
-                    ? t('pages.settings.ai.enabled')
-                    : t('pages.settings.ai.disabled')}
-                </td>
-                <td>
-                  <Button variant="ghost" size="sm" onClick={() => void testProvider(provider)}>
-                    {t('pages.settings.ai.btn_test')}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void refreshModels(provider)}
-                  >
-                    {t('pages.settings.ai.btn_sync')}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setEditing(provider)
-                      setFormError(null)
-                      setFormOpen(true)
-                    }}
-                  >
-                    {t('pages.settings.ai.btn_edit')}
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setDeleting(provider)}>
-                    {t('pages.settings.ai.btn_delete')}
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        )}
+        {providers.length === 0 && <p className={styles.secondary}>{t('pages.settings.ai.empty_providers')}</p>}
+        {providers.map(provider => (
+          <div className={ai.provider} key={provider.id}>
+            <div className={ai.providerInfo}>
+              <div className={styles.actions}>
+                <strong>{provider.name}</strong>
+                <Badge tone={provider.enabled ? 'success' : 'neutral'}>
+                  {t(provider.enabled ? 'pages.settings.ai.enabled' : 'pages.settings.ai.disabled')}
+                </Badge>
+                <span className={styles.secondary}>
+                  {t(provider.hasKey ? 'pages.settings.ai.key_saved' : 'pages.settings.ai.key_missing')}
+                </span>
+              </div>
+              <span className={styles.secondary}>{t(`pages.settings.ai.protocol.${provider.protocol}`)}</span>
+              <span className={ai.url}>{provider.baseUrl}</span>
+            </div>
+            <div className={styles.actions}>
+              <Button size="sm" onClick={() => void testProvider(provider)}>
+                {t('pages.settings.ai.btn_test')}
+              </Button>
+              <Button size="sm" onClick={() => {
+                setSelectedProviderId(provider.id)
+                void refreshModels(provider)
+              }}>
+                {t('pages.settings.ai.btn_sync')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setEditing(provider)
+                  setFormError(null)
+                  setFormOpen(true)
+                }}
+              >
+                {t('pages.settings.ai.btn_edit')}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setDeleting(provider)}>
+                {t('pages.settings.ai.btn_delete')}
+              </Button>
+            </div>
+          </div>
+        ))}
       </Card>
-
-      <Card title={t('pages.settings.ai.card_models')} collapsible defaultOpen={false}>
-        {providers.length === 0 ? (
-          <p>{t('pages.settings.ai.empty_no_provider')}</p>
-        ) : (
-          <>
+      {providers.length > 0 && (
+        <>
+          <Card
+            title={t('pages.settings.ai.card_roles')}
+            actions={availability && (
+              <Badge tone={availability.available ? 'success' : 'warning'}>
+                {t(availability.available ? 'pages.settings.ai.ready_title' : 'pages.settings.ai.not_ready_title')}
+              </Badge>
+            )}
+          >
+            {availabilityQuery.isError && <Banner tone="warning">{availabilityQuery.error.message}</Banner>}
+            {availability && !availability.available && (
+              <p className={styles.secondary}>{t('pages.settings.ai.not_ready_message')}</p>
+            )}
+            {rolesQuery.isPending && <Skeleton rows={3} />}
+            {rolesQuery.isError && <Banner tone="danger">{rolesQuery.error.message}</Banner>}
+            {rolesQuery.data?.map(view => (
+              <RoleAssignmentRow
+                key={`${view.role}:${view.assignment?.providerId ?? ''}:${view.assignment?.modelId ?? ''}`}
+                view={view}
+                providers={providerOptions}
+                onSaved={() => void refreshRoles()}
+                onError={cause => setLastAction({ tone: 'danger', text: errorText(cause) })}
+              />
+            ))}
+          </Card>
+          <Card title={t('pages.settings.ai.card_models')} collapsible>
             <SelectField
               label={t('pages.settings.ai.field_provider')}
               value={effectiveProviderId}
@@ -309,73 +294,48 @@ export function AiTab(): JSX.Element {
             />
             {modelsQuery.isPending && <Skeleton rows={2} />}
             {modelsQuery.isError && <Banner tone="danger">{modelsQuery.error.message}</Banner>}
-            {modelsQuery.data !== undefined && modelsQuery.data.length === 0 && (
-              <p>{t('pages.settings.ai.empty_models')}</p>
+            {modelsQuery.data?.length === 0 && (
+              <p className={styles.secondary}>{t('pages.settings.ai.empty_models')}</p>
             )}
             {modelsQuery.data !== undefined && modelsQuery.data.length > 0 && (
-              <Table
-                label={t('pages.settings.ai.card_models')}
-                columns={[
-                  t('pages.settings.ai.col_model_id'),
-                  t('pages.settings.ai.col_model_name'),
-                  t('pages.settings.ai.col_capability'),
-                  t('pages.settings.ai.col_source'),
-                  t('pages.settings.ai.col_available')
-                ]}
-              >
-                {modelsQuery.data.map((model) => (
-                  <tr key={model.modelId}>
-                    <td>{model.modelId}</td>
-                    <td>{model.displayName}</td>
-                    <td>
-                      {model.capabilities
-                        .map((capability) => t(`pages.settings.ai.capability.${capability}`))
-                        .join(', ')}
-                    </td>
-                    <td>
-                      {model.source === 'manual'
-                        ? t('pages.settings.ai.source_manual')
-                        : t('pages.settings.ai.source_listed')}
-                    </td>
-                    <td>
-                      {model.available
-                        ? t('pages.settings.ai.available')
-                        : t('pages.settings.ai.unavailable')}
-                    </td>
-                  </tr>
-                ))}
-              </Table>
+              <div className={styles.tableScroll}>
+                <Table
+                  label={t('pages.settings.ai.card_models')}
+                  columns={[
+                    t('pages.settings.ai.col_model_id'),
+                    t('pages.settings.ai.col_model_name'),
+                    t('pages.settings.ai.col_capability'),
+                    t('pages.settings.ai.col_source'),
+                    t('pages.settings.ai.col_available')
+                  ]}
+                >
+                  {modelsQuery.data.map((model) => (
+                    <tr key={model.modelId}>
+                      <td>{model.modelId}</td>
+                      <td>{model.displayName}</td>
+                      <td>
+                        {model.capabilities
+                          .map((capability) => t(`pages.settings.ai.capability.${capability}`))
+                          .join(', ')}
+                      </td>
+                      <td>
+                        {model.source === 'manual'
+                          ? t('pages.settings.ai.source_manual')
+                          : t('pages.settings.ai.source_listed')}
+                      </td>
+                      <td>
+                        {model.available
+                          ? t('pages.settings.ai.available')
+                          : t('pages.settings.ai.unavailable')}
+                      </td>
+                    </tr>
+                  ))}
+                </Table>
+              </div>
             )}
-            <p>{t('pages.settings.ai.models_manual_missing')}</p>
-          </>
-        )}
-      </Card>
-
-      <Card title={t('pages.settings.ai.card_roles')}>
-        {rolesQuery.isError && <Banner tone="danger">{rolesQuery.error.message}</Banner>}
-        {rolesQuery.data?.map((view) => (
-          <RoleAssignmentRow
-            key={`${view.role}:${view.assignment?.providerId ?? ''}:${view.assignment?.modelId ?? ''}`}
-            view={view}
-            providers={providerOptions}
-            onSaved={() => void refreshRoles()}
-            onError={(cause) => setLastAction({ tone: 'danger', text: errorText(cause) })}
-          />
-        ))}
-      </Card>
-
-      <MinerUSettings />
-      <Card title={t('pages.settings.ai.card_skills')}>
-        {skillsQuery.isPending && <Skeleton rows={2} />}
-        {skillsQuery.isError && <Banner tone="danger">{skillsQuery.error.message}</Banner>}
-        <ul>
-          {skillsQuery.data?.skills.map((skill) => (
-            <li key={skill.id}>
-              {skill.name} {skill.builtin === true && <Badge>{t('pages.settings.ai.source_listed')}</Badge>}
-            </li>
-          ))}
-        </ul>
-      </Card>
+          </Card>
+        </>
+      )}
 
       <ProviderForm
         key={editing?.id ?? 'new-provider'}
@@ -463,6 +423,7 @@ function RoleAssignmentRow({ view, providers, onSaved, onError }: RoleAssignment
     }
   }
 
+  const unchanged = providerId === view.assignment?.providerId && modelId === view.assignment.modelId
   const current = view.assignment === null
     ? t('pages.settings.ai.role_unassigned')
     : t('pages.settings.ai.role_current', {
@@ -470,42 +431,52 @@ function RoleAssignmentRow({ view, providers, onSaved, onError }: RoleAssignment
       })
 
   return (
-    <div>
-      <p>
-        {t(ROLE_LABEL[view.role])} — {current}
-      </p>
-      <SelectField
-        label={t('pages.settings.ai.role_provider_label', { role: t(ROLE_LABEL[view.role]) })}
-        value={providerId}
-        options={[
-          { value: '', label: t('pages.settings.ai.provider_placeholder') },
-          ...providers
-        ]}
-        onChange={(value) => {
-          setProviderId(value)
-          setModelId('')
-        }}
-      />
-      <SelectField
-        label={t('pages.settings.ai.role_model_label', { role: t(ROLE_LABEL[view.role]) })}
-        value={modelId}
-        options={[
-          { value: '', label: t('pages.settings.ai.model_placeholder') },
-          ...(modelsQuery.data ?? []).map((model) => ({
-            value: model.modelId,
-            label: model.displayName
-          }))
-        ]}
-        onChange={setModelId}
-        disabled={providerId === '' || modelsQuery.isPending}
-      />
+    <div className={ai.role}>
+      <div className={ai.roleTitle}>
+        <strong>{t(ROLE_LABEL[view.role])}</strong>
+        <span className={styles.secondary}>{current}</span>
+      </div>
+      <div className={ai.controls}>
+        <SelectField
+          label={t('pages.settings.ai.role_provider_label', { role: t(ROLE_LABEL[view.role]) })}
+          value={providerId}
+          disabled={busy}
+          options={[
+            { value: '', label: t('pages.settings.ai.provider_placeholder') },
+            ...providers
+          ]}
+          onChange={(value) => {
+            setProviderId(value)
+            setModelId('')
+          }}
+        />
+        <SelectField
+          label={t('pages.settings.ai.role_model_label', { role: t(ROLE_LABEL[view.role]) })}
+          value={modelId}
+          options={[
+            { value: '', label: t('pages.settings.ai.model_placeholder') },
+            ...(modelsQuery.data ?? []).map((model) => ({
+              value: model.modelId,
+              label: model.displayName
+            }))
+          ]}
+          onChange={setModelId}
+          disabled={busy || providerId === '' || modelsQuery.isPending || modelsQuery.isError}
+        />
+        <div className={styles.actions}>
+          <Button
+            size="sm" variant="primary" onClick={() => void save()}
+            disabled={busy || !providerId || !modelId || unchanged}
+          >
+            {t('pages.settings.ai.btn_save_role')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => void clear()} disabled={busy || !view.assignment}>
+            {t('pages.settings.ai.btn_clear_role')}
+          </Button>
+        </div>
+      </div>
+      {modelsQuery.isError && <Banner tone="danger">{modelsQuery.error.message}</Banner>}
       {error !== null && <Banner tone="danger">{error}</Banner>}
-      <Button variant="primary" size="sm" onClick={() => void save()} disabled={busy}>
-        {t('pages.settings.ai.btn_save_role')}
-      </Button>{' '}
-      <Button variant="ghost" size="sm" onClick={() => void clear()} disabled={busy}>
-        {t('pages.settings.ai.btn_clear_role')}
-      </Button>
     </div>
   )
 }

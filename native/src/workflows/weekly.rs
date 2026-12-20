@@ -60,6 +60,8 @@ fn settings_set(db: &Connection, k: &str, v: &str) -> Result<()> {
     db.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![k,v,now()]).sql()?;
     Ok(())
 }
+const SKILL_PROMPT_BYTES: usize = 16_000;
+
 fn skills(db: &Connection, c: &str, v: &Value) -> Result {
     let mut selected = digest::setting(db, "weekly.skill_default")?;
     let raw = digest::setting(db, "weekly.skills")?;
@@ -68,41 +70,47 @@ fn skills(db: &Connection, c: &str, v: &Value) -> Result {
     } else {
         serde_json::from_str(&raw).map_err(|_| invalid("weekly.skills"))?
     };
-    if !entries.iter().any(|x| x["id"] == selected) {
+    // Keep the workspace override alongside the custom skills for backup and restore.
+    // The reserved id never consumes a custom slot or appears twice in the picker.
+    if selected == "default" || !entries.iter().any(|x| x["id"] == selected) {
         selected.clear()
     }
     match c {
         "weekly.skills.save" => {
             let q = fields(v, "skill")?;
-            let name = bounded(req(q, "name")?, 60)?;
-            let prompt = req(q, "prompt")?;
-            if prompt.len() > 8000 {
-                return Err(invalid("prompt too long"));
-            }
             let k = opt(q, "id")?.trim();
-            let mut entry = json!({"name":name,"prompt":prompt,"id":k});
-            if k.is_empty() {
-                if entries.len() >= 20 {
-                    return Err(invalid("最多保留 20 个 Skill"));
+            if q.get("reset").is_some() {
+                if q != &json!({"id":"default","reset":true}) {
+                    return Err(invalid("skill reset"));
                 }
-                entry["id"] = json!(id());
-                entries.push(entry);
+                entries.retain(|entry| entry["id"] != "default");
             } else {
-                if k == "default" {
-                    return Err(invalid("内置 Skill 只读"));
+                let name = bounded(req(q, "name")?, 60)?;
+                let prompt = req(q, "prompt")?;
+                if prompt.len() > SKILL_PROMPT_BYTES {
+                    return Err(invalid("prompt too long"));
                 }
-                let prior = entries
-                    .iter_mut()
-                    .find(|x| x["id"] == k)
-                    .ok_or_else(|| missing("skill"))?;
-                *prior = entry;
+                let mut entry = json!({"name":name,"prompt":prompt,"id":k});
+                if k.is_empty() {
+                    if entries.iter().filter(|e| e["id"] != "default").count() >= 20 {
+                        return Err(invalid("最多保留 20 个 Skill"));
+                    }
+                    entry["id"] = json!(id());
+                    entries.push(entry);
+                } else if let Some(prior) = entries.iter_mut().find(|x| x["id"] == k) {
+                    *prior = entry;
+                } else if k == "default" {
+                    entries.push(entry);
+                } else {
+                    return Err(missing("skill"));
+                }
             }
             settings_set(db, "weekly.skills", &json!(entries).to_string())?;
         }
         "weekly.skills.delete" => {
             let k = req(v, "id")?;
             if k == "default" {
-                return Err(invalid("内置 Skill 只读"));
+                return Err(invalid("内置 Skill 不可删除"));
             }
             let i = entries
                 .iter()
@@ -133,15 +141,21 @@ fn skills(db: &Connection, c: &str, v: &Value) -> Result {
         json!({"name":"科研周报写作规范","source":"builtin","id":"default","builtin":true,"prompt":PROMPT}),
     ];
     for mut e in entries {
-        if e.is_object() {
+        if e["id"] == "default" {
+            if !s(&e, "name").trim().is_empty() && !s(&e, "prompt").trim().is_empty() {
+                all[0]["name"] = e["name"].take();
+                all[0]["prompt"] = e["prompt"].take();
+                all[0]["customized"] = json!(true);
+            }
+        } else if e.is_object() {
             e["source"] = json!("custom");
             all.push(e)
         }
     }
     Ok(json!({"skills":all,"default":selected}))
 }
-fn selected_skill(p: &Project, v: &Value) -> Result {
-    let set = skills(p.global, "weekly.skills.list", &Value::Null)?;
+fn selected_skill(db: &Connection, v: &Value) -> Result {
+    let set = skills(db, "weekly.skills.list", &Value::Null)?;
     let chosen = opt(v, "skillId")?.trim();
     let wanted = if chosen.is_empty() {
         s(&set, "default")
@@ -157,6 +171,7 @@ fn selected_skill(p: &Project, v: &Value) -> Result {
         .cloned()
         .ok_or_else(|| missing("skill"))
 }
+
 fn title(p: &Project, r: &Value) -> String {
     format!(
         "{} 周报（{} – {}）",

@@ -16,7 +16,7 @@ import {
 import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
-import { SkillPicker } from './SkillPicker'
+import { SkillPicker, useSkillSelection } from './SkillPicker'
 import { weeklyApi, weeklyKeys } from './weekly-api'
 import { weeklyErrorView } from './weekly-errors'
 import {
@@ -68,7 +68,9 @@ export function GenerateDialog({
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [overwrite, setOverwrite] = useState(false)
-  const [skillId, setSkillId] = useState('')
+  const selection = useSkillSelection(open && mode !== 'manual')
+  const skillId = selection.skillId ?? ''
+  useEffect(() => { setCopied(false) }, [selection.value])
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<JobView | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
@@ -82,11 +84,6 @@ export function GenerateDialog({
     queryKey: weeklyKeys.preferences,
     queryFn: weeklyApi.preferences,
     enabled: open
-  })
-  const skillsQuery = useQuery({
-    queryKey: weeklyKeys.skills,
-    queryFn: weeklyApi.skills,
-    enabled: open && mode !== 'manual'
   })
   const periodsQuery = useQuery({
     queryKey: weeklyKeys.periods(projectId),
@@ -108,7 +105,6 @@ export function GenerateDialog({
       setBusy(false)
       setActionError(null)
       setOverwrite(false)
-      setSkillId('')
       setMode('manual')
       setMarkdown('')
       setCopied(false)
@@ -136,7 +132,7 @@ export function GenerateDialog({
   )
   const existingReportId = occupied?.reportId
   const needsOverwrite = mode === 'ai' && occupied?.status === 'draft'
-  const canSubmit = periodValid && !busy &&
+  const canSubmit = periodValid && !busy && (mode === 'manual' || !!selection.value) &&
     (mode === 'harness' || !occupied || (needsOverwrite && overwrite))
   const request = t('pages.weekly_review.harness_request', {
     args: JSON.stringify({
@@ -291,7 +287,6 @@ export function GenerateDialog({
   }
 
   const errorView = actionError === null ? null : weeklyErrorView(actionError)
-  const def = skillsQuery.data
 
   return (
     <Modal
@@ -388,12 +383,7 @@ export function GenerateDialog({
               placeholder={t('pages.weekly_review.paste_hint')}
               value={markdown} onChange={(event) => setMarkdown(event.target.value)} />
           ) : (
-            <SkillPicker
-              skills={def}
-              value={skillId}
-              onChange={(id) => { setSkillId(id); setCopied(false) }}
-              disabled={busy}
-            />
+            <SkillPicker selection={selection} disabled={busy} />
           )}
           {mode === 'harness' && periodValid && (
             <textarea className={styles.markdownInput} rows={6} readOnly

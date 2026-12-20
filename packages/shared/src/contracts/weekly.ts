@@ -92,12 +92,16 @@ export interface WeeklyTemplate {
   sections: WeeklyTemplateSection[]
 }
 
+export const WEEKLY_SKILL_LIMITS = { count: 20, name: 60, promptBytes: 16_000 } as const
+
 export interface WeeklySkill {
   id: string
   name: string
   prompt: string
   source: WeeklySkillSource
   builtin?: boolean
+  /** The workspace has its own version of the shipped instructions. */
+  customized?: boolean
 }
 
 export interface WeeklySkillSet {
@@ -106,11 +110,9 @@ export interface WeeklySkillSet {
   default: string
 }
 
-export interface WeeklySkillInput {
-  id?: string
-  name: string
-  prompt: string
-}
+export type WeeklySkillInput =
+  | { id?: string; name: string; prompt: string }
+  | { id: 'default'; reset: true }
 
 export type WeeklyViolationSeverity = 'error' | 'warning'
 

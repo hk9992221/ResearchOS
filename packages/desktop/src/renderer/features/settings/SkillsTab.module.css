@@ -1,0 +1,141 @@
+.skill, .choice, .actions, .summary {
+  display: flex;
+  align-items: center;
+  gap: var(--component-gap);
+}
+
+.skill {
+  justify-content: space-between;
+  padding-block: var(--space-2);
+}
+
+.skill:first-child {
+  padding-top: 0;
+}
+
+.skill:last-child {
+  padding-bottom: 0;
+}
+
+.skill + .skill {
+  border-top: var(--border-width) solid var(--border-default);
+}
+
+.choice {
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+  min-height: var(--space-8);
+  cursor: pointer;
+}
+
+.choice input {
+  margin: 0;
+  accent-color: var(--accent-default);
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.choice input:checked + span {
+  color: var(--accent-hover);
+  font-weight: 500;
+}
+
+.actions {
+  gap: var(--space-1);
+}
+
+.actions > button:nth-child(2):last-child {
+  margin-inline-end: calc(var(--space-8) - 2px);
+}
+
+.preview {
+  max-height: clamp(18rem, 50vh, 36rem);
+  overflow: auto;
+  padding-inline-end: var(--space-3);
+  font-size: var(--text-body-size);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.preview > * {
+  max-width: 80ch;
+}
+
+.preview :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: var(--space-5);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-body-size);
+  font-weight: var(--text-card-title-weight);
+}
+
+.preview :is(h1, h2) {
+  font-size: var(--text-card-title-size);
+}
+
+.preview :is(ul, ol) {
+  padding-inline-start: var(--space-6);
+}
+
+.preview :is(p, ul, ol, pre, blockquote) {
+  margin-block: var(--space-2);
+}
+
+.preview pre {
+  white-space: pre-wrap;
+}
+
+.preview > :first-child {
+  margin-top: 0;
+}
+
+.editor, .instructions {
+  display: grid;
+  gap: var(--related-gap);
+  font-size: var(--text-secondary-size);
+}
+
+.instructions {
+  gap: var(--space-1);
+}
+
+.instructions textarea {
+  width: 100%;
+  height: clamp(12rem, 45vh, 34rem);
+  resize: vertical;
+  padding: var(--space-3);
+  font-family: var(--font-sans);
+  font-size: var(--text-body-size);
+  line-height: 1.7;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.instructions textarea[aria-invalid='true'] {
+  border-color: var(--status-danger);
+}
+
+.summary {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: var(--text-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.error {
+  color: var(--status-danger);
+}
+
+@container (max-width: 420px) {
+  .skill {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .actions {
+    align-self: flex-end;
+  }
+}

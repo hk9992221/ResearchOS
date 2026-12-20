@@ -2,7 +2,8 @@
    readable summary wrapping at 1440px. */
 .tableScroll {
   width: 100%;
-  overflow-x: auto;
+  max-height: 28rem;
+  overflow: auto;
 }
 
 .tableScroll table {
@@ -60,6 +61,7 @@
 
 .scopeRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--component-gap);
@@ -80,6 +82,7 @@
 
 .accessToggle {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: 0;

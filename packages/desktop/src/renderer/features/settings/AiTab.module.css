@@ -1,0 +1,58 @@
+.provider, .roleTitle {
+  display: flex;
+  gap: var(--related-gap);
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.provider + .provider, .role + .role {
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--border-default);
+}
+
+.providerInfo, .role {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.providerInfo {
+  flex: 1 1 220px;
+}
+
+.url {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption-size);
+}
+
+.role {
+  gap: var(--space-2);
+}
+
+.roleTitle {
+  justify-content: flex-start;
+  gap: var(--component-gap);
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: center;
+  gap: var(--component-gap);
+}
+
+.controls label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@container (max-width: 540px) {
+  .controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -10,6 +10,7 @@ import {
   TextInput
 } from '../../design/components'
 import { useT } from '../../i18n'
+import styles from './Settings.module.css'
 import {
   AI_PROTOCOLS,
   hasErrors,
@@ -67,7 +68,7 @@ export function ProviderForm({
     <Modal
       open={open}
       title={provider === null ? t('pages.settings.ai.dialog_add_title') : t('pages.settings.ai.dialog_edit_title')}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose() }}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
@@ -79,56 +80,58 @@ export function ProviderForm({
         </>
       }
     >
-      <p>{t('pages.settings.ai.dialog_desc')}</p>
-      <TextInput
-        label={t('pages.settings.ai.field_name')}
-        value={values.name}
-        onChange={(name) => setValues((current) => ({ ...current, name }))}
-        hint={t('pages.settings.ai.field_name_hint')}
-        error={errors.name === undefined ? undefined : t(errors.name)}
-        autoFocus
-      />
-      <SelectField
-        label={t('pages.settings.ai.field_protocol')}
-        value={values.protocol}
-        options={AI_PROTOCOLS.map((protocol) => ({
-          value: protocol,
-          label: t(`pages.settings.ai.protocol.${protocol}`)
-        }))}
-        onChange={(protocol) => {
-          if (isAiProtocol(protocol)) {
-            setValues((current) => ({ ...current, protocol }))
+      <div className={styles.form}>
+        <TextInput
+          label={t('pages.settings.ai.field_name')}
+          value={values.name}
+          onChange={(name) => setValues((current) => ({ ...current, name }))}
+          hint={t('pages.settings.ai.field_name_hint')}
+          error={errors.name === undefined ? undefined : t(errors.name)}
+          autoFocus
+        />
+        <SelectField
+          label={t('pages.settings.ai.field_protocol')}
+          value={values.protocol}
+          options={AI_PROTOCOLS.map((protocol) => ({
+            value: protocol,
+            label: t(`pages.settings.ai.protocol.${protocol}`)
+          }))}
+          onChange={(protocol) => {
+            if (isAiProtocol(protocol)) {
+              setValues((current) => ({ ...current, protocol }))
+            }
+          }}
+        />
+        <TextInput
+          label={t('pages.settings.ai.field_base_url')}
+          value={values.baseUrl}
+          onChange={(baseUrl) => setValues((current) => ({ ...current, baseUrl }))}
+          hint={t('pages.settings.ai.field_base_url_hint')}
+          error={errors.baseUrl === undefined ? undefined : t(errors.baseUrl)}
+        />
+        <TextInput
+          label={t('pages.settings.ai.field_api_key')}
+          type="password"
+          value={values.apiKey}
+          onChange={(apiKey) => setValues((current) => ({ ...current, apiKey }))}
+          hint={
+            provider === null
+              ? t('pages.settings.ai.api_key_create_hint')
+              : t('pages.settings.ai.api_key_edit_hint')
           }
-        }}
-      />
-      <TextInput
-        label={t('pages.settings.ai.field_base_url')}
-        value={values.baseUrl}
-        onChange={(baseUrl) => setValues((current) => ({ ...current, baseUrl }))}
-        hint={t('pages.settings.ai.field_base_url_hint')}
-        error={errors.baseUrl === undefined ? undefined : t(errors.baseUrl)}
-      />
-      <TextInput
-        label={t('pages.settings.ai.field_api_key')}
-        type="password"
-        value={values.apiKey}
-        onChange={(apiKey) => setValues((current) => ({ ...current, apiKey }))}
-        hint={
-          provider === null
-            ? t('pages.settings.ai.api_key_create_hint')
-            : t('pages.settings.ai.api_key_edit_hint')
-        }
-      />
-      <SwitchField
-        label={t('pages.settings.ai.field_enabled')}
-        checked={enabled}
-        onChange={setEnabled}
-      />
-      {error !== null && error !== undefined && (
-        <Banner tone="danger" title={t('pages.settings.ai.provider_save_failed')}>
-          {error instanceof Error ? error.message : String(error)}
-        </Banner>
-      )}
+        />
+        <SwitchField
+          label={t('pages.settings.ai.field_enabled')}
+          checked={enabled}
+          onChange={setEnabled}
+        />
+        <p className={styles.secondary}>{t('pages.settings.ai.dialog_desc')}</p>
+        {error !== null && error !== undefined && (
+          <Banner tone="danger" title={t('pages.settings.ai.provider_save_failed')}>
+            {error instanceof Error ? error.message : String(error)}
+          </Banner>
+        )}
+      </div>
     </Modal>
   )
 }

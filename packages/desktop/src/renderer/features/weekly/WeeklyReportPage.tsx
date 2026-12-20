@@ -340,7 +340,7 @@ export default function WeeklyReportPage({
     setReviseOpen(true)
   }
 
-  const submitRevision = async (instructions: string): Promise<void> => {
+  const submitRevision = async (instructions: string, skillId?: string): Promise<void> => {
     if (projectId === null || report === undefined || selection === null) {
       throw new AppError(AppErrorCode.Internal, 'revision state is unavailable')
     }
@@ -350,6 +350,7 @@ export default function WeeklyReportPage({
       section: selection.section,
       focusText: selection.text,
       instructions,
+      skillId,
       expectedHash: report.contentHash
     })
     queryClient.setQueryData(weeklyKeys.report(projectId, reportId), result.report)

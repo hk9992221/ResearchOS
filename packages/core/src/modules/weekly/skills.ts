@@ -1,23 +1,23 @@
 import type { Clock } from '../../clock'
 import { newId } from '../../ids'
 import type { SettingsStore } from '../../settings'
-import { AppError, AppErrorCode } from '@researchos/shared'
+import { AppError, AppErrorCode, WEEKLY_SKILL_LIMITS } from '@researchos/shared'
 
 import type { SkillInput, SkillSet, WeeklySkill } from './types'
 
 /**
  * Writing skills. The seven-section contract, the reference
  * format and the validation gate are code; a skill only shapes how the model
- * writes inside them. The builtin skill is shipped, always present and
- * read-only, so a workspace can never lose its instructions.
+ * writes inside them. A workspace can override the built-in skill without
+ * losing the shipped instructions.
  */
 
 export const SKILLS_KEY = 'weekly.skills'
 export const DEFAULT_SKILL_KEY = 'weekly.skill_default'
 export const BUILTIN_SKILL_ID = 'default'
-export const MAX_SKILLS = 20
-export const MAX_SKILL_NAME_RUNES = 60
-export const MAX_SKILL_PROMPT_BYTES = 8000
+export const MAX_SKILLS = WEEKLY_SKILL_LIMITS.count
+export const MAX_SKILL_NAME_RUNES = WEEKLY_SKILL_LIMITS.name
+export const MAX_SKILL_PROMPT_BYTES = WEEKLY_SKILL_LIMITS.promptBytes
 
 export const BUILTIN_SKILL: WeeklySkill = {
   id: BUILTIN_SKILL_ID,
@@ -296,10 +296,13 @@ export class SkillRegistry {
 
   list(): SkillSet {
     const stored = this.loadStored()
+    const override = stored.find((skill) => skill.id === BUILTIN_SKILL_ID)
     const skills: WeeklySkill[] = [
-      BUILTIN_SKILL,
-      ...stored.map((skill) => ({ ...skill, source: 'custom' as const })),
-      ...[...this.plugin.values()]
+      override ? { ...BUILTIN_SKILL, ...override, customized: true } : BUILTIN_SKILL,
+      ...stored
+        .filter((skill) => skill.id !== BUILTIN_SKILL_ID)
+        .map((skill) => ({ ...skill, source: 'custom' as const })),
+      ...this.plugin.values()
     ]
     const wanted = this.readDefault()
     const selected = wanted === '' || wanted === BUILTIN_SKILL_ID ? '' : wanted
@@ -308,8 +311,14 @@ export class SkillRegistry {
     return set
   }
 
-  /** Creates or updates one user skill; an empty id creates. */
+  /** A reserved entry stores only this workspace's edits to the built-in skill. */
   save(input: SkillInput): SkillSet {
+    const stored = this.loadStored()
+    if ('reset' in input) {
+      if (input.id !== BUILTIN_SKILL_ID || input.reset !== true) this.invalid('Skill 无法恢复')
+      this.writeStored(stored.filter((skill) => skill.id !== BUILTIN_SKILL_ID))
+      return this.list()
+    }
     const name = input.name.trim()
     const prompt = input.prompt.trim()
     if (name === '') this.invalid('Skill 需要一个名称')
@@ -318,15 +327,17 @@ export class SkillRegistry {
     }
     if (prompt === '') this.invalid('Skill 内容不能为空')
     if (Buffer.byteLength(prompt, 'utf8') > MAX_SKILL_PROMPT_BYTES) {
-      this.invalid(`Skill 内容超过 ${MAX_SKILL_PROMPT_BYTES >> 10} KiB`)
+      this.invalid(`Skill 内容超过 ${MAX_SKILL_PROMPT_BYTES} 字节`)
     }
-    const stored = this.loadStored()
     const id = input.id?.trim() ?? ''
     if (id === '') {
-      if (stored.length >= MAX_SKILLS) this.invalid(`最多保留 ${MAX_SKILLS} 个 Skill`)
+      if (stored.filter((skill) => skill.id !== BUILTIN_SKILL_ID).length >= MAX_SKILLS) {
+        this.invalid(`最多保留 ${MAX_SKILLS} 个 Skill`)
+      }
       stored.push({ id: newId(this.clock), name, prompt })
     } else if (id === BUILTIN_SKILL_ID) {
-      this.invalid('内置 Skill 不可修改；请复制成新 Skill 再编辑')
+      this.writeStored([...stored.filter((skill) => skill.id !== id), { id, name, prompt }])
+      return this.list()
     } else if (this.plugin.has(id)) {
       this.invalid(`插件 Skill ${id} 不可修改`)
     } else {
@@ -375,7 +386,7 @@ export class SkillRegistry {
       this.invalid(`Skill 名称超过 ${MAX_SKILL_NAME_RUNES} 字`)
     }
     if (Buffer.byteLength(prompt, 'utf8') > MAX_SKILL_PROMPT_BYTES) {
-      this.invalid(`Skill 内容超过 ${MAX_SKILL_PROMPT_BYTES >> 10} KiB`)
+      this.invalid(`Skill 内容超过 ${MAX_SKILL_PROMPT_BYTES} 字节`)
     }
     this.plugin.set(skill.id, { ...skill, name, prompt, source: 'plugin', builtin: false })
   }
@@ -388,8 +399,7 @@ export class SkillRegistry {
   resolve(id?: string): WeeklySkill {
     const set = this.list()
     const wanted = id === undefined || id.trim() === '' ? set.default : id.trim()
-    if (wanted === '' || wanted === BUILTIN_SKILL_ID) return BUILTIN_SKILL
-    const found = set.skills.find((skill) => skill.id === wanted && skill.id !== BUILTIN_SKILL_ID)
+    const found = set.skills.find((skill) => skill.id === (wanted || BUILTIN_SKILL_ID))
     if (found === undefined) {
       throw new AppError(AppErrorCode.InvalidArgument, `Skill 不存在：${wanted}`, { skillId: wanted })
     }
@@ -413,7 +423,7 @@ export class SkillRegistry {
       const id = typeof record.id === 'string' ? record.id : ''
       const name = typeof record.name === 'string' ? record.name : ''
       const prompt = typeof record.prompt === 'string' ? record.prompt : ''
-      if (id === '' || id === BUILTIN_SKILL_ID || name.trim() === '') continue
+      if (id === '' || name.trim() === '' || prompt.trim() === '') continue
       out.push({ id, name, prompt })
     }
     return out

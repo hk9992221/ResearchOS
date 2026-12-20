@@ -33,6 +33,7 @@ import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import styles from './McpTab.module.css'
+import settings from './Settings.module.css'
 
 interface TokenOnce {
   readonly name: string
@@ -383,34 +384,30 @@ export function McpTab(): JSX.Element {
         </Banner>
       )}
 
-      <Card title={t('pages.settings.mcp.card_server')}>
+      <Card
+        title={t('pages.settings.mcp.card_server')}
+        actions={
+          <>
+            <Badge tone={status.running ? 'success' : 'neutral'}>{statusLabel}</Badge>
+            <Button
+              variant={status.running ? 'secondary' : 'primary'}
+              size="sm"
+              disabled={busy}
+              onClick={() => void act(
+                () => status.running ? ipc.invoke('mcp.stop') : ipc.invoke('mcp.start'),
+                t('pages.settings.mcp.saved')
+              )}
+            >
+              {t(status.running ? 'pages.settings.mcp.btn_disable' : 'pages.settings.mcp.btn_enable')}
+            </Button>
+          </>
+        }
+      >
         <Rows>
-          <Row label={t('pages.settings.mcp.enable_label')} value={statusLabel} />
           <Row label={t('pages.settings.mcp.row_tools')} value={String(status.toolsCount)} />
           <Row label={t('pages.settings.mcp.row_protocols')} value="Streamable HTTP" />
         </Rows>
         {status.lastError !== null && <Banner tone="danger">{status.lastError}</Banner>}
-        <div>
-          {status.running ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy}
-              onClick={() => void act(() => ipc.invoke('mcp.stop'), t('pages.settings.mcp.saved'))}
-            >
-              {t('pages.settings.mcp.btn_disable')}
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              onClick={() => void act(() => ipc.invoke('mcp.start'), t('pages.settings.mcp.saved'))}
-            >
-              {t('pages.settings.mcp.btn_enable')}
-            </Button>
-          )}
-        </div>
         <SelectField
           label={t('pages.settings.mcp.access_label')}
           value={accessMode}
@@ -425,7 +422,7 @@ export function McpTab(): JSX.Element {
           <Button
             variant="secondary"
             size="sm"
-            disabled={busy}
+            disabled={busy || status.accessMode === accessMode}
             onClick={() =>
               void act(
                 () => ipc.invoke('mcp.settings.update', { accessMode }),
@@ -436,22 +433,6 @@ export function McpTab(): JSX.Element {
             {t('pages.settings.mcp.btn_save_access')}
           </Button>
         </div>
-      </Card>
-
-      <Card title="CLI + Skill">
-        <div className={styles.cliButtons}>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void installCli('codex')}>
-            {t('pages.settings.mcp.cli_codex')}
-          </Button>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void installCli('claude')}>
-            {t('pages.settings.mcp.cli_claude')}
-          </Button>
-        </div>
-        <p className={styles.accessHint}>{t('pages.settings.mcp.cli_requires')}</p>
-        {cliScript && (
-          <CodeBlock value={`node "${cliScript}" status`} copyLabel={t('pages.settings.mcp.copy')}
-            copiedLabel={t('pages.settings.mcp.toast_copied_title')} />
-        )}
       </Card>
 
       <Card title={t('pages.settings.mcp.card_http')}>
@@ -580,6 +561,22 @@ export function McpTab(): JSX.Element {
             </Rows>
           )}
         </div>
+      </Card>
+
+      <Card title={t('pages.settings.mcp.cli_title')}>
+        <div className={styles.cliButtons}>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void installCli('codex')}>
+            {t('pages.settings.mcp.cli_codex')}
+          </Button>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void installCli('claude')}>
+            {t('pages.settings.mcp.cli_claude')}
+          </Button>
+        </div>
+        <p className={styles.accessHint}>{t('pages.settings.mcp.cli_requires')}</p>
+        {cliScript && (
+          <CodeBlock value={`node "${cliScript}" status`} copyLabel={t('pages.settings.mcp.copy')}
+            copiedLabel={t('pages.settings.mcp.toast_copied_title')} />
+        )}
       </Card>
 
       <Card
@@ -714,41 +711,6 @@ export function McpTab(): JSX.Element {
       </Card>
 
       <Card
-        title={t('pages.settings.mcp.card_tools')}
-        actions={<Badge>{t('pages.settings.mcp.tools_count', { n: status.toolsCount })}</Badge>}
-        collapsible
-      >
-        {toolsQuery.isError && <Banner tone="danger">{toolsQuery.error.message}</Banner>}
-        {tools.length === 0 && <p>{t('pages.settings.mcp.tools_empty')}</p>}
-        {tools.length > 0 && (
-          <Table
-            label={t('pages.settings.mcp.card_tools')}
-            columns={[
-              t('pages.settings.mcp.col_tool_name'),
-              t('pages.settings.mcp.col_tool_category'),
-              t('pages.settings.mcp.col_tool_desc'),
-              t('pages.settings.mcp.col_tool_markers')
-            ]}
-          >
-            {tools.map((tool) => (
-              <tr key={tool.name}>
-                <td>{tool.title}</td>
-                <td>{tool.category}</td>
-                <td>{tool.description}</td>
-                <td>
-                  <Badge>
-                    {tool.requiresConfirmation
-                      ? t('pages.settings.mcp.tool_destructive')
-                      : t('pages.settings.mcp.tool_read_only')}
-                  </Badge>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </Card>
-
-      <Card
         title={t('pages.settings.mcp.card_clients')}
         actions={
           <Button variant="secondary" size="sm" onClick={() => setClientDialog(true)}>
@@ -759,51 +721,53 @@ export function McpTab(): JSX.Element {
         {clientsQuery.isError && <Banner tone="danger">{clientsQuery.error.message}</Banner>}
         {clients.length === 0 && <p>{t('pages.settings.mcp.clients_empty')}</p>}
         {clients.length > 0 && (
-          <Table
-            label={t('pages.settings.mcp.card_clients')}
-            columns={[
-              t('pages.settings.mcp.col_client_name'),
-              t('pages.settings.mcp.col_client_created'),
-              t('pages.settings.mcp.col_client_enabled'),
-              t('pages.settings.mcp.col_client_actions')
-            ]}
-          >
-            {clients.map((client) => (
-              <tr key={client.id}>
-                <td>{client.name}</td>
-                <td>{client.createdAt}</td>
-                <td>
-                  {client.enabled
-                    ? t('pages.settings.mcp.client_enabled')
-                    : t('pages.settings.mcp.client_disabled')}
-                </td>
-                <td>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void act(
-                        () =>
-                          ipc.invoke('mcp.clients.update', {
-                            clientId: client.id,
-                            enabled: !client.enabled
-                          }),
-                        t('pages.settings.mcp.saved')
-                      )
-                    }
-                  >
+          <div className={settings.tableScroll}>
+            <Table
+              label={t('pages.settings.mcp.card_clients')}
+              columns={[
+                t('pages.settings.mcp.col_client_name'),
+                t('pages.settings.mcp.col_client_created'),
+                t('pages.settings.mcp.col_client_enabled'),
+                t('pages.settings.mcp.col_client_actions')
+              ]}
+            >
+              {clients.map((client) => (
+                <tr key={client.id}>
+                  <td>{client.name}</td>
+                  <td>{client.createdAt}</td>
+                  <td>
                     {client.enabled
-                      ? t('pages.settings.mcp.btn_disable')
-                      : t('pages.settings.mcp.btn_enable')}
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setRevoking(client)}>
-                    {t('pages.settings.mcp.btn_revoke')}
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
+                      ? t('pages.settings.mcp.client_enabled')
+                      : t('pages.settings.mcp.client_disabled')}
+                  </td>
+                  <td>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(
+                          () =>
+                            ipc.invoke('mcp.clients.update', {
+                              clientId: client.id,
+                              enabled: !client.enabled
+                            }),
+                          t('pages.settings.mcp.saved')
+                        )
+                      }
+                    >
+                      {client.enabled
+                        ? t('pages.settings.mcp.btn_disable')
+                        : t('pages.settings.mcp.btn_enable')}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setRevoking(client)}>
+                      {t('pages.settings.mcp.btn_revoke')}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+          </div>
         )}
       </Card>
 
@@ -847,6 +811,44 @@ export function McpTab(): JSX.Element {
             </Rows>
             <p>{t('pages.settings.mcp.probe_hint')}</p>
           </>
+        )}
+      </Card>
+
+      <Card
+        title={t('pages.settings.mcp.card_tools')}
+        actions={<Badge>{t('pages.settings.mcp.tools_count', { n: status.toolsCount })}</Badge>}
+        collapsible
+        defaultOpen={false}
+      >
+        {toolsQuery.isError && <Banner tone="danger">{toolsQuery.error.message}</Banner>}
+        {tools.length === 0 && <p>{t('pages.settings.mcp.tools_empty')}</p>}
+        {tools.length > 0 && (
+          <div className={settings.tableScroll}>
+            <Table
+              label={t('pages.settings.mcp.card_tools')}
+              columns={[
+                t('pages.settings.mcp.col_tool_name'),
+                t('pages.settings.mcp.col_tool_category'),
+                t('pages.settings.mcp.col_tool_desc'),
+                t('pages.settings.mcp.col_tool_markers')
+              ]}
+            >
+              {tools.map((tool) => (
+                <tr key={tool.name}>
+                  <td>{tool.title}</td>
+                  <td>{tool.category}</td>
+                  <td>{tool.description}</td>
+                  <td>
+                    <Badge>
+                      {tool.requiresConfirmation
+                        ? t('pages.settings.mcp.tool_destructive')
+                        : t('pages.settings.mcp.tool_read_only')}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+          </div>
         )}
       </Card>
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { Banner, Button, Modal } from '../../design/components'
 import { useT } from '../../i18n'
+import { SkillPicker, useSkillSelection } from './SkillPicker'
 import { weeklyErrorView } from './weekly-errors'
 import styles from './weekly.module.css'
 
@@ -20,7 +21,7 @@ export interface ReviseDialogProps {
   readonly selectionText: string
   readonly onClose: () => void
   /** Resolves after the report is stored; rejections are shown in the dialog. */
-  readonly onSubmit: (instructions: string) => Promise<void>
+  readonly onSubmit: (instructions: string, skillId?: string) => Promise<void>
 }
 
 /**
@@ -36,6 +37,7 @@ export function ReviseDialog({
   onSubmit
 }: ReviseDialogProps): JSX.Element {
   const t = useT()
+  const selection = useSkillSelection(open)
   const [instructions, setInstructions] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -55,7 +57,7 @@ export function ReviseDialog({
     setBusy(true)
     setError(null)
     try {
-      await onSubmit(instructions.trim())
+      await onSubmit(instructions.trim(), selection.skillId)
       onClose()
     } catch (cause) {
       setError(cause)
@@ -77,7 +79,7 @@ export function ReviseDialog({
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             {t('pages.weekly_review.gen_close')}
           </Button>
-          <Button variant="primary" onClick={() => void submit()} loading={busy}>
+          <Button variant="primary" onClick={() => void submit()} disabled={busy || !selection.value}>
             {t('pages.weekly_review.revise_submit')}
           </Button>
         </>
@@ -94,6 +96,7 @@ export function ReviseDialog({
         </p>
         <span className={styles.subtle}>{t('pages.weekly_review.revise_excerpt_label')}</span>
         <blockquote className={styles.reviseSelection}>{selectionText}</blockquote>
+        <SkillPicker selection={selection} disabled={busy} />
         <div className={styles.suggestionRow}>
           {SUGGESTIONS.map((key) => (
             <Button

@@ -81,7 +81,7 @@ fn snapshot(p: &Project, v: &Value) -> Result<(Value, Value, Value, Value)> {
     let skill = if v["includeAI"] == false {
         Value::Null
     } else {
-        selected_skill(p, v)?
+        selected_skill(p.global, v)?
     };
     Ok((r, digest::collect(p, v)?, skill, p.meta.clone()))
 }
@@ -198,7 +198,7 @@ pub(super) fn revise(h: &WorkflowHandler, ctx: &RequestContext, pid: &str, v: &V
         let r = report(p, key, false)?;
         draft(&r, v)?;
         let d = digest::collect(p, &r)?;
-        Ok((r, d, selected_skill(p, v)?, p.meta.clone()))
+        Ok((r, d, selected_skill(p.global, v)?, p.meta.clone()))
     })?;
     let mut body = s(&r, "contentMd").to_owned();
     let (start, end) = digest::section_region(&body, i)?;

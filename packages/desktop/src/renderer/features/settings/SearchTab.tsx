@@ -11,6 +11,7 @@ import {
   ProgressBar,
   Row,
   Rows,
+  SelectField,
   Skeleton
 } from '../../design/components'
 import { useT } from '../../i18n'
@@ -18,6 +19,7 @@ import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import { useShellStore } from '../../state/shell'
 import { registerJobCanceller } from '../../state/tasks'
+import styles from './Settings.module.css'
 
 interface IndexCardProps {
   readonly scope: 'global' | 'project'
@@ -161,13 +163,13 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
           {actionError instanceof Error ? actionError.message : String(actionError)}
         </Banner>
       )}
-      <div>
+      <div className={styles.actions}>
         <Button variant="secondary" size="sm" disabled={busy} onClick={() => void start(false)}>
           {t('pages.settings.search_incremental')}
-        </Button>{' '}
+        </Button>
         <Button variant="secondary" size="sm" disabled={busy} onClick={() => void start(true)}>
           {t('pages.settings.search_rebuild')}
-        </Button>{' '}
+        </Button>
         {(status.indexing || jobId !== null) && (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => void cancel()}>
             {t('pages.settings.search_cancel')}
@@ -184,26 +186,55 @@ export function SearchTab(): JSX.Element {
   const t = useT()
   const client = useQueryClient()
   const policy = useQuery({ queryKey: ['search-policy'], queryFn: () => ipc.invoke('search.policy.get') })
-  const [strategy, setStrategy] = useState<SearchStrategy>('keyword')
+  const [edited, setEdited] = useState<SearchStrategy | null>(null)
+  const strategy = edited ?? policy.data?.strategy ?? 'keyword'
+  const [saving, setSaving] = useState(false)
   const [policyError, setPolicyError] = useState('')
-  useEffect(() => { if (policy.data) setStrategy(policy.data.strategy) }, [policy.data])
   const save = async () => {
+    setSaving(true)
     try {
       await ipc.invoke('search.policy.set', { strategy })
       setPolicyError('')
       await client.invalidateQueries({ queryKey: ['search-policy'] })
       await client.invalidateQueries({ queryKey: ['search'] })
-    } catch (error) { setPolicyError(String(error)) }
+      setEdited(null)
+    } catch (error) {
+      setPolicyError(String(error))
+    } finally {
+      setSaving(false)
+    }
   }
   return (
     <>
       <Card title={t('search.policy')}>
-        <label>{t('search.strategy')} <select value={strategy} onChange={(event) => setStrategy(event.target.value as SearchStrategy)}>
-          {(['keyword', 'hybrid', 'decision', 'rerank', 'rerank_decision'] as const).map((value) => <option key={value} value={value}>{t('search.strategy.' + value)}</option>)}
-        </select></label>
-        <p>{t('search.outbound')}</p>
+        <SelectField
+          label={t('search.strategy')}
+          value={strategy}
+          disabled={saving || !policy.data}
+          onChange={value => setEdited(value as SearchStrategy)}
+          options={(['keyword', 'hybrid', 'decision', 'rerank', 'rerank_decision'] as const).map(value => ({
+            value, label: t('search.strategy.' + value)
+          }))}
+        />
+        <p className={styles.secondary}>{t('search.outbound')}</p>
+        {policy.isError && (
+          <Banner tone="danger" action={
+            <Button size="sm" onClick={() => void policy.refetch()}>{t('shell.overview.error_retry')}</Button>
+          }>
+            {policy.error.message}
+          </Banner>
+        )}
         {policyError && <Banner tone="danger">{policyError}</Banner>}
-        <Button disabled={policy.isPending || strategy === policy.data?.strategy} onClick={() => void save()}>{t('search.apply_policy')}</Button>
+        <div className={styles.actions}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={saving || !policy.data || strategy === policy.data.strategy}
+            onClick={() => void save()}
+          >
+            {t('search.apply_policy')}
+          </Button>
+        </div>
       </Card>
       <IndexCard scope="global" />
       {projectId !== null && <IndexCard scope="project" projectId={projectId} />}
