@@ -3,6 +3,7 @@ import type { PaperAnnotation, ReadingAnchor } from '@researchos/shared'
 import { iconFor } from '../../app/icons'
 import { Banner, Button, Modal } from '../../design/components'
 import { useT } from '../../i18n'
+import { ReadingInline } from './ReadingInline'
 import type { TextSelection } from './ReadingText'
 import type { PdfSelection } from './pdf/PdfCanvas'
 import styles from './paper.module.css'
@@ -36,7 +37,7 @@ export function SelectionActions({target,busy,readOnly,onHighlight,onNote,onRemo
   const disabled = readOnly || busy || target.range.quote.length > 20000
   return <>
     <span className={styles.selectionQuote} title={target.range.quote}>
-      {target.range.quote.length > 20000 ? t('pages.pdf.mark_limit') : target.range.quote}
+      {target.range.quote.length > 20000 ? t('pages.pdf.mark_limit') : target.kind === 'text' ? <ReadingInline text={target.range.quote} /> : target.range.quote}
     </span>
     <Colors disabled={disabled} color={target.saved?.color} onChoose={onHighlight}/>
     <Button variant="secondary" size="sm" disabled={disabled}
@@ -82,7 +83,7 @@ export function MarkEditor({target,readOnly,onClose,onSave}: {
         onClick={()=>void save(comment.trim())}>{t('pages.pdf.sticky_save')}</Button>}
     </>}>
     <div className={styles.memo}>
-      {!point && <blockquote style={{borderColor:color}}>{target.range.quote}</blockquote>}
+      {!point && <blockquote style={{borderColor:color}}>{target.kind === 'text' ? <ReadingInline text={target.range.quote} /> : target.range.quote}</blockquote>}
       <textarea autoFocus rows={5} aria-label={t('pages.pdf.sticky_title')}
         value={comment} maxLength={4000} readOnly={readOnly}
         onKeyDown={e=>{
