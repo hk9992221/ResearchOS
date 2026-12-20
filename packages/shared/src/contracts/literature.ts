@@ -451,7 +451,41 @@ export interface ReviewComparisonPage {
 }
 
 export type ReadingMode = 'pdf' | 'original' | 'zh' | 'parallel'
+export type MinerUMode = 'lite' | 'precision'
+export interface ReadingFile {
+  paperId: string
+  revisionId: string
+}
+export interface ReadingCheck {
+  paperId: string
+  revisionId?: string
+  name?: string
+  size?: number
+  pages?: number
+  lite: boolean
+  precision: boolean
+  issue?: 'missing' | 'invalid' | 'changed' | 'encrypted' | 'size' | 'pages'
+  liteIssue?: 'size' | 'pages'
+  documentId?: string
+  translationId?: string
+  job?: ReadingJob | null
+}
+export interface ReadingProgress extends ReadingFile {
+  job?: ReadingJob | null
+  error?: string
+}
+export interface ReadingBatch {
+  projectId: string
+  items: Array<ReadingFile & { documentId?: string }>
+  mode: MinerUMode
+  confirmed: true
+  translate: boolean
+  reparse?: boolean
+  glossary?: string
+  model?: string
+}
 export interface ReadingRequest extends PaperScope {
+  mode?: MinerUMode
   revisionId: string
   documentId?: string
   translate: boolean
@@ -462,6 +496,7 @@ export interface ReadingRequest extends PaperScope {
   model?: string
 }
 export interface ReadingJob {
+  mode?: MinerUMode
   id: string
   state: 'queued' | 'parsing' | 'translating' | 'partial' | 'done' | 'cancelled' | 'failed'
   percent: number
@@ -528,6 +563,9 @@ export interface LiteratureCommands {
   'literature.reading.anchors': { req: PaperScope; res: ReadingAnchor[] }
   'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string }; res: ReadingAnchor }
   'literature.reading.configure': { req: { token?: string | null }; res: { configured: boolean; model: string } }
+  'literature.reading.check': { req: { projectId: string; items: Array<{ paperId: string; revisionId?: string }> }; res: ReadingCheck[] }
+  'literature.reading.batch': { req: ReadingBatch; res: ReadingProgress[] }
+  'literature.reading.progress': { req: { projectId: string; items: ReadingFile[] }; res: ReadingProgress[] }
   'literature.reading.start': { req: ReadingRequest; res: ReadingJob }
   'literature.reading.status': { req: PaperScope & { revisionId:string }; res: ReadingJob | null }
   'literature.reading.cancel': { req: PaperScope & { revisionId:string }; res: ReadingJob | null }

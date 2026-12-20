@@ -5,7 +5,7 @@ use super::{
     chunk::hash_text,
     common::*,
     ids::is_valid_id,
-    mineru::{MinerU, MAX_PDF},
+    mineru::{MinerU, Mode, MAX_PDF},
 };
 use crate::services::{
     ai::ChatModel,
@@ -21,6 +21,8 @@ use std::{
     },
 };
 
+mod batch;
+mod runner;
 mod translation;
 
 type Workers = HashMap<String, Arc<AtomicBool>>;
@@ -29,6 +31,7 @@ type Workers = HashMap<String, Arc<AtomicBool>>;
 pub(super) struct Generation {
     // Serialize starts, stops and publication. Never hold this lock over HTTP.
     running: Mutex<Workers>,
+    lite: Mutex<()>,
     #[cfg(test)]
     vault: credentials::MemorySecretStore,
     #[cfg(test)]
@@ -78,6 +81,8 @@ struct Params {
     document_id: Option<String>,
     translate: bool,
     confirmed: bool,
+    #[serde(default, skip_serializing_if = "Mode::precision")]
+    mode: Mode,
     #[serde(default)]
     reparse: bool,
     #[serde(default)]
@@ -132,6 +137,8 @@ struct Job {
     id: String,
     state: String,
     percent: u8,
+    #[serde(default)]
+    mode: Mode,
     #[serde(skip_serializing_if = "Option::is_none")]
     document_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,13 +169,16 @@ struct Saved {
     document_hash: Option<String>,
     profile: Option<String>,
     batch: Option<String>,
+    #[serde(default)]
+    multiple: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     completed: Vec<translation::Entry>,
 }
 
 impl Saved {
     fn matches(&self, p: &Params, profile: &Option<String>) -> bool {
-        self.params.translate == p.translate
+        self.params.mode == p.mode
+            && self.params.translate == p.translate
             && self.params.model == p.model
             && self.profile == *profile
             && self.params.glossary.as_deref().unwrap_or_default()
@@ -179,7 +189,7 @@ impl Saved {
     }
 
     fn permit(&self) -> String {
-        hash_text(
+        let digest = hash_text(
             &json!([
                 // A failed batch can be adopted only by a fresh confirmation,
                 // never by changing its database state back to 'parsing'.
@@ -194,7 +204,12 @@ impl Saved {
                 self.document_hash
             ])
             .to_string(),
-        )
+        );
+        if self.multiple {
+            format!("multi.{digest}")
+        } else {
+            digest
+        }
     }
 
     fn retry_batch(&self) -> bool {
@@ -322,6 +337,9 @@ impl LibraryHandlers {
                     .unwrap_or_default();
                 Ok(json!({"configured":configured,"model":model}))
             }
+            "literature.reading.check"
+            | "literature.reading.progress"
+            | "literature.reading.batch" => self.reading_list(&l, channel, m),
             "literature.reading.start" => self.start_reading(&l, Params::parse(m)?),
             "literature.reading.cancel" | "literature.reading.status" => {
                 reject_unknown(m, &["projectId", "paperId", "revisionId"], channel)?;
@@ -337,8 +355,22 @@ impl LibraryHandlers {
         }
     }
 
-    fn start_reading(&self, l: &Literature, mut p: Params) -> Result {
+    fn start_reading(&self, l: &Literature, p: Params) -> Result {
+        let verified = batch::verified(l, &p);
         let mut workers = self.generation.running.lock().map_err(db)?;
+        let (job, work) = self.prepare_reading(l, p, verified)?;
+        if let Some(s) = work {
+            self.launch_readings(l, vec![s], &mut workers, false)?;
+        }
+        Ok(job)
+    }
+
+    fn prepare_reading(
+        &self,
+        l: &Literature,
+        mut p: Params,
+        verified: Result<String>,
+    ) -> Result<(Value, Option<Saved>)> {
         l.require_active(&p.project_id)?;
         let source = p.file(l, &p.revision_id)?;
         if source["kind"] != "pdf" || source["removed"] == true {
@@ -362,7 +394,7 @@ impl LibraryHandlers {
         let previous = latest(l, &p.project_id, &p.paper_id, &p.revision_id)?;
         if let Some(active) = previous.as_ref().filter(|s| s.job.active()) {
             return if active.matches(&p, &profile) {
-                Ok(json!(active.job))
+                Ok((json!(active.job), None))
             } else {
                 Err(conflict("当前 PDF 已有不同的阅读任务"))
             };
@@ -383,11 +415,16 @@ impl LibraryHandlers {
             {
                 return Err(bad("阅读版与源 PDF 不匹配或已不可用"));
             }
-        } else if source["missing"] == true || source["size"].as_u64().unwrap_or(u64::MAX) > MAX_PDF
-        {
-            return Err(bad("MinerU 需要不超过 200 MB 的 PDF 文件"));
+        } else {
+            if verified? != text(&source, "hash") || source["missing"] == true {
+                return Err(conflict("源 PDF 已改变，请重新检查"));
+            }
+            if p.mode.precision() && self.generation.vault().get(&token_entry(l)?)?.is_none() {
+                return Err(bad("精准解析需要 MinerU 令牌"));
+            }
         }
         let job = Job {
+            mode: p.mode,
             id: new_id(),
             state: "queued".into(),
             model: p.model.clone(),
@@ -400,6 +437,7 @@ impl LibraryHandlers {
             params: p,
             profile,
             batch: None,
+            multiple: false,
             source_hash: text(&source, "hash").into(),
             document_hash: document.as_ref().map(|v| text(v, "hash").into()),
             completed: Vec::new(),
@@ -410,10 +448,12 @@ impl LibraryHandlers {
         if let Some(prior) = old {
             if !saved.params.reparse
                 && document.is_none()
+                && prior.params.mode == saved.params.mode
                 && prior.source_hash == saved.source_hash
                 && vault.get(&permit_entry(&token, &prior.job.id))? == Some(prior.permit())
             {
                 saved.batch = prior.batch.clone();
+                saved.multiple = prior.multiple;
             }
         }
         let permit = permit_entry(&token, &saved.job.id);
@@ -428,8 +468,7 @@ impl LibraryHandlers {
             let _ = vault.delete(&permit_entry(&token, &old.job.id));
         }
         let job = json!(saved.job);
-        self.launch_reading(l, saved, &mut workers, false)?;
-        Ok(job)
+        Ok((job, Some(saved)))
     }
 
     pub(super) fn cancel_reading_paper(
@@ -524,13 +563,14 @@ impl LibraryHandlers {
             }) else {
                 continue;
             };
+            let mut pending = Vec::new();
             for (id, paper, revision) in active {
                 if workers.contains_key(&id) {
                     continue;
                 }
                 if let Ok(Some(s)) = latest(&l, p, &paper, &revision) {
                     if s.job.id == id {
-                        let _ = self.launch_reading(&l, s, &mut workers, true);
+                        pending.push(s);
                         continue;
                     }
                 }
@@ -542,78 +582,9 @@ impl LibraryHandlers {
                     Ok(())
                 });
             }
+            pending.sort_by(|a, b| a.batch.cmp(&b.batch));
+            let _ = self.launch_readings(&l, pending, &mut workers, true);
         }
-    }
-
-    fn launch_reading(
-        &self,
-        l: &Literature,
-        mut s: Saved,
-        workers: &mut Workers,
-        resume: bool,
-    ) -> Result<()> {
-        let id = s.job.id.clone();
-        let project = s.params.project_id.clone();
-        let token = token_entry(l)?;
-        let permit = permit_entry(&token, &id);
-        let session = self.session.clone();
-        let workspace = l.workspace.clone();
-        let generation = self.generation.clone();
-        let live = Arc::downgrade(&self.lifetime);
-        let stop = Arc::new(AtomicBool::new(false));
-        workers.insert(id.clone(), stop.clone());
-        let spawned = std::thread::Builder::new()
-            .name(format!("reading-{id}"))
-            .spawn(move || {
-                let task = Task {
-                    l: Literature {
-                        session: &session,
-                        workspace: &workspace,
-                    },
-                    generation: &generation,
-                    live,
-                    stop: &stop,
-                    token,
-                    permit,
-                };
-                let outcome = task.run(&mut s, resume);
-                let mut workers = generation.running.lock().unwrap_or_else(|e| e.into_inner());
-                if stop.load(Ordering::Acquire) {
-                    return;
-                }
-                workers.remove(&s.job.id);
-                if task.live.strong_count() == 0 || session.ensure_generation(&workspace).is_err() {
-                    return;
-                }
-                if let Err(e) = outcome {
-                    s.job.state = "failed".into();
-                    s.job.error = Some(public_error(&e, s.job.document_id.is_some()));
-                    s.completed.clear();
-                    if s.retry_batch() {
-                        if generation.vault().set(&task.permit, &s.permit()).is_err() {
-                            let _ = generation.vault().delete(&task.permit);
-                        }
-                    } else {
-                        let _ = generation.vault().delete(&task.permit);
-                    }
-                    let _ = s.save(&task.l, false);
-                }
-            });
-        if let Err(e) = spawned {
-            workers.remove(&id);
-            let _ = self
-                .generation
-                .vault()
-                .delete(&permit_entry(&token_entry(l)?, &id));
-            l.write(&project,|c|{
-                c.execute("UPDATE paper_reading_jobs SET state='failed',updated_at=?,
-                    progress=json_set(progress,'$.job.state','failed','$.job.error','Reading service unavailable')
-                    WHERE id=?",params![now_iso(),id]).map_err(db)?;
-                Ok(())
-            })?;
-            return Err(db(e));
-        }
-        Ok(())
     }
 }
 
@@ -687,7 +658,7 @@ impl Task<'_> {
         s.save(&self.l, false)
     }
 
-    fn run(&self, s: &mut Saved, resume: bool) -> Result<()> {
+    fn begin(&self, s: &Saved, resume: bool) -> Result<()> {
         self.check(s)?;
         if resume {
             if s.batch.is_none() && s.job.document_id.is_none() {
@@ -700,29 +671,34 @@ impl Task<'_> {
         if s.params.translate {
             self.chat_model(s)?;
         }
-        if s.job.document_id.is_none() {
-            let document = self.parse(s)?;
-            let _lock = self.generation.running.lock().map_err(db)?;
-            self.check(s)?;
-            let p = &s.params;
-            let old = p.child(&self.l, "document", &p.revision_id)?;
-            let file = self.l.derive(
-                &p.project_id,
-                &p.paper_id,
-                "document",
-                &document,
-                &p.revision_id,
-                old.as_ref().map(|v| text(v, "id")),
-            )?;
-            s.job.document_id = Some(text(&file, "revisionId").into());
-            s.document_hash = Some(text(&file, "hash").into());
-            if p.translate {
-                self.generation.vault().set(&self.permit, &s.permit())?;
-                s.save(&self.l, false)?;
-            } else {
-                return self.finish(s);
-            }
+        Ok(())
+    }
+    fn publish(&self, s: &mut Saved, document: Value) -> Result<()> {
+        let _lock = self.generation.running.lock().map_err(db)?;
+        self.check(s)?;
+        let p = &s.params;
+        let old = p.child(&self.l, "document", &p.revision_id)?;
+        let file = self.l.derive(
+            &p.project_id,
+            &p.paper_id,
+            "document",
+            &document,
+            &p.revision_id,
+            old.as_ref().map(|v| text(v, "id")),
+        )?;
+        s.job.document_id = Some(text(&file, "revisionId").into());
+        s.document_hash = Some(text(&file, "hash").into());
+        if p.translate {
+            s.job.percent = 50;
+            s.job.state = "translating".into();
+            self.generation.vault().set(&self.permit, &s.permit())?;
+            s.save(&self.l, false)?;
+        } else {
+            return self.finish(s);
         }
+        Ok(())
+    }
+    fn finish_reading(&self, s: &mut Saved) -> Result<()> {
         let translation = if s.params.translate {
             Some(self.translate(s)?)
         } else {
@@ -762,63 +738,6 @@ impl Task<'_> {
         s.save(&self.l, false)?;
         let _ = self.generation.vault().delete(&self.permit);
         Ok(())
-    }
-
-    fn parse(&self, s: &mut Saved) -> Result {
-        s.job.state = "parsing".into();
-        self.checkpoint(s, false)?;
-        let key = self
-            .generation
-            .vault()
-            .get(&self.token)?
-            .ok_or_else(|| external("MinerU token missing"))?;
-        let p = s.params.clone();
-        let hash = s.source_hash.clone();
-        let prior = s.batch.clone();
-        let file = if prior.is_some() {
-            None
-        } else {
-            let path = self
-                .l
-                .attachment_path(&p.project_id, &p.paper_id, &p.revision_id)?;
-            let mut data = Vec::new();
-            std::fs::File::open(path)
-                .map_err(db)?
-                .take(MAX_PDF + 1)
-                .read_to_end(&mut data)
-                .map_err(db)?;
-            // Bind the bytes actually sent, even if the path changed during the read.
-            if data.len() as u64 > MAX_PDF
-                || !data.starts_with(b"%PDF-")
-                || crate::storage::sha256::hex_digest(&data) != hash
-            {
-                return Err(conflict("源 PDF 已改变"));
-            }
-            Some(data)
-        };
-        let service = MinerU {
-            token: &key,
-            revision: &p.revision_id,
-            stop: self.stop,
-            #[cfg(test)]
-            local_port: self.generation.local_port,
-        };
-        service.parse(
-            file,
-            prior.as_deref(),
-            || self.check_source(&p, &hash),
-            |batch, percent| {
-                let changed = s.batch.as_deref() != Some(batch);
-                s.batch = Some(batch.to_owned());
-                let percent = if p.translate {
-                    percent.div_ceil(2)
-                } else {
-                    percent
-                };
-                s.job.percent = s.job.percent.max(percent);
-                self.checkpoint(s, changed)
-            },
-        )
     }
 
     fn chat_model(&self, s: &Saved) -> Result<ChatModel> {

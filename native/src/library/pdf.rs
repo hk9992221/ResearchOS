@@ -12,6 +12,8 @@
 //! here while `pdfjs` (no `/ToUnicode`, no Unicode CMap) produced only the
 //! Latin line.
 
+pub(super) mod upload;
+
 use std::collections::HashMap;
 
 use super::chunk::PdfBlock;
@@ -444,6 +446,10 @@ fn direct_stream_length(dict: &str) -> Option<usize> {
 }
 
 fn find_objects(data: &[u8]) -> HashMap<u32, PdfObject> {
+    scan_objects(data, false)
+}
+
+fn scan_objects(data: &[u8], page_tree_only: bool) -> HashMap<u32, PdfObject> {
     let mut objects = HashMap::new();
     let mut index = 0usize;
     while index + 3 <= data.len() {
@@ -488,6 +494,12 @@ fn find_objects(data: &[u8]) -> HashMap<u32, PdfObject> {
         let (dict, stream) = match find_subslice(body, b"stream") {
             Some(at) => {
                 let dict = String::from_utf8_lossy(&body[..at]).into_owned();
+                // Preflight only needs object streams. Avoid copying the PDF's
+                // images, fonts and page content into a second large buffer.
+                if page_tree_only && !dict.contains("/ObjStm") {
+                    index = end + b"endobj".len();
+                    continue;
+                }
                 let mut from = at + b"stream".len();
                 if body.get(from) == Some(&b'\r') {
                     from += 1;

@@ -30,7 +30,8 @@ import {
 import { ProjectPapersTable } from './ProjectPapersTable'
 import { UnlinkDialog, type UnlinkOutcome } from './UnlinkDialog'
 import { literatureApi } from './api'
-import { waitForJob } from './model'
+import { paperDisplay, waitForJob } from './model'
+import { BatchReading } from '../paper/BatchReading'
 import styles from './literature.module.css'
 
 const Matrix = lazy(() => import('./matrix/Matrix'))
@@ -381,6 +382,10 @@ export default function LiteraturePage({
 
             {selectedPapers.length > 0 && (
               <div className={styles.selection}>
+                <BatchReading key={resolvedProjectId} projectId={resolvedProjectId} disabled={readOnly || filtering}
+                  targets={selectedPapers.map(paper => ({
+                    paperId:paper.id, title:paperDisplay(paper).title || t('pages.paper.untitled')
+                  }))} />
                 <Button size="sm" disabled={filtering} onClick={() => setTab('matrix')}>
                   {t('matrix.compare')}
                 </Button>

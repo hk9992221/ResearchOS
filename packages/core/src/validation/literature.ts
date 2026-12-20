@@ -12,6 +12,8 @@ import { isValidId } from '../ids'
 
 const id = z.string().refine((value) => isValidId(value), 'expected a lowercase UUIDv7')
 const projectId = id
+const minerMode = z.enum(['lite', 'precision'])
+const readingFile = z.strictObject({ paperId: id, revisionId: id })
 const libraryId = z.string().min(1).max(64)
 const isoDate = z.string().min(1)
 
@@ -153,7 +155,18 @@ const validators = {
       endBlockId:z.string().min(1).max(128).optional(), language:z.enum(['source','zh-CN']),
       charStart:z.number().int().nonnegative(), charEnd:z.number().int().nonnegative() }) }),
   'literature.reading.configure': z.strictObject({token:z.string().trim().min(1).max(8192).nullable().optional()}),
-  'literature.reading.start': z.strictObject({projectId,paperId:id,revisionId:id,documentId:id.optional(),
+  'literature.reading.check': z.strictObject({
+    projectId, items: z.array(readingFile.partial({ revisionId: true })).min(1).max(200)
+  }),
+  'literature.reading.progress': z.strictObject({
+    projectId, items: z.array(readingFile).min(1).max(200)
+  }),
+  'literature.reading.batch': z.strictObject({
+    projectId, items: z.array(readingFile.extend({documentId:id.optional()})).min(1).max(200),
+    mode: minerMode, translate:z.boolean(), confirmed:z.literal(true), reparse:z.boolean().optional(),
+    glossary:z.string().max(8000).optional(), model:z.string().max(512).optional()
+  }),
+  'literature.reading.start': z.strictObject({projectId,paperId:id,revisionId:id,documentId:id.optional(),mode:minerMode.optional(),
     translate:z.boolean(),confirmed:z.literal(true),reparse:z.boolean().optional(),refreshTranslation:z.boolean().optional(),glossary:z.string().max(8000).optional(),
     model:z.string().max(512).optional()}),
   'literature.reading.status': z.strictObject({projectId,paperId:id,revisionId:id}),

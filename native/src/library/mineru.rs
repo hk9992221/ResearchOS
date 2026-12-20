@@ -1,4 +1,4 @@
-//! MinerU v4. The API token never follows a signed upload or download URL.
+//! MinerU v4 and Agent v1. The API token never follows a signed upload or download URL.
 //! The only alternative origin is a loopback fixture compiled into unit tests.
 use super::common::*;
 use std::{
@@ -16,7 +16,6 @@ mod decode;
 const MIB: u64 = 1024 * 1024;
 const MAX_RESULT: u64 = 100 * MIB;
 pub(super) const MAX_PDF: u64 = 200 * MIB;
-const API: &str = "https://mineru.net/api/v4/";
 
 fn validate_url(input: &str, upload: bool) -> Result<()> {
     static STORAGE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -33,7 +32,7 @@ fn validate_url(input: &str, upload: bool) -> Result<()> {
         || url.fragment().is_some()
         || input.contains('\\')
         || input.chars().any(char::is_control)
-        || (!download && !STORAGE.is_match(host))
+        || (!download && host != "oss-mineru.openxlab.org.cn" && !STORAGE.is_match(host))
     {
         return Err(bad("Unrecognized MinerU file host"));
     }
@@ -96,24 +95,96 @@ impl<R: Read> Read for Cancellable<'_, R> {
     }
 }
 
-pub(super) struct MinerU<'a> {
-    pub token: &'a str,
-    pub revision: &'a str,
-    pub stop: &'a AtomicBool,
-    #[cfg(test)]
-    pub local_port: Option<u16>,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Mode {
+    Lite,
+    #[default]
+    Precision,
 }
 
-impl MinerU<'_> {
+impl Mode {
+    pub fn precision(&self) -> bool {
+        *self == Self::Precision
+    }
+    pub fn limit(self) -> (u64, u32) {
+        match self {
+            Self::Lite => (10 * MIB, 20),
+            Self::Precision => (MAX_PDF, 200),
+        }
+    }
+    pub fn accepts(self, size: u64, pages: u32) -> bool {
+        let (bytes, limit) = self.limit();
+        (1..=bytes).contains(&size) && (1..=limit).contains(&pages)
+    }
+}
+
+pub(super) const BATCH_SIZE: usize = 50;
+pub(super) struct Grant {
+    pub id: String,
+    pub urls: Vec<String>,
+}
+pub(super) struct MinerU {
+    agent: ureq::Agent,
+    token: Option<String>,
+    mode: Mode,
+    #[cfg(test)]
+    local_port: Option<u16>,
+}
+
+pub(super) fn pause(duration: Duration, active: impl Fn() -> bool) -> Result<()> {
+    let until = std::time::Instant::now()
+        + if cfg!(test) {
+            Duration::from_millis(25)
+        } else {
+            duration
+        };
+    loop {
+        if !active() {
+            return Err(conflict("Cancelled"));
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
+impl MinerU {
+    pub fn new(
+        mode: Mode,
+        token: Option<String>,
+        #[cfg(test)] local_port: Option<u16>,
+    ) -> Result<Self> {
+        if mode.precision() && token.as_deref().is_none_or(str::is_empty) {
+            return Err(external("MinerU token missing"));
+        }
+        Ok(Self {
+            mode,
+            token: token.filter(|_| mode.precision()),
+            #[cfg(test)]
+            local_port,
+            agent: ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(10)))
+                .timeout_global(Some(Duration::from_secs(120)))
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .http_status_as_error(false)
+                .build()
+                .into(),
+        })
+    }
+
     fn api(&self) -> Result<String> {
         #[cfg(test)]
         if let Some(port) = self.local_port {
-            return Ok(format!("http://127.0.0.1:{port}/api/v4/"));
+            return Ok(format!("http://127.0.0.1:{port}/api/"));
         }
         if cfg!(test) || std::env::var_os("RESEARCHOS_ISOLATED_ROOT").is_some() {
             return Err(external("MinerU unavailable in an isolated workspace"));
         }
-        Ok(API.into())
+        Ok("https://mineru.net/api/".into())
     }
     fn file_url(&self, input: &str, upload: bool) -> Result<String> {
         validate_url(input, upload)?;
@@ -124,13 +195,18 @@ impl MinerU<'_> {
         }
         Ok(input.to_string())
     }
-    fn read(&self, mut response: ureq::http::Response<ureq::Body>, limit: u64) -> Result<Vec<u8>> {
+    fn read(
+        &self,
+        mut response: ureq::http::Response<ureq::Body>,
+        limit: u64,
+        stop: &AtomicBool,
+    ) -> Result<Vec<u8>> {
         success(&response)?;
         let reader = response.body_mut().as_reader().take(limit + 1);
         let mut bytes = Vec::new();
         Cancellable {
             inner: reader,
-            stop: self.stop,
+            stop,
         }
         .read_to_end(&mut bytes)
         .map_err(|_| external("MinerU connection failed"))?;
@@ -140,107 +216,148 @@ impl MinerU<'_> {
         Ok(bytes)
     }
 
-    pub(super) fn parse(
-        &self,
-        file: Option<Vec<u8>>,
-        prior: Option<&str>,
-        check: impl Fn() -> Result<()>,
-        mut update: impl FnMut(&str, u8) -> Result<()>,
-    ) -> Result {
-        let api = self.api()?;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(120)))
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let auth = format!("Bearer {}", self.token);
-        let batch = if let Some(id) = prior.filter(|id| valid_batch(id)) {
-            id.to_owned()
-        } else {
-            let bytes = file
-                .filter(|f| !f.is_empty() && f.len() as u64 <= MAX_PDF)
-                .ok_or_else(|| bad("Invalid source PDF"))?;
-            check()?;
-            let body = json!({"files":[{"name":"paper.pdf","data_id":self.revision}],
-                "model_version":"vlm","enable_formula":true,"enable_table":true});
-            let grant = agent
-                .post(format!("{api}file-urls/batch"))
-                .header("Authorization", &auth)
-                .header("Content-Type", "application/json")
-                .send(body.to_string().as_bytes())
-                .map_err(network)?;
-            let data = response_data(&self.read(grant, MIB)?)?;
-            let id = text(&data, "batch_id");
-            let urls = array(&data, "file_urls");
-            if !valid_batch(id) || urls.len() != 1 {
-                return Err(external("Invalid MinerU grant"));
+    // Only retry explicit rate-limit refusals. A lost POST response may have
+    // already created a task and must not cause a second submission.
+    fn request(&self, path: &str, body: Option<Value>, active: impl Fn() -> bool) -> Result {
+        let url = format!("{}{path}", self.api()?);
+        for attempt in 0..=2 {
+            if !active() {
+                return Err(conflict("Cancelled"));
             }
-            let upload = self.file_url(urls[0].as_str().unwrap_or_default(), true)?;
-            check()?;
-            let mut reader = Cancellable {
-                inner: bytes.as_slice(),
-                stop: self.stop,
-            };
-            let response = agent
-                .put(upload)
-                .header("Content-Length", bytes.len().to_string())
-                .send(ureq::SendBody::from_reader(&mut reader))
-                .map_err(network)?;
-            success(&response)?;
-            update(id, 10)?;
-            id.to_owned()
-        };
-        for _ in 0..450 {
-            check()?;
-            let response = agent
-                .get(format!("{api}extract-results/batch/{batch}"))
-                .header("Authorization", &auth)
-                .header("Content-Type", "application/json")
-                .call()
-                .map_err(network)?;
-            let data = response_data(&self.read(response, MIB)?)?;
-            let item = &data["extract_result"][0];
-            if item
-                .get("data_id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty() && id != self.revision)
-            {
-                return Err(external("Invalid MinerU result"));
-            }
-            match text(item, "state") {
-                "failed" => return Err(external("MinerU parsing failed")),
-                "done" => {
-                    let download = self.file_url(text(item, "full_zip_url"), false)?;
-                    check()?;
-                    let bytes =
-                        self.read(agent.get(download).call().map_err(network)?, MAX_RESULT)?;
-                    check()?;
-                    return decode::document(bytes, self.revision);
+            let response = if let Some(data) = &body {
+                let mut req = self
+                    .agent
+                    .post(&url)
+                    .header("Content-Type", "application/json");
+                if let Some(token) = &self.token {
+                    req = req.header("Authorization", format!("Bearer {token}"));
                 }
-                _ => {
-                    let progress = &item["extract_progress"];
-                    if let (Some(total), Some(pages)) = (
-                        progress["total_pages"].as_f64(),
-                        progress["extracted_pages"].as_f64(),
-                    ) {
-                        if total > 0.0 && pages >= 0.0 {
-                            update(&batch, 10 + (85.0 * pages / total).round().min(85.0) as u8)?;
-                        }
-                    }
+                req.send(data.to_string().as_bytes())
+            } else {
+                let mut req = self.agent.get(&url);
+                if let Some(token) = &self.token {
+                    req = req.header("Authorization", format!("Bearer {token}"));
+                }
+                req.call()
+            }
+            .map_err(network)?;
+            if response.status().as_u16() == 429 && attempt < 2 {
+                let wait = response
+                    .headers()
+                    .get("Retry-After")
+                    .and_then(|s| s.to_str().ok()?.parse::<u64>().ok())
+                    .unwrap_or(30 << attempt);
+                if wait <= 120 {
+                    pause(Duration::from_secs(wait.max(1)), &active)?;
+                    continue;
                 }
             }
-            // A cancellation should take effect even while the next poll is delayed.
-            for _ in 0..40 {
-                if self.stop.load(Ordering::Acquire) {
-                    return Err(conflict("Cancelled"));
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            return response_data(&self.read(response, MIB, &AtomicBool::new(false))?);
         }
-        Err(external("MinerU timed out"))
+        Err(external("MinerU HTTP 429"))
+    }
+
+    pub fn grant(&self, ids: &[&str], active: impl Fn() -> bool) -> Result<Grant> {
+        if ids.is_empty() || ids.len() > BATCH_SIZE || (!self.mode.precision() && ids.len() != 1) {
+            return Err(bad("Invalid MinerU batch size"));
+        }
+        let (id, urls) = match self.mode {
+            Mode::Lite => {
+                let data = self.request(
+                    "v1/agent/parse/file",
+                    Some(json!({"file_name":"paper.pdf"})),
+                    active,
+                )?;
+                (
+                    text(&data, "task_id").to_owned(),
+                    vec![self.file_url(text(&data, "file_url"), true)?],
+                )
+            }
+            Mode::Precision => {
+                let files = ids
+                    .iter()
+                    .map(|id| json!({"name":format!("{id}.pdf"),"data_id":id}))
+                    .collect::<Vec<_>>();
+                let body = json!({"files":files,"model_version":"vlm","enable_formula":true,"enable_table":true});
+                let data = self.request("v4/file-urls/batch", Some(body), active)?;
+                let urls = array(&data, "file_urls")
+                    .iter()
+                    .map(|u| self.file_url(u.as_str().unwrap_or_default(), true))
+                    .collect::<Result<Vec<_>>>()?;
+                (text(&data, "batch_id").to_owned(), urls)
+            }
+        };
+        if !valid_batch(&id)
+            || urls.len() != ids.len()
+            || urls.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+        {
+            return Err(external("Invalid MinerU grant"));
+        }
+        Ok(Grant { id, urls })
+    }
+    pub fn upload(&self, url: &str, bytes: &[u8], stop: &AtomicBool) -> Result<()> {
+        if bytes.is_empty() || bytes.len() as u64 > self.mode.limit().0 {
+            return Err(bad("Invalid source PDF"));
+        }
+        let mut reader = Cancellable { inner: bytes, stop };
+        let response = self
+            .agent
+            .put(url)
+            .header("Content-Length", bytes.len().to_string())
+            .send(ureq::SendBody::from_reader(&mut reader))
+            .map_err(network)?;
+        success(&response)
+    }
+    pub fn poll(&self, id: &str, active: impl Fn() -> bool) -> Result {
+        if !valid_batch(id) {
+            return Err(external("Invalid MinerU task"));
+        }
+        let (route, key) = match self.mode {
+            Mode::Lite => ("v1/agent/parse", "task_id"),
+            Mode::Precision => ("v4/extract-results/batch", "batch_id"),
+        };
+        let data = self.request(&format!("{route}/{id}"), None, active)?;
+        if data.get(key).is_some_and(|v| v != id) {
+            return Err(external("Invalid MinerU task"));
+        }
+        Ok(data)
+    }
+    pub fn item<'a>(&self, data: &'a Value, rev: &str, multi: bool) -> Result<Option<&'a Value>> {
+        if !self.mode.precision() {
+            return Ok(Some(data));
+        }
+        let rows = data["extract_result"]
+            .as_array()
+            .ok_or_else(|| external("Invalid MinerU result"))?;
+        let name = format!("{rev}.pdf");
+        let mut matches = rows.iter().filter(|row| {
+            let id = text(row, "data_id");
+            if !id.is_empty() {
+                return id == rev;
+            }
+            let file = text(row, "file_name");
+            file == name || (!multi && rows.len() == 1 && (file.is_empty() || file == "paper.pdf"))
+        });
+        let found = matches.next();
+        if matches.next().is_some() || (!multi && found.is_none() && !rows.is_empty()) {
+            return Err(external("Invalid MinerU result"));
+        }
+        Ok(found)
+    }
+    pub fn download(&self, item: &Value, revision: &str, stop: &AtomicBool) -> Result {
+        let (field, limit) = match self.mode {
+            Mode::Lite => ("markdown_url", 16 * MIB),
+            Mode::Precision => ("full_zip_url", MAX_RESULT),
+        };
+        let url = self.file_url(text(item, field), false)?;
+        let bytes = self.read(self.agent.get(url).call().map_err(network)?, limit, stop)?;
+        if stop.load(Ordering::Acquire) {
+            return Err(conflict("Cancelled"));
+        }
+        match self.mode {
+            Mode::Lite => decode::markdown(bytes, revision),
+            Mode::Precision => decode::document(bytes, revision),
+        }
     }
 }
 

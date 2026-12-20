@@ -181,6 +181,9 @@ pub const COMMAND_CHANNELS: &[&str] = &[
     "literature.reading.anchors",
     "literature.reading.mark",
     "literature.reading.configure",
+    "literature.reading.check",
+    "literature.reading.batch",
+    "literature.reading.progress",
     "literature.reading.start",
     "literature.reading.status",
     "literature.reading.cancel",
@@ -378,7 +381,7 @@ pub const COMMAND_CHANNELS: &[&str] = &[
 ];
 
 /// Number of channels in the shared contract at generation time.
-pub const COMMAND_CHANNEL_COUNT: usize = 368;
+pub const COMMAND_CHANNEL_COUNT: usize = 371;
 
 /// Stable application error codes, transcribed from `AppErrorCode` in
 /// packages/shared/src/errors.ts. Codes are matched, never messages.

@@ -8,3 +8,23 @@
 .open { border: none; background: none; padding: 0; color: var(--text-link, var(--text-primary)); cursor: pointer; }
 .open:hover { text-decoration: underline; }
 .line input, .line textarea { min-width: 0; width: 100%; background: transparent; color: inherit; border: 1px solid var(--border-default); border-radius: 5px; padding: 6px; }
+
+.modes { display: grid; gap: var(--space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.modes label {
+  display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3);
+  border: 1px solid var(--border-default); border-radius: var(--radius-md); cursor: pointer;
+}
+.modes label[data-selected="true"] { border-color: var(--accent-default); background: var(--accent-subtle); }
+.modes input, .batchRow input, .line input[type="checkbox"] {
+  accent-color: var(--accent-default); width: auto; margin: 3px 0 0; flex-shrink: 0;
+}
+.modes strong, .fileTitle strong { display: block; color: var(--text-primary); font-weight: 550; }
+.modes .size { display: block; margin-top: var(--space-1); }
+.fileList { overflow-y: auto; max-height: min(40vh, 360px); border-block: 1px solid var(--border-default); }
+.batchRow { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-1); }
+.batchRow + .batchRow { border-top: 1px solid var(--border-default); }
+.fileTitle { min-width: 0; flex: 1; }
+.fileTitle > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.outcome { max-width: 38%; text-align: right; font-size: var(--text-caption-size); overflow-wrap: anywhere; }
+.outcome[data-issue="true"] { color: var(--status-warning); font-weight: 500; }
+@media (max-width: 520px) { .modes { grid-template-columns: 1fr; } }
