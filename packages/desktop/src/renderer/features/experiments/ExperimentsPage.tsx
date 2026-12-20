@@ -20,7 +20,7 @@ import {
   Toolbar
 } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
-import { Toasts } from '../../app/Toasts'
+import { pushToast as notify } from '../../state/toasts'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
@@ -28,7 +28,6 @@ import { experimentsApi } from './api'
 import { CreateExperimentDialog } from './CreateExperimentDialog'
 import { DirBadge, RunStatusBadge } from './StatusBadge'
 import { formatTime } from './model'
-import { useFeatureToasts } from './useFeatureToasts'
 import styles from './experiments.module.css'
 
 const SEARCH_DEBOUNCE_MS = 250
@@ -50,7 +49,6 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
   const queryClient = useQueryClient()
   const { projectId: currentProjectId, archived, isLoading: projectLoading } = useCurrentProject()
   const resolvedProjectId = projectId ?? currentProjectId
-  const { toasts, notify, dismiss } = useFeatureToasts()
 
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -301,7 +299,6 @@ export default function ExperimentsPage({ projectId }: ExperimentsPageProps): JS
         }}
       />
 
-      <Toasts toasts={toasts} onDismiss={dismiss} />
     </Page>
   )
 }

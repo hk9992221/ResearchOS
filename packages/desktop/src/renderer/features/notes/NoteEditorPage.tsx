@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -86,7 +87,6 @@ export default function NoteEditorPage({
   const [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [promoteOpen, setPromoteOpen] = useState(false)
   const [promoteDatabaseId, setPromoteDatabaseId] = useState('')
   const [tagsOpen, setTagsOpen] = useState(false)
@@ -177,7 +177,7 @@ export default function NoteEditorPage({
 
   const leaveFor = useCallback(async (path: string | number) => {
     if (!readOnly && editor.ready && !await flush()) {
-      setNotice(t('lecture.save_first'))
+      pushToast({ tone: 'warning', title: t('lecture.save_first') })
       return
     }
     if (typeof path === 'number') navigate(path)
@@ -190,7 +190,7 @@ export default function NoteEditorPage({
       const path =
         kind === null ? undefined : routeHref(kind, { projectId: projectId ?? undefined, entityId: id })
       if (path === undefined) {
-        setNotice(t('pages.notes.toast_link_missing'))
+        pushToast({ tone: 'warning', title: t('pages.notes.toast_link_missing') })
         return
       }
       void leaveFor(path)
@@ -202,7 +202,7 @@ export default function NoteEditorPage({
     (href: string) => {
       const target = parseRosTarget(href)
       if (target === null) {
-        setNotice(t('pages.notes.toast_link_missing'))
+        pushToast({ tone: 'warning', title: t('pages.notes.toast_link_missing') })
         return
       }
       if (target.type === 'note' && projectId !== null && (target.block || target.heading || target.textQuery || target.textOffset !== undefined)) {
@@ -248,7 +248,7 @@ export default function NoteEditorPage({
       setTitle(updated.title)
       setDescription(updated.description)
       await refreshMetadata()
-      setNotice(t('pages.notes.toast_meta_saved'))
+      pushToast({ tone: 'success', title: t('pages.notes.toast_meta_saved') })
     } catch (cause) {
       setError(cause)
     }
@@ -336,7 +336,7 @@ export default function NoteEditorPage({
       await refreshMetadata()
       setTagDraft('')
       setTagsOpen(false)
-      setNotice(t('pages.notes.toast_tags_saved'))
+      pushToast({ tone: 'success', title: t('pages.notes.toast_tags_saved') })
     } catch (cause) {
       setError(cause)
     } finally {
@@ -357,7 +357,7 @@ export default function NoteEditorPage({
       await refreshMetadata()
       setTagDraft('')
       setTagsOpen(false)
-      setNotice(t('pages.notes.toast_tags_saved'))
+      pushToast({ tone: 'success', title: t('pages.notes.toast_tags_saved') })
     } catch (cause) {
       setError(cause)
     } finally {
@@ -372,7 +372,7 @@ export default function NoteEditorPage({
     try {
       await notesApi.promote(projectId, noteId, promoteDatabaseId)
       setPromoteOpen(false)
-      setNotice(t('pages.notes.toast_promoted'))
+      pushToast({ tone: 'success', title: t('pages.notes.toast_promoted') })
       await refreshNote()
     } catch (cause) {
       setError(cause)
@@ -388,13 +388,13 @@ export default function NoteEditorPage({
     try {
       const record = await findRecordForNote(projectId, noteId)
       if (record === null) {
-        setNotice(t('pages.notes.detach_missing'))
+        pushToast({ tone: 'warning', title: t('pages.notes.detach_missing') })
         setDetachOpen(false)
         return
       }
       await notesApi.detach(projectId, record.id)
       setDetachOpen(false)
-      setNotice(t('pages.notes.toast_detached'))
+      pushToast({ tone: 'success', title: t('pages.notes.toast_detached') })
       await refreshNote()
     } catch (cause) {
       setError(cause)
@@ -420,16 +420,16 @@ export default function NoteEditorPage({
 
   const copyBlock = async () => {
     const href = editorControls.current?.blockLink(noteId)
-    if (!href) { setNotice(t('lecture.select_block')); return }
+    if (!href) { pushToast({ tone: 'warning', title: t('lecture.select_block') }); return }
     try {
       await navigator.clipboard.writeText(href)
-      setNotice(t('lecture.block_copied'))
+      pushToast({ tone: 'success', title: t('lecture.block_copied') })
     } catch (cause) { setError(cause) }
   }
 
   const openQuestion = () => {
     const selection = editorControls.current?.selected()
-    if (!selection?.text.trim()) { setNotice(t('lecture.select_question')); return }
+    if (!selection?.text.trim()) { pushToast({ tone: 'warning', title: t('lecture.select_question') }); return }
     setQuestion(selection)
   }
 
@@ -548,11 +548,6 @@ export default function NoteEditorPage({
         </Banner>
       )}
       {missing && <Banner tone="warning" title={t('pages.notes.missing_title')}>{t('pages.notes.missing_message')}</Banner>}
-      {notice !== null && (
-        <Banner tone="info" action={<Button variant="ghost" size="sm" onClick={() => setNotice(null)}>{t('pages.notes.btn_cancel')}</Button>}>
-          {notice}
-        </Banner>
-      )}
       {(error !== null || editor.error !== null) && (
         <Banner tone="danger" title={t('pages.notes.banner_problem')}>
           {editor.error ?? (error instanceof Error ? error.message : String(error))}
@@ -578,7 +573,7 @@ export default function NoteEditorPage({
             <MarkdownEditor
               key={noteId}
               controls={editorControls}
-              onLocationExpired={() => setNotice(t('lecture.block_expired'))}
+              onLocationExpired={() => pushToast({ tone: 'warning', title: t('lecture.block_expired') })}
               jump={jump}
               onCursor={editor.rememberCursor}
               onDismissJump={() => {

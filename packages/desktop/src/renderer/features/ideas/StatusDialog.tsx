@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -84,7 +85,7 @@ export function StatusDialog({
       onChanged(updated)
       reset()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pages.ideas.toast_status_fail'))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : t('pages.ideas.toast_status_fail') })
       setBusy(false)
     }
   }

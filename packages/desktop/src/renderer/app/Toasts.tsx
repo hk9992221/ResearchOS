@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 import { IconButton } from '../design/components'
 import { useT } from '../i18n'
-import type { GlobalToast, ToastTone } from '../state/toasts'
+import { ToastHostContext } from '../design/components/BannerNotice'
+import { useToastStore, type GlobalToast, type ToastTone } from '../state/toasts'
 import { iconFor, type IconName } from './icons'
 import styles from './Toasts.module.css'
 
@@ -16,9 +17,7 @@ export interface ToastsProps {
   readonly onDismiss: (id: string) => void
 }
 
-/** Default lifetime: failures stay longer because they carry a next step. */
 export const TOAST_DURATION_MS = 5000
-export const TOAST_ERROR_DURATION_MS = 8000
 
 const TONE_ICON: Record<ToastTone, IconName> = {
   success: 'success',
@@ -34,9 +33,8 @@ interface ToastItemProps {
 
 function ToastItem({ toast, onDismiss }: ToastItemProps): JSX.Element {
   const t = useT()
-  const duration =
-    toast.durationMs ??
-    (toast.tone === 'error' ? TOAST_ERROR_DURATION_MS : TOAST_DURATION_MS)
+  const duration = toast.tone === 'success' ? TOAST_DURATION_MS
+    : toast.tone === 'info' ? toast.durationMs ?? TOAST_DURATION_MS : 0
   const onDismissRef = useRef(onDismiss)
   onDismissRef.current = onDismiss
 
@@ -54,7 +52,8 @@ function ToastItem({ toast, onDismiss }: ToastItemProps): JSX.Element {
     >
       <Icon aria-hidden="true" className={styles.icon} strokeWidth={2} />
       <div className={styles.text}>
-        <p className={styles.title}>{toast.title}</p>
+        {toast.title && <p className={styles.title}>{toast.title}</p>}
+        {toast.slot && <div className={styles.detail} ref={toast.slot} />}
         {toast.message !== undefined && <p className={styles.message}>{toast.message}</p>}
         {toast.action !== undefined && (
           <button type="button" className={styles.action} onClick={toast.action.onClick}>
@@ -72,18 +71,23 @@ function ToastItem({ toast, onDismiss }: ToastItemProps): JSX.Element {
   )
 }
 
-/**
- * Toasts is the single feedback queue, bottom right above the page (§15.9).
- * Errors announce themselves; the others are polite. Each toast dismisses
- * itself unless the caller keeps it open.
- */
+/** Newest messages stay visible at the bottom even when the stack overflows. */
 export function Toasts({ toasts, onDismiss }: ToastsProps): JSX.Element | null {
   if (toasts.length === 0) return null
   return (
     <div className={styles.stack}>
-      {toasts.map((toast) => (
+      {[...toasts].reverse().map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}
     </div>
   )
+}
+
+export function ToastHost({ children }: { children: ReactNode }) {
+  const toasts = useToastStore(state => state.toasts)
+  const dismiss = useToastStore(state => state.dismiss)
+  return <ToastHostContext.Provider value>
+    {children}
+    <Toasts toasts={toasts} onDismiss={dismiss} />
+  </ToastHostContext.Provider>
 }

@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -60,7 +61,7 @@ export function RelinkDialog({
       })
       if (!result.canceled && result.paths[0] !== undefined) setPath(result.paths[0])
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pages.experiments.err_dir_guard'))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : t('pages.experiments.err_dir_guard') })
     }
   }
 
@@ -87,7 +88,7 @@ export function RelinkDialog({
       await queryClient.invalidateQueries({ queryKey: queryKeys.experiments.all(projectId) })
       onSaved(trimmed)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pages.experiments.err_dir_guard'))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : t('pages.experiments.err_dir_guard') })
     } finally {
       setBusy(false)
     }

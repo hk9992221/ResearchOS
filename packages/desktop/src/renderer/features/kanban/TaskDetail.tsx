@@ -27,13 +27,12 @@ import {
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { useT } from '../../i18n'
 import { iconFor } from '../../app/icons'
-import { Toasts } from '../../app/Toasts'
+import { pushToast as notify } from '../../state/toasts'
 import { routeHref } from '../../routes'
 import { kanbanApi } from './api'
 import { ChecklistPanel } from './ChecklistPanel'
 import { LinksPanel } from './LinksPanel'
 import { kanbanKeys } from './keys'
-import { useFeatureToasts } from './useFeatureToasts'
 import { isoWeekNow, isValidWeekPlan } from './week'
 import type { ToastInput } from './useFeatureToasts'
 import styles from './kanban.module.css'
@@ -633,7 +632,6 @@ export function TaskPage({ projectId, entityId }: TaskPageProps): JSX.Element {
   const navigate = useNavigate()
   const params = useParams<{ projectId?: string; entityId?: string }>()
   const { projectId: currentProjectId, archived } = useCurrentProject()
-  const { toasts, notify, dismiss } = useFeatureToasts()
   const resolvedProject = projectId ?? params.projectId ?? currentProjectId
   const taskId = entityId ?? params.entityId
 
@@ -675,7 +673,6 @@ export function TaskPage({ projectId, entityId }: TaskPageProps): JSX.Element {
         }}
         notify={notify}
       />
-      <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   )
 }

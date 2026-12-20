@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -77,7 +78,7 @@ export function EvidenceCreateDialog({
       setSource(null)
       onCreated(created)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pages.ideas.toast_evidence_fail'))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : t('pages.ideas.toast_evidence_fail') })
     } finally {
       setBusy(false)
     }

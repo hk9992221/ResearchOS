@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useQuery } from '@tanstack/react-query'
 
 import { Modal, Skeleton } from '../../design/components'
@@ -58,9 +59,9 @@ export function CompareSnapshotsDialog({
       {loading ? (
         <Skeleton rows={8} />
       ) : left.data === undefined || right.data === undefined ? (
-        <p className={styles.errorText} role="alert">
+        <Banner tone="danger">
           {t('pages.experiments.toast_history_failed')}
-        </p>
+        </Banner>
       ) : (
         <div className={styles.stack}>
           <div className={styles.compareGrid}>

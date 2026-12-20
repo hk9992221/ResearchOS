@@ -20,7 +20,7 @@ import {
   Tabs,
   type MenuItem
 } from '../../design/components'
-import { Toasts, type ToastMessage } from '../../app/Toasts'
+import { pushToast as notify } from '../../state/toasts'
 import { useT } from '../../i18n'
 import { routeHref } from '../../routes'
 import { queryKeys } from '../../lib/query'
@@ -65,7 +65,6 @@ function ProjectOverview({ pid }: { pid: string }): JSX.Element {
     Partial<Record<OverviewWidgetKind, string>>
   >({})
   const [quickNoteBusy, setQuickNoteBusy] = useState(false)
-  const [toasts, setToasts] = useState<readonly ToastMessage[]>([])
 
   const query = useQuery({
     queryKey: overviewKeys.snapshot(pid),
@@ -74,10 +73,6 @@ function ProjectOverview({ pid }: { pid: string }): JSX.Element {
   })
 
   const snapshot: OverviewSnapshot | undefined = query.data
-
-  const notify = (toast: Omit<ToastMessage, 'id'>): void => {
-    setToasts((list) => [...list, { id: `overview-${Date.now()}-${list.length}`, ...toast }])
-  }
 
   const invalidate = async (roots: readonly QueryKey[]): Promise<void> => {
     await Promise.all(
@@ -388,10 +383,6 @@ function ProjectOverview({ pid }: { pid: string }): JSX.Element {
         <ConnectionsView projectId={pid} target={target} onClear={() => setTarget(null)} />
       )}
 
-      <Toasts
-        toasts={toasts}
-        onDismiss={(id) => setToasts((list) => list.filter((toast) => toast.id !== id))}
-      />
     </Page>
   )
 }

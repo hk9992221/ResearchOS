@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
@@ -121,7 +122,7 @@ export function ExtractDialog({
       setInstruction('')
       onStarted(jobId)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pages.ideas.ai_failed'))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : t('pages.ideas.ai_failed') })
       setBusy(false)
     }
   }

@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -178,13 +179,13 @@ export default function SearchPage(): JSX.Element {
         <button onClick={() => changePreferences({action:'clear_history'})}>{t('search.clear_history')}</button>
         <button onClick={() => changePreferences({action:'clear_saved'})}>{t('search.clear_saved')}</button>
       </div>
-      {prefsError && <p role="alert">{prefsError}</p>}
+      {prefsError && <Banner tone="danger">{prefsError}</Banner>}
       {[...saved, ...history].map((entry) => <button key={entry.id} onClick={() => update({ query:entry.query, scope:entry.scope, projectId:entry.projectId, filters:entry.filters })}>{entry.query}</button>)}
     </details>
     {changed && <p role="status">{t('search.index_changed')} <button onClick={() => { setChanged(false); setOffset(0); void results.refetch() }}>{t('search.refresh')}</button></p>}
-    {invalid && <p role="alert">{t('search.invalid_target')} <button onClick={() => void results.refetch()}>{t('search.refresh')}</button></p>}
+    {invalid && <Banner tone="warning">{t('search.invalid_target')} <button onClick={() => void results.refetch()}>{t('search.refresh')}</button></Banner>}
     {results.data && <div className={styles.controls} role="status">{t('search.candidates', { count: results.data.total })}{results.data.partial && <span>{t('search.partial')}</span>}{results.data.degraded.map((code) => <span key={code}>{t(DEGRADE_KEYS[code])}</span>)}</div>}
-    {results.isError && <p role="alert">{results.error.message}</p>}
+    {results.isError && <Banner tone="danger">{results.error.message}</Banner>}
     {results.isFetching && <p role="status">{t('search.loading')}</p>}
     {results.data && !hits.length && <p>{t('shell.search.no_results')}</p>}
     <div className={styles.results} ref={list}>

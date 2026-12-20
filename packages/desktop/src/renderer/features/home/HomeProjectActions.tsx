@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ListFilter, Pin, PinOff, SquarePen } from 'lucide-react'
@@ -151,8 +152,8 @@ export function QuickCapture({ snapshot }: { snapshot: DashboardSnapshot }) {
         <SelectField label={t('shell.home.capture_type')} value={kind} disabled={busy}
           options={['task','note','idea'].map(value => ({value,label:t('shell.home.capture_' + value)}))} onChange={setKind}/>
         <TextInput label={t('shell.home.capture_title')} value={title} disabled={busy} onChange={setTitle}/>
-        {!available && <p role="alert">{t('shell.home.capture_unavailable')}</p>}
-        {error && <p role="alert">{error}</p>}
+        {!available && <Banner tone="warning">{t('shell.home.capture_unavailable')}</Banner>}
+        {error && <Banner tone="danger">{error}</Banner>}
       </form>
     </Modal>
   </>

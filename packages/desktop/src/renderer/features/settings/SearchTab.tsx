@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useEffect, useRef, useState } from 'react'
 import type { SearchStrategy } from '@researchos/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -31,8 +32,6 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
   const queryClient = useQueryClient()
   const [jobId, setJobId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [actionError, setActionError] = useState<unknown>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const cancelRegistration = useRef<(() => void) | null>(null)
 
   useEffect(
@@ -53,8 +52,6 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
 
   const start = async (rebuild: boolean): Promise<void> => {
     setBusy(true)
-    setActionError(null)
-    setNotice(null)
     try {
       const job = await ipc.invoke('search.index.reindex', {
         scope,
@@ -69,12 +66,13 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
       cancelRegistration.current = registerJobCanceller(job.jobId, () => {
         void ipc.invoke('search.index.cancel', { jobId: job.jobId })
       })
-      setNotice(t('pages.settings.search_toast_started'))
+      pushToast({ tone: 'success', title: t('pages.settings.search_toast_started') })
       await queryClient.invalidateQueries({
         queryKey: queryKeys.searchIndex.status(scope, projectId)
       })
     } catch (cause) {
-      setActionError(cause)
+      pushToast({ tone: 'error', title: t('pages.settings.search_status_fail'),
+        message: cause instanceof Error ? cause.message : String(cause) })
     } finally {
       setBusy(false)
     }
@@ -84,16 +82,16 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
     const target = jobId ?? activeJob?.jobId
     if (target === undefined) return
     setBusy(true)
-    setActionError(null)
     try {
       await ipc.invoke('search.index.cancel', { jobId: target })
-      setNotice(t('pages.settings.search_toast_canceled'))
+      pushToast({ tone: 'success', title: t('pages.settings.search_toast_canceled') })
       await queryClient.invalidateQueries({
         queryKey: queryKeys.searchIndex.status(scope, projectId)
       })
       setJobId(null)
     } catch (cause) {
-      setActionError(cause)
+      pushToast({ tone: 'error', title: t('pages.settings.search_status_fail'),
+        message: cause instanceof Error ? cause.message : String(cause) })
     } finally {
       setBusy(false)
     }
@@ -156,12 +154,6 @@ function IndexCard({ scope, projectId }: IndexCardProps): JSX.Element {
         <div>
           <ProgressBar value={progress} label={t('pages.settings.search_task_reindex')} />
         </div>
-      )}
-      {notice !== null && <Banner tone="success">{notice}</Banner>}
-      {actionError !== null && (
-        <Banner tone="danger" title={t('pages.settings.search_status_fail')}>
-          {actionError instanceof Error ? actionError.message : String(actionError)}
-        </Banner>
       )}
       <div className={styles.actions}>
         <Button variant="secondary" size="sm" disabled={busy} onClick={() => void start(false)}>

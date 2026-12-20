@@ -127,7 +127,6 @@ export function AnalysisTab({
     if (outcome.state === 'failed') {
       const parsed = readJobFailure(outcome.error)
       setFailure(parsed)
-      notify({ tone: 'error', title: t('pages.experiments.toast_ai_failed') })
       return
     }
     notify({ tone: 'info', title: t('pages.experiments.cancelled') })

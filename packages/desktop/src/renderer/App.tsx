@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { HashRouter, Route, Routes } from 'react-router-dom'
 
+import { ToastHost } from './app/Toasts'
 import { AppShell, type AppShellProps } from './app/AppShell'
 import { ThemeProvider, type ThemeMode } from './design/theme'
 import WorkspaceWizard from './features/wizard/WorkspaceWizard'
@@ -40,10 +41,12 @@ export default function App({
       <ThemeProvider initialMode={initialTheme}>
         <QueryClientProvider client={queryClient}>
           <HashRouter>
-            <Routes>
-              <Route path="/welcome" element={<WorkspaceWizard />} />
-              <Route path="*" element={<AppShell {...shell} />} />
-            </Routes>
+            <ToastHost>
+              <Routes>
+                <Route path="/welcome" element={<WorkspaceWizard />} />
+                <Route path="*" element={<AppShell {...shell} />} />
+              </Routes>
+            </ToastHost>
           </HashRouter>
         </QueryClientProvider>
       </ThemeProvider>

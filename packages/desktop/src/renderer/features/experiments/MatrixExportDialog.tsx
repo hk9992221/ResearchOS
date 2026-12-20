@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -252,11 +253,11 @@ export function MatrixExportDialog({
         {previewQuery.isPending ? (
           <Skeleton rows={6} />
         ) : previewQuery.isError ? (
-          <p className={styles.errorText} role="alert">
+          <Banner tone="danger">
             {previewQuery.error instanceof Error
               ? previewQuery.error.message
               : t('pages.experiments.matrix_failed')}
-          </p>
+          </Banner>
         ) : (
           <pre className={styles.previewBox} aria-label={t('pages.experiments.matrix_preview')}>
             {table?.table ?? ''}

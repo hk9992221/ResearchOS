@@ -4,13 +4,21 @@
   bottom: var(--page-padding);
   z-index: var(--z-toast);
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
+  max-height: calc(100dvh - 2 * var(--page-padding));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: var(--space-2);
+  margin: calc(-1 * var(--space-2));
   gap: var(--component-gap);
-  width: 336px;
+  width: 376px;
   max-width: calc(100% - var(--space-12));
 }
 
 .toast {
+  flex: none;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: flex-start;
   gap: var(--component-gap);
@@ -24,14 +32,17 @@
 }
 
 .success {
+  background: var(--status-success-subtle);
   border-left-color: var(--status-success);
 }
 
 .error {
+  background: var(--status-danger-subtle);
   border-left-color: var(--status-danger);
 }
 
 .warning {
+  background: var(--status-warning-subtle);
   border-left-color: var(--status-warning);
 }
 
@@ -69,6 +80,17 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+.detail {
+  max-height: 45vh;
+  overflow: auto;
+  font-size: var(--text-secondary-size);
+  color: var(--text-primary);
+}
+
+.detail > * + * {
+  margin-top: var(--space-2);
 }
 
 .title {

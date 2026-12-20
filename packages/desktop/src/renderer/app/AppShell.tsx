@@ -18,10 +18,9 @@ import { Sidebar, sidebarPluginEntries } from './Sidebar'
 import { EndSession } from '../features/resume/EndSession'
 import { PluginPromptDialog } from '../features/plugins/PluginPromptDialog'
 import { TaskStrip, type TaskProgress } from './TaskStrip'
-import { Toasts } from './Toasts'
 import { Toolbar } from './Toolbar'
 import { WorkspaceGate } from './WorkspaceGate'
-import { pushToast, useToastStore } from '../state/toasts'
+import { pushToast } from '../state/toasts'
 import styles from './AppShell.module.css'
 
 export interface AppShellProps {
@@ -59,8 +58,6 @@ export function AppShell({
   const currentProjectId = useShellStore((state) => state.currentProjectId)
   const setCurrentProjectId = useShellStore((state) => state.setCurrentProjectId)
   const mcpPending = useShellStore((state) => state.mcpPendingConfirmations)
-  const toasts = useToastStore((state) => state.toasts)
-  const dismissToast = useToastStore((state) => state.dismiss)
   const jobTasks = useTasksStore((state) => state.tasks)
   const cancelJob = useTasksStore((state) => state.cancel)
   const clearFailures = useTasksStore((state) => state.clearFailures)
@@ -342,7 +339,6 @@ export function AppShell({
       />
       <AiActivityPet />
       <PluginPromptDialog />
-      <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }

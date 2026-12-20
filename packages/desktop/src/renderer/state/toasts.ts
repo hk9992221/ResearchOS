@@ -1,7 +1,7 @@
 /**
  * Global toast queue.
  *
- * One host (`<Toasts>` in AppShell) renders this store. Feature modules never
+ * One host (`<Toasts>` in App) renders this store. Feature modules never
  * render their own toast stack: `pushToast` is the single entry point, and
  * `pushUndoToast` is the common reversible-action shape (restore, undo a
  * delete). The store keeps no timers — the host dismisses each toast after its
@@ -22,18 +22,16 @@ export interface ToastInput {
   readonly title: string
   /** A detail from the command; only when it adds a fact. */
   readonly message?: string
-  /** Milliseconds before auto-dismiss; 0 keeps it until closed. */
+  /** Only informational messages can override the default duration. */
   readonly durationMs?: number
   readonly action?: ToastAction
+  /** Live rich content is rendered by the originating page via a portal. */
+  readonly slot?: (node: HTMLDivElement | null) => void
 }
 
-export interface GlobalToast {
+export interface GlobalToast extends ToastInput {
   readonly id: string
   readonly tone: ToastTone
-  readonly title: string
-  readonly message?: string
-  readonly durationMs?: number
-  readonly action?: ToastAction
 }
 
 export interface UndoToastInput {
@@ -62,14 +60,7 @@ export const useToastStore = create<ToastStore>((set) => ({
   toasts: [],
   push: (input) => {
     const id = nextId()
-    const toast: GlobalToast = {
-      id,
-      tone: input.tone ?? 'info',
-      title: input.title,
-      ...(input.message === undefined ? {} : { message: input.message }),
-      ...(input.durationMs === undefined ? {} : { durationMs: input.durationMs }),
-      ...(input.action === undefined ? {} : { action: input.action })
-    }
+    const toast: GlobalToast = { ...input, id, tone: input.tone ?? 'info' }
     set((state) => ({ toasts: [...state.toasts, toast] }))
     return id
   },

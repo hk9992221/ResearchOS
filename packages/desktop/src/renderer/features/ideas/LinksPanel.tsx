@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -175,7 +176,7 @@ export function LinksPanel({ projectId, idea, archived }: LinksPanelProps): JSX.
         </Button>
       }
     >
-      {error !== null && <p className={styles.fieldError} role="alert">{error}</p>}
+      {error !== null && <Banner tone="danger">{error}</Banner>}
       {groups.map((group) => (
         <div key={group.key} className={styles.relationGroup}>
           <h3 className={styles.subTitle}>{t(group.key)}</h3>

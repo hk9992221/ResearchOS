@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -134,10 +135,10 @@ export function ReadinessPanel({ projectId, ideaId }: ReadinessPanelProps): JSX.
           ))}
         </ul>
       )}
-      {error && selected === null && <p role="alert">{error}</p>}
+      {error && selected === null && <Banner tone="danger">{error}</Banner>}
       <Modal open={selected !== null} title={t('pages.ideas.create_gap_task')} onClose={() => !busy && setSelected(null)} footer={<Button disabled={busy || !title.trim()} onClick={() => void create()}>{t('pages.ideas.add_confirm')}</Button>}>
         <input className={styles.textarea} value={title} onChange={(event) => setTitle(event.target.value)} aria-label={t('pages.ideas.create_gap_task')} />
-        {error && <p role="alert">{error}</p>}
+        {error && <Banner tone="danger">{error}</Banner>}
       </Modal>
     </section>
   )

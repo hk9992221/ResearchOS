@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -52,7 +53,7 @@ export function CreateExperimentDialog({
       })
       if (!result.canceled && result.paths[0] !== undefined) setDirRef(result.paths[0])
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pages.experiments.err_dir_guard'))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : t('pages.experiments.err_dir_guard') })
     }
   }
 
@@ -77,7 +78,7 @@ export function CreateExperimentDialog({
       onCreated(experiment)
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : t('pages.experiments.banner_create_failed')
-      setError(code)
+      pushToast({ tone: 'error', title: code })
     } finally {
       setBusy(false)
     }

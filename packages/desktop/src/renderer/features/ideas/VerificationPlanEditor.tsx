@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { IdeaDetail, VerificationPlan } from '@researchos/shared'
@@ -29,6 +30,6 @@ export function VerificationPlanEditor({projectId, idea, archived}: {projectId: 
       <textarea className={styles.textarea} value={plan[key]} rows={2} disabled={archived || busy} onChange={(event) => setPlan(prev => ({...prev,[key]: event.target.value}))}/>
     </label>)}
     <Button size="sm" disabled={archived || busy} onClick={() => void save()}>{t('pages.ideas.btn_save')}</Button>
-    {error && <p role="alert">{error}</p>}
+    {error && <Banner tone="danger">{error}</Banner>}
   </section>
 }

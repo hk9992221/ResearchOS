@@ -1,5 +1,6 @@
 import {
   Children,
+  useContext,
   useId,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import {
 } from 'react'
 import { Check, Copy, type LucideIcon } from 'lucide-react'
 
+import { BannerNotice, ToastHostContext } from './BannerNotice'
 import { IconButton } from './IconButton'
 import styles from './Page.module.css'
 
@@ -245,6 +247,12 @@ export function Banner({
   readonly children?: ReactNode
   readonly action?: ReactNode
 }): JSX.Element {
+  const hosted = useContext(ToastHostContext)
+  if (hosted && (tone === 'success' || tone === 'warning' || tone === 'danger')) {
+    return <BannerNotice tone={tone === 'danger' ? 'error' : tone} title={title} action={action}>
+      {children}
+    </BannerNotice>
+  }
   return (
     <div className={[styles.banner, styles[`banner-${tone}`]].join(' ')} role={tone === 'danger' ? 'alert' : 'status'}>
       <div className={styles.bannerText}>

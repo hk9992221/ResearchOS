@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { WritingRequest, WritingSource, WritingSourceKind } from '@researchos/shared/contracts/writing'
@@ -30,7 +31,6 @@ export function WritingDialog({ projectId, noteId, baseHash, markdown, initialSo
   const [other,setOther] = useState('')
   const [page,setPage] = useState('')
   const [error,setError] = useState('')
-  const [copied,setCopied] = useState(false)
   const papers = useQuery({ queryKey: ['writing',projectId,'papers'], queryFn: () => ipc.invoke('literature.papers.list',{projectId,limit:100}), enabled:kind==='paper' })
   const notes = useQuery({ queryKey: ['writing',projectId,'notes'], queryFn: () => notesApi.list(projectId,{limit:100}), enabled:kind==='note' })
   const evidence = useQuery({ queryKey: ['writing',projectId,'evidence'], queryFn: () => ipc.invoke('ideas.evidence.list',{projectId,confirmed:true,limit:100}), enabled:kind==='evidence' })
@@ -61,7 +61,7 @@ export function WritingDialog({ projectId, noteId, baseHash, markdown, initialSo
   }
   const request:WritingRequest={version:1,projectId,section,goal,language,output,sources, ...(noteId&&baseHash&&section&&output==='markdown'?{target:{noteId,baseHash,heading:section}}:{})}
   const ready=!!section.trim()&&!!goal.trim()&&!!language.trim()&&sources.length>0&&(!request.target||headings.filter((heading)=>heading===section).length===1)
-  const copy=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(request,null,2));setCopied(true);setError('')}catch(cause){setError(String(cause))}}
+  const copy=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(request,null,2));pushToast({tone:'success', title:t('writing.copied')});setError('')}catch(cause){setError(String(cause))}}
   return <Modal open title={t('writing.title')} onClose={onClose} width={760} footer={<><Button variant="ghost" onClick={onClose}>{t('writing.close')}</Button><Button disabled={!ready} onClick={()=>void copy()}>{t('writing.copy')}</Button></>}>
     <div style={{display:'grid',gap:12,maxHeight:'65vh',overflowY:'auto'}}>
       {noteId&&output==='markdown'?<label>{t('writing.section')}<select value={section} onChange={(event)=>setSection(event.target.value)}><option value="">{t('writing.select')}</option>{headings.map((heading,index)=><option key={index} value={heading}>{heading}</option>)}</select></label>:<TextInput label={t('writing.section')} value={section} onChange={setSection}/>}
@@ -86,7 +86,6 @@ export function WritingDialog({ projectId, noteId, baseHash, markdown, initialSo
       <ul>{sources.map((source,index)=><li key={source.kind+source.id}>{t('writing.kind.'+source.kind)} · {source.id} {source.excerpt && <span>{source.excerpt.slice(0,100)}</span>} <Button variant="ghost" size="sm" onClick={()=>setSources((old)=>old.filter((_,position)=>index!==position))}>{t('writing.remove')}</Button></li>)}</ul>
       <details open><summary>{t('writing.preview')}</summary><pre style={{whiteSpace:'pre-wrap',maxHeight:200,overflow:'auto'}}>{JSON.stringify(request,null,2)}</pre></details>
       <Banner tone="info">{t('writing.handoff')}</Banner>
-      {copied&&<Banner tone="success">{t('writing.copied')}</Banner>}
       {error&&<Banner tone="danger">{error}</Banner>}
     </div>
   </Modal>

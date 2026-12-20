@@ -20,7 +20,7 @@ import {
 } from '../../design/components'
 import { rememberWork, useWorkspaceRoot } from '../../lib/work-resume'
 import { useCurrentProject } from '../../app/useCurrentProject'
-import { Toasts } from '../../app/Toasts'
+import { pushToast as notify } from '../../state/toasts'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
@@ -30,7 +30,6 @@ import { RunDialog } from './RunDialog'
 import { RunStatusBadge } from './StatusBadge'
 import { SnapshotsTab } from './SnapshotsTab'
 import { formatTime, parseRosTarget, rosHrefFor, runHref } from './model'
-import { useFeatureToasts } from './useFeatureToasts'
 import styles from './experiments.module.css'
 
 export interface RunDetailPageProps {
@@ -48,7 +47,6 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
   const parentHint = searchParams.get('experiment')
   const tab = searchParams.get('view') === 'snapshots' ? 'snapshots' : 'results'
   const [dialog, setDialog] = useState<'edit' | 'reuse' | null>(null)
-  const { toasts, notify, dismiss } = useFeatureToasts()
 
   const runQuery = useQuery({
     queryKey: ['experiments', resolvedProjectId, 'run', entityId],
@@ -267,7 +265,6 @@ export default function RunDetailPage({ projectId, entityId }: RunDetailPageProp
         notify={notify}
       />
 
-      <Toasts toasts={toasts} onDismiss={dismiss} />
     </Page>
   )
 }

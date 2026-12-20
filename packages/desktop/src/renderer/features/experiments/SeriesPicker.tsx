@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Observation } from '@researchos/shared'
@@ -66,8 +67,8 @@ export function SeriesPicker({ projectId, runs, curves, change }: {
       {busy && <Button size="sm" variant="secondary" onClick={reset}>{t('analysis.cancel')}</Button>}
     </div>
     {!sameAxes && x && y && <p>{t('analysis.sameAxes')}</p>}
-    {(error || header.error || plan.error) && <p role="alert">{error || String(header.error ?? plan.error)}
-      <Button size="sm" onClick={() => {reset(); setFile('');void plan.refetch()}}>{t('analysis.refresh')}</Button></p>}
+    {(error || header.error || plan.error) && <Banner tone="danger">{error || String(header.error ?? plan.error)}
+      <Button size="sm" onClick={() => {reset(); setFile('');void plan.refetch()}}>{t('analysis.refresh')}</Button></Banner>}
     {plan.data && !files.length && <p>{t('analysis.noCsv')}</p>}
     {curves.map((c,i) => <div key={i} className={styles.filters}>
       <span>{c.label} · {c.file} · {c.x} / {c.y} · {t('analysis.gaps')} {c.gaps} · {c.sha256.slice(0,10)}</span>

@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
@@ -47,7 +48,6 @@ function StatisticsView({ storageKey, projectId, experimentId }: {storageKey: st
   const [view, setView] = useState(() => initial(storageKey, projectId, experimentId))
   const { request, mode, x, y } = view
   const [curves, setCurves] = useState<Curve[]>([])
-  const [notice,setNotice] = useState('')
   const [idea,setIdea] = useState('')
   const [reviewNote,setReviewNote] = useState(request.repeatNote ?? '')
   const plot = useRef<HTMLDivElement>(null)
@@ -71,7 +71,7 @@ function StatisticsView({ storageKey, projectId, experimentId }: {storageKey: st
       }
       if (!skip) setCurves(loaded)
     }
-    void reload().catch(() => { if (!skip) setNotice(t('analysis.changed')) })
+    void reload().catch(() => { if (!skip) pushToast({ tone: 'warning', title: t('analysis.changed') }) })
       .finally(() => { if (!skip) setReloading(false) })
     return () => {
       skip = true
@@ -80,7 +80,6 @@ function StatisticsView({ storageKey, projectId, experimentId }: {storageKey: st
   }, [reloading, view.frozen, projectId, t])
   const update = (patch: Partial<StatisticsRequest>) => {
     setView(old => ({ ...old, request: { ...old.request, ...patch } }))
-    setNotice('')
   }
   const experiments = useQuery({queryKey:['experiments',projectId,'stats-options'],queryFn:()=>experimentsApi.list(projectId,{ limit: 500 })})
   const resources = useQuery({queryKey:['ideas',projectId,'list',{stats:true}],queryFn:()=>ipc.invoke('ideas.list',{projectId,limit:100})})
@@ -90,7 +89,7 @@ function StatisticsView({ storageKey, projectId, experimentId }: {storageKey: st
   })
   const reset = () => {
     writeStorage(storageKey,'')
-    setView(initial(storageKey, projectId, experimentId)); setReloading(false); setReviewNote(''); setCurves([]);setNotice('')
+    setView(initial(storageKey, projectId, experimentId)); setReloading(false); setReviewNote(''); setCurves([])
   }
   if (query.isError) return <div role="alert">{String(query.error)} <Button onClick={reset}>{t('analysis.reset')}</Button></div>
   if (!query.data) return <Skeleton rows={4}/>
@@ -112,13 +111,15 @@ function StatisticsView({ storageKey, projectId, experimentId }: {storageKey: st
     const frozen = curves.map(({ label, file, runId, sha256, x, y }) => ({ label, file, runId, sha256, x, y }))
     const saved = { ...view, frozen, baseline: baseline?.id ?? '', request: { ...request, measure, versions, runVersions:Object.fromEntries(runs.map(r => [r.id,r.version])), selected: [...selected] } }
     writeStorage(storageKey, JSON.stringify(saved))
-    setView(saved); setNotice(readStorage(storageKey) === JSON.stringify(saved) ? t('analysis.saved') : t('analysis.failed'))
+    setView(saved)
+    const ok = readStorage(storageKey) === JSON.stringify(saved)
+    pushToast({ tone: ok ? 'success' : 'error', title: t(ok ? 'analysis.saved' : 'analysis.failed') })
   }
   const exportText = async (ext: string, content: string) => {
     try {
       const result = await ipc.invoke('app.saveTextFile',{defaultPath:'analysis.'+ext,filters:[{name:ext,extensions:[ext]}],content})
-      setNotice(result.canceled ? '' : t('analysis.exported'))
-    } catch (err) {setNotice(String(err))}
+      if (!result.canceled) pushToast({ tone: 'success', title: t('analysis.exported') })
+    } catch (err) { pushToast({ tone: 'error', title: String(err) }) }
   }
   const contribution = (run: Observation, index: number) => {
     const m = run.metrics[index]?.metric
@@ -208,7 +209,6 @@ function StatisticsView({ storageKey, projectId, experimentId }: {storageKey: st
         </>}
       </div>}
       <div ref={plot} className={sheet.plot}><AnalysisCharts groups={groups} mode={mode} label={label(measure)} xKey={currentX} yKey={currentY} curves={visible} focus={focus}/></div>
-      {notice && <p role="status">{notice}</p>}
       <div className={sheet.line}>
         <Button size="sm" variant="secondary" onClick={()=>{const svg=plot.current?.querySelector('svg');if(svg)void exportText('svg',new XMLSerializer().serializeToString(svg))}}>SVG</Button>
         <Button size="sm" variant="secondary" onClick={()=>window.print()}>PDF</Button>

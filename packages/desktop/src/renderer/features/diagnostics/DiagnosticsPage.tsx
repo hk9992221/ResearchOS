@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
@@ -31,7 +32,6 @@ import styles from './DiagnosticsPage.module.css'
 export default function DiagnosticsPage(): JSX.Element {
   const t = useT()
   const [requested, setRequested] = useState(false)
-  const [copied, setCopied] = useState<string | null>(null)
   const [copyError, setCopyError] = useState<string | null>(null)
 
   const diagnosticsQuery = useQuery({
@@ -124,7 +124,7 @@ export default function DiagnosticsPage(): JSX.Element {
       }
       if (entries.length === 0) lines.push(t('pages.diagnostics.clip_warnings_none'))
       await navigator.clipboard.writeText(lines.join('\n'))
-      setCopied(t('pages.diagnostics.toast_copied_message'))
+      pushToast({ tone: 'success', title: t('pages.diagnostics.toast_copied_message') })
     } catch (cause) {
       setCopyError(`${t('pages.diagnostics.copy_failed')}: ${String(cause)}`)
     }
@@ -176,7 +176,6 @@ export default function DiagnosticsPage(): JSX.Element {
           }}
         />
       )}
-      {copied !== null && <Banner tone="success">{copied}</Banner>}
       {copyError !== null && <Banner tone="danger">{copyError}</Banner>}
 
       {requested && !pending && (

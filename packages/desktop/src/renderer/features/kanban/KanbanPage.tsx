@@ -22,7 +22,6 @@ import {
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { useT } from '../../i18n'
 import { iconFor } from '../../app/icons'
-import { Toasts } from '../../app/Toasts'
 import { routeHref } from '../../routes'
 import { useShellStore } from '../../state/shell'
 import { kanbanApi } from './api'
@@ -54,7 +53,7 @@ export default function KanbanPage({ projectId }: KanbanPageProps): JSX.Element 
   const { projectId: currentProjectId, archived, isLoading: projectLoading, error: projectError } =
     useCurrentProject()
   const resolvedProject = projectId ?? currentProjectId
-  const { toasts, notify, dismiss, undoable } = useFeatureToasts()
+  const { notify, undoable } = useFeatureToasts()
 
   const [view, setView] = useState<KanbanView>('board')
   const [archive, setArchive] = useState(false)
@@ -422,7 +421,6 @@ export default function KanbanPage({ projectId }: KanbanPageProps): JSX.Element 
         </form>
       </Modal>
 
-      <Toasts toasts={toasts} onDismiss={dismiss} />
     </Page>
   )
 }

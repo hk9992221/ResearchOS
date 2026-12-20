@@ -17,7 +17,7 @@ import {
   Tabs
 } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
-import { Toasts } from '../../app/Toasts'
+import { pushToast as notify } from '../../state/toasts'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
@@ -32,7 +32,6 @@ import { ScanTab } from './ScanTab'
 import { SnapshotsTab } from './SnapshotsTab'
 import { DirBadge } from './StatusBadge'
 import { formatTime, parseRosTarget, rosHrefFor } from './model'
-import { useFeatureToasts } from './useFeatureToasts'
 import styles from './experiments.module.css'
 
 type DetailTab = 'overview' | 'scan' | 'outline' | 'results' | 'runs' | 'snapshots' | 'matrix' | 'statistics'
@@ -75,7 +74,6 @@ export default function ExperimentDetailPage({
   const setTab = (view: DetailTab): void => setSearchParams({ view })
   const [relinkOpen, setRelinkOpen] = useState(false)
   const [scanSelection, setScanSelection] = useState<string | null>(null)
-  const { toasts, notify, dismiss } = useFeatureToasts()
 
   const detailQuery = useQuery({
     queryKey: queryKeys.experiments.detail(resolvedProjectId ?? 'none', entityId ?? 'none'),
@@ -321,7 +319,6 @@ export default function ExperimentDetailPage({
         }}
       />
 
-      <Toasts toasts={toasts} onDismiss={dismiss} />
     </Page>
   )
 }

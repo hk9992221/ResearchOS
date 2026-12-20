@@ -25,7 +25,7 @@ import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
 import { useShellStore } from '../../state/shell'
-import { Toasts, type ToastMessage } from '../../app/Toasts'
+import { pushToast as notify } from '../../state/toasts'
 import { projectsApi } from './api'
 import {
   CreateProjectDialog,
@@ -60,7 +60,6 @@ export default function ProjectsPage(): JSX.Element {
   const [editId, setEditId] = useState<string | null>(null)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [toasts, setToasts] = useState<readonly ToastMessage[]>([])
 
   // Search is typed against the server list, with a short debounce so a
   // keystroke does not become one IPC call.
@@ -92,10 +91,6 @@ export default function ProjectsPage(): JSX.Element {
     next.delete('delete')
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams])
-
-  const notify = (toast: Omit<ToastMessage, 'id'>): void => {
-    setToasts((list) => [...list, { id: `projects-${Date.now()}-${list.length}`, ...toast }])
-  }
 
   const invalidateProjects = async (projectId?: string): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
@@ -377,10 +372,6 @@ export default function ProjectsPage(): JSX.Element {
         }}
       />
 
-      <Toasts
-        toasts={toasts}
-        onDismiss={(id) => setToasts((list) => list.filter((toast) => toast.id !== id))}
-      />
     </Page>
   )
 }

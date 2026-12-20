@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy } from 'lucide-react'
@@ -195,7 +196,6 @@ export function McpTab(): JSX.Element {
   const [cliScript, setCliScript] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<unknown>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [clientDialog, setClientDialog] = useState(false)
   const [clientName, setClientName] = useState('')
   const [clientError, setClientError] = useState<string | null>(null)
@@ -243,11 +243,10 @@ export function McpTab(): JSX.Element {
   const act = async (run: () => Promise<unknown>, done: string): Promise<void> => {
     setBusy(true)
     setActionError(null)
-    setNotice(null)
     try {
       await run()
       await refresh()
-      setNotice(done)
+      pushToast({ tone: 'success', title: done })
     } catch (cause) {
       setActionError(cause)
     } finally {
@@ -261,7 +260,6 @@ export function McpTab(): JSX.Element {
     const note = approveNote.trim()
     setBusy(true)
     setActionError(null)
-    setNotice(null)
     try {
       await ipc.invoke('mcp.confirmations.approve', {
         id: target.id,
@@ -270,7 +268,7 @@ export function McpTab(): JSX.Element {
       setConfirming(null)
       setApproveNote('')
       await refresh()
-      setNotice(t('pages.settings.mcp.action_done'))
+      pushToast({ tone: 'success', title: t('pages.settings.mcp.action_done') })
     } catch (cause) {
       setActionError(cause)
     } finally {
@@ -303,7 +301,7 @@ export function McpTab(): JSX.Element {
     if (tokenOnce === null) return
     try {
       await navigator.clipboard.writeText(tokenOnce.token)
-      setNotice(t('pages.settings.mcp.toast_copied_title'))
+      pushToast({ tone: 'success', title: t('pages.settings.mcp.toast_copied_title') })
     } catch (cause) {
       setActionError(cause)
     }
@@ -377,7 +375,6 @@ export function McpTab(): JSX.Element {
 
   return (
     <>
-      {notice !== null && <Banner tone="success">{notice}</Banner>}
       {actionError !== null && (
         <Banner tone="danger" title={t('pages.settings.mcp.action_failed')}>
           {errorText(actionError)}

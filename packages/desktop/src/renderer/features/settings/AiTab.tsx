@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -61,7 +62,9 @@ export function AiTab(): JSX.Element {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<unknown>(null)
   const [deleting, setDeleting] = useState<ProviderView | null>(null)
-  const [lastAction, setLastAction] = useState<LastAction | null>(null)
+  const notify = ({ tone, text }: LastAction) => pushToast({
+    tone: tone === 'danger' ? 'error' : tone, title: text
+  })
   const [selectedProviderId, setSelectedProviderId] = useState<string>('')
 
   const providers = providersQuery.data ?? []
@@ -106,7 +109,7 @@ export function AiTab(): JSX.Element {
       await queryClient.invalidateQueries({ queryKey: queryKeys.ai.all })
       setFormOpen(false)
       setEditing(null)
-      setLastAction({ tone: 'success', text: t('pages.settings.ai.action_done') })
+      notify({ tone: 'success', text: t('pages.settings.ai.action_done') })
     } catch (cause) {
       setFormError(cause)
     } finally {
@@ -115,10 +118,9 @@ export function AiTab(): JSX.Element {
   }
 
   const testProvider = async (provider: ProviderView): Promise<void> => {
-    setLastAction(null)
     try {
       const result = await ipc.invoke('ai.providers.test', { providerId: provider.id })
-      setLastAction(
+      notify(
         result.ok
           ? {
               tone: 'success',
@@ -131,16 +133,15 @@ export function AiTab(): JSX.Element {
       )
       await queryClient.invalidateQueries({ queryKey: queryKeys.ai.providers })
     } catch (cause) {
-      setLastAction({ tone: 'danger', text: `${t('pages.settings.ai.test_failed')} ${errorText(cause)}` })
+      notify({ tone: 'danger', text: `${t('pages.settings.ai.test_failed')} ${errorText(cause)}` })
     }
   }
 
   const refreshModels = async (provider: ProviderView): Promise<void> => {
-    setLastAction(null)
     try {
       const result = await ipc.invoke('ai.models.refresh', { providerId: provider.id })
       await queryClient.invalidateQueries({ queryKey: queryKeys.ai.all })
-      setLastAction(
+      notify(
         result.total === 0
           ? {
               tone: 'warning',
@@ -156,7 +157,7 @@ export function AiTab(): JSX.Element {
             }
       )
     } catch (cause) {
-      setLastAction({ tone: 'danger', text: errorText(cause) })
+      notify({ tone: 'danger', text: errorText(cause) })
     }
   }
 
@@ -166,10 +167,10 @@ export function AiTab(): JSX.Element {
       await ipc.invoke('ai.providers.delete', { providerId: deleting.id })
       await queryClient.invalidateQueries({ queryKey: queryKeys.ai.all })
       setDeleting(null)
-      setLastAction({ tone: 'success', text: t('pages.settings.ai.action_done') })
+      notify({ tone: 'success', text: t('pages.settings.ai.action_done') })
     } catch (cause) {
       setDeleting(null)
-      setLastAction({ tone: 'danger', text: errorText(cause) })
+      notify({ tone: 'danger', text: errorText(cause) })
     }
   }
 
@@ -189,7 +190,6 @@ export function AiTab(): JSX.Element {
 
   return (
     <>
-      {lastAction !== null && <Banner tone={lastAction.tone}>{lastAction.text}</Banner>}
       <Card
         title={t('pages.settings.ai.card_providers')}
         actions={
@@ -273,7 +273,7 @@ export function AiTab(): JSX.Element {
                 view={view}
                 providers={providerOptions}
                 onSaved={() => void refreshRoles()}
-                onError={cause => setLastAction({ tone: 'danger', text: errorText(cause) })}
+                onError={cause => notify({ tone: 'danger', text: errorText(cause) })}
               />
             ))}
           </Card>

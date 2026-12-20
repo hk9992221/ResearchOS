@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -64,7 +65,6 @@ export default function TrashPage(): JSX.Element {
   const [busyAction, setBusyAction] = useState<'restore' | 'purge' | 'empty' | 'confirm' | null>(null)
   const busy = busyAction !== null
   const [error, setError] = useState<unknown>(null)
-  const [notice, setNotice] = useState<string | null>(null)
 
   const listQuery = useQuery({
     queryKey: queryKeys.trash.list(projectId ?? 'none'),
@@ -142,7 +142,6 @@ export default function TrashPage(): JSX.Element {
   const restore = async (): Promise<void> => {
     setBusyAction('restore')
     setError(null)
-    setNotice(null)
     try {
       const result = await trashApi.restore(
         projectId,
@@ -150,7 +149,7 @@ export default function TrashPage(): JSX.Element {
       )
       await refresh()
       setSelected(new Set())
-      setNotice(t('pages.trash.toast_restored_message', { count: result.restored }))
+      pushToast({ tone: 'success', title: t('pages.trash.toast_restored_message', { count: result.restored }) })
     } catch (cause) {
       setError(cause)
     } finally {
@@ -194,10 +193,10 @@ export default function TrashPage(): JSX.Element {
     try {
       if (pending.kind === 'purge') {
         const result = await trashApi.confirmPurge(pending.plan.token)
-        setNotice(t('pages.trash.toast_purged_message', { count: result.purged }))
+        pushToast({ tone: 'success', title: t('pages.trash.toast_purged_message', { count: result.purged }) })
       } else {
         const result = await trashApi.confirmEmpty(pending.plan.token)
-        setNotice(t('pages.trash.toast_emptied_message', { count: result.emptied }))
+        pushToast({ tone: 'success', title: t('pages.trash.toast_emptied_message', { count: result.emptied }) })
       }
       setPending(null)
       setSelected(new Set())
@@ -222,7 +221,6 @@ export default function TrashPage(): JSX.Element {
           {t('shell.overview.readonly_message')}
         </Banner>
       )}
-      {notice !== null && <Banner tone="success">{notice}</Banner>}
       {error !== null && (
         <Banner tone="danger" title={t('pages.trash.error_restore')}>
           {error instanceof Error ? error.message : String(error)}

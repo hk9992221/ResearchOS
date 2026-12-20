@@ -1,3 +1,4 @@
+import { pushToast } from '../../state/toasts'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { BackupPoint, BackupRemote } from '@researchos/shared'
@@ -21,7 +22,6 @@ export function BackupPanel({ onRestore }: { onRestore?: (root: string) => void 
   const [repeated, setRepeated] = useState('')
   const [generated, setGenerated] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [days, setDays] = useState(0)
   const [items, setItems] = useState<BackupPoint[]>([])
@@ -34,10 +34,9 @@ export function BackupPanel({ onRestore }: { onRestore?: (root: string) => void 
   })
   const running = busy || !!status.data?.running
   const valid = /^[a-f0-9]{64}$/i.test(recovery) && !!remote.bucket && !!remote.prefix && !!remote.region && !!remote.profile
-  const reset = () => { setItems([]); setNotice(''); setError(''); setRestore(undefined) }
+  const reset = () => { setItems([]); setError(''); setRestore(undefined) }
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
-    setNotice('')
     setError('')
     try { await action() }
     catch (cause) {
@@ -98,20 +97,19 @@ export function BackupPanel({ onRestore }: { onRestore?: (root: string) => void 
           {!onRestore && <Button disabled={!valid || running || repeated !== recovery} onClick={() => void run(async () => {
             const point = await ipc.invoke('backup.save', { ...request, ...(days ? { days } : {}) })
             setItems([point, ...items])
-            setNotice(t('backup.saved') + ' · ' + formatBytes(point.bytes, t))
+            pushToast({ tone: 'success', title: t('backup.saved') + ' · ' + formatBytes(point.bytes, t) })
             setRepeated(''); setGenerated(false)
           })}>{t('backup.save')}</Button>}
           <Button variant="secondary" disabled={!valid || running} onClick={() => void run(async () => {
             setItems([]); setRestore(undefined)
             const result = await ipc.invoke('backup.list', request)
             setItems(result)
-            if (!result.length) setNotice(t('backup.empty'))
+            if (!result.length) pushToast({ tone: 'info', title: t('backup.empty') })
           })}>{t('backup.list')}</Button>
           {running && <Button variant="secondary" onClick={() => void ipc.invoke('backup.cancel', undefined)}>{t('backup.cancel')}</Button>}
         </div>
         {running && <progress max={status.data?.total || 1} value={status.data?.total ? status.data.done : undefined}/>}
         {error && <Banner tone="danger">{error}</Banner>}
-        {notice && <Banner tone="info">{notice}</Banner>}
         {items.length > 0 && <p>{t('backup.target')}</p>}
         {items.map((item, i) => <div className={styles.entry} key={item.id}>
           <span>{new Date(item.created).toLocaleString()} · {formatBytes(item.bytes, t)} · v{item.appVersion} · {item.workspace.slice(0,8)}</span>
@@ -125,7 +123,7 @@ export function BackupPanel({ onRestore }: { onRestore?: (root: string) => void 
             <span>{restore.target}</span>
             <Button disabled={running} onClick={() => void run(async () => {
               const result = await ipc.invoke('backup.restore', { ...request, ...restore })
-              setNotice(t('backup.restored') + ' · ' + result.root)
+              pushToast({ tone: 'success', title: t('backup.restored') + ' · ' + result.root })
               setRestore(undefined)
               onRestore?.(result.root)
             })}>{t('backup.restore')}</Button>

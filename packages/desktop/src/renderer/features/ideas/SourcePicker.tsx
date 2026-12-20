@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
@@ -131,8 +132,8 @@ function ProjectSourcePicker({projectId, value, onChange, types = SOURCE_TYPES, 
         options={types.map((item) => ({ value: item, label: t(SOURCE_KEY[item]) }))}
         onChange={(next) => pickType(next as EvidenceSourceType)}
       />
-      {(resources.isError || runs.isError || selectedRun.isError) && <p role="alert">{t('pages.ideas.source_load_error')}</p>}
-      {selectedMissing && <p role="alert">{t('pages.ideas.source_deleted')}</p>}
+      {(resources.isError || runs.isError || selectedRun.isError) && <Banner tone="danger">{t('pages.ideas.source_load_error')}</Banner>}
+      {selectedMissing && <Banner tone="warning">{t('pages.ideas.source_deleted')}</Banner>}
       {type === 'run' ? (
         <>
           <SelectField

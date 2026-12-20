@@ -687,7 +687,7 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
       clearSelection()
       pushToast({ tone: 'success', title: t('pages.pdf.evidence_created') })
     } catch (cause) {
-      setEvidenceError(cause instanceof Error ? cause.message : String(cause))
+      pushToast({ tone: 'error', title: cause instanceof Error ? cause.message : String(cause) })
     } finally {
       setBusyAction(null)
     }

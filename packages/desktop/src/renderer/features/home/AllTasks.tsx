@@ -1,3 +1,4 @@
+import { Banner } from '../../design/components'
 import { useEffect, useRef } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -94,12 +95,12 @@ export function AllTasks({ snapshot }: { snapshot: DashboardSnapshot }): JSX.Ele
         )}
         {listing.isPending && <Skeleton rows={3} />}
         {listing.isError && (
-          <div role="alert">
+          <Banner tone="danger">
             {t('shell.home.tasks_partial')}
             <Button variant="ghost" size="sm" onClick={() => void listing.refetch()}>{t('shell.overview.error_retry')}</Button>
-          </div>
+          </Banner>
         )}
-        {!!page?.unavailableProjects.length && <p role="alert">{t('shell.home.tasks_partial')} · {page.unavailableProjects.map(p => p.name).join('、')}</p>}
+        {!!page?.unavailableProjects.length && <Banner tone="warning">{t('shell.home.tasks_partial')} · {page.unavailableProjects.map(p => p.name).join('、')}</Banner>}
         {page?.total === 0 && !listing.isError && <p className={styles.muted}>{t('home.noTasks')}</p>}
         <ul className={styles.feed} ref={listRef}>
           {listing.data?.pages.flatMap(result => result.items).map(task => {
