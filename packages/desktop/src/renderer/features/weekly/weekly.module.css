@@ -12,6 +12,15 @@
   min-width: 0;
 }
 
+/* Trailing toolbar actions share the controls' line, not the labels'. */
+.filterActions {
+  display: flex;
+  align-items: center;
+  gap: var(--component-gap);
+  min-height: 32px;
+  align-self: flex-end;
+}
+
 .periodCell {
   display: flex;
   flex-direction: column;
@@ -242,6 +251,90 @@
   display: flex;
   flex-direction: column;
   gap: var(--section-gap);
+}
+
+.summaryFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr);
+  gap: var(--component-gap);
+}
+
+.summaryFields input,
+.summaryFields select {
+  width: 100%;
+}
+
+.projectGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.groupLabel {
+  font-size: var(--text-secondary-size);
+  color: var(--text-secondary);
+}
+
+.projectList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 200px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.projectRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.projectRow input {
+  flex: none;
+  accent-color: var(--accent-default);
+}
+
+.summaryProject {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.summaryProjectTitle {
+  font-size: var(--text-body-size);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.summaryReport {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.summaryBody {
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-secondary-size);
+  line-height: var(--line-height-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .previewBox {

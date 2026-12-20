@@ -151,30 +151,30 @@ export default function WeeklyReviewPage({ projectId: routeProjectId }: RouteFea
           label={t('pages.weekly_review.field_search')}
           value={search}
           onChange={(value) => applyFilter(() => setSearch(value))}
-          hint={t('pages.weekly_review.field_search_hint')}
+          placeholder={t('pages.weekly_review.field_search_hint')}
         />
         <TextInput
           label={t('pages.weekly_review.field_from')}
           type="date"
           value={from}
           onChange={(value) => applyFilter(() => setFrom(value))}
-          hint={t('pages.weekly_review.field_from_hint')}
         />
         <TextInput
           label={t('pages.weekly_review.field_to')}
           type="date"
           value={to}
           onChange={(value) => applyFilter(() => setTo(value))}
-          hint={t('pages.weekly_review.field_to_hint')}
         />
-        <SwitchField
-          label={t('pages.weekly_review.field_deleted')}
-          checked={showDeleted}
-          onChange={(checked) => applyFilter(() => setShowDeleted(checked))}
-        />
-        <Button variant="ghost" icon={RefreshCw} onClick={() => void reload()}>
-          {t('pages.weekly_review.btn_reload')}
-        </Button>
+        <div className={styles.filterActions}>
+          <SwitchField
+            label={t('pages.weekly_review.field_deleted')}
+            checked={showDeleted}
+            onChange={(checked) => applyFilter(() => setShowDeleted(checked))}
+          />
+          <Button variant="ghost" icon={RefreshCw} onClick={() => void reload()}>
+            {t('pages.weekly_review.btn_reload')}
+          </Button>
+        </div>
       </Toolbar>
 
       {reportsQuery.isPending && <Skeleton rows={6} />}
