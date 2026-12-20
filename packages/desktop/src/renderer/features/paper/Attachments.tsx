@@ -8,6 +8,7 @@ import { useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
+import { BatchReading } from './BatchReading'
 import styles from './attachments.module.css'
 
 
@@ -71,6 +72,9 @@ export function Attachments({ projectId, paperId, archived }: PaperScope & { arc
       {!archived && <Button icon={iconFor('plus')} size="sm" disabled={busy} onClick={() => void add()}>
         {t('pages.paper.attachment_add')}
       </Button>}
+      {!archived && multiplePdfs && <BatchReading key={paperId} projectId={projectId} disabled={busy}
+        targets={files.filter(file => file.kind === 'pdf' && file.current && !file.removed)
+          .map(file => ({paperId, revisionId:file.revisionId, title:file.name}))} />}
       {files.some(item => item.removed || !item.current) &&
         <Button size="sm" variant="ghost" aria-pressed={history} onClick={() => setHistory(!history)}>
           {t(history ? 'pages.paper.files_current' : 'pages.paper.files_history')}

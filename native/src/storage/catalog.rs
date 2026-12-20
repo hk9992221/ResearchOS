@@ -309,8 +309,17 @@ pub const PROJECT: &[Migration] = &[
             "../../../packages/core/src/db/migrations/project/0513_paper_source_key.sql"
         ),
     },
+    Migration {
+        version: 514,
+        name: "paper_comments",
+        checksum: "c7bfe68568fa3cb22f860f4aace7fd7ef6b40ab78671814a5cc4d18da59c3293",
+        band: "rewrite",
+        sql: include_str!(
+            "../../../packages/core/src/db/migrations/project/0514_paper_comments.sql"
+        ),
+    },
 ];
 
 /// Version this build migrates each database kind to.
 pub const TARGET_GLOBAL: i64 = 511;
-pub const TARGET_PROJECT: i64 = 513;
+pub const TARGET_PROJECT: i64 = 514;

@@ -39,6 +39,7 @@ export interface ProjectPapersTableProps {
   readonly papers: readonly ProjectPaper[]
   readonly selected: ReadonlyMap<string, ProjectPaper>
   readonly onToggle: (paper: ProjectPaper) => void
+  readonly selectionDisabled?: boolean
   readonly onTogglePage: (selected: boolean) => void
   readonly onOpenPaper: (paper: ProjectPaper) => void
   readonly onOpenPdf: (paper: ProjectPaper) => void
@@ -53,11 +54,13 @@ export interface ProjectPapersTableProps {
 function PageCheckbox({
   checked,
   indeterminate,
+  disabled,
   label,
   onChange
 }: {
   readonly checked: boolean
   readonly indeterminate: boolean
+  readonly disabled: boolean
   readonly label: string
   readonly onChange: (checked: boolean) => void
 }): JSX.Element {
@@ -68,6 +71,7 @@ function PageCheckbox({
   return (
     <input
       ref={ref}
+      disabled={disabled}
       type="checkbox"
       className={styles.checkbox}
       aria-label={label}
@@ -83,6 +87,7 @@ export function ProjectPapersTable({
   selected,
   onToggle,
   onTogglePage,
+  selectionDisabled = false,
   onOpenPaper,
   onOpenPdf,
   onEdit,
@@ -108,6 +113,7 @@ export function ProjectPapersTable({
           <tr>
             <th className={styles.checkCell}>
               <PageCheckbox
+                disabled={selectionDisabled}
                 checked={allSelected}
                 indeterminate={someSelected}
                 label={t('pages.literature.select_all_page')}
@@ -147,6 +153,7 @@ export function ProjectPapersTable({
                     type="checkbox"
                     className={styles.checkbox}
                     aria-label={display.title === '' ? paper.id : display.title}
+                    disabled={selectionDisabled}
                     checked={checked}
                     onChange={() => onToggle(paper)}
                   />
@@ -156,6 +163,7 @@ export function ProjectPapersTable({
                     <button
                       type="button"
                       className={styles.titleButton}
+                      title={title}
                       onClick={() => onOpenPaper(paper)}
                     >
                       {title}

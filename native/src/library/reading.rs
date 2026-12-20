@@ -18,6 +18,30 @@ fn key(s: &str) -> bool {
 fn bounded(v: &Value, n: usize) -> bool {
     v.as_str().is_some_and(|s| s.encode_utf16().count() <= n)
 }
+pub(super) fn comment(args: &Args) -> Result<Option<&str>> {
+    args.get("comment")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| s.encode_utf16().count() <= 4000 && !s.contains('\0'))
+                .ok_or_else(|| bad("便签内容无效或超过 4000 个字符"))
+        })
+        .transpose()
+}
+
+fn mark_color(args: &Args) -> Result<Option<&str>> {
+    args.get("color")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| {
+                    s.len() == 9
+                        && s.starts_with('#')
+                        && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                })
+                .ok_or_else(|| bad("高亮颜色无效"))
+        })
+        .transpose()
+}
+
 fn image(v: &Value) -> bool {
     let Some(s) = v.as_str() else { return false };
     let Some((mime, data)) = s.split_once(',') else {
@@ -243,7 +267,7 @@ impl Literature<'_> {
                     linked(c, p, paper)?;
                     rows(
                         c,
-                        "SELECT id,locator,quote,created_at FROM paper_anchors
+                        "SELECT id,locator,quote,created_at,comment,color,hidden FROM paper_anchors
                          WHERE paper_id=? ORDER BY created_at DESC",
                         [paper],
                         |r| {
@@ -252,15 +276,61 @@ impl Literature<'_> {
                                 "id":r.get::<_,String>(0)?,
                                 "locator":serde_json::from_str::<Value>(&raw).unwrap_or_default(),
                                 "quote":r.get::<_,String>(2)?,
-                                "createdAt":r.get::<_,String>(3)?
+                                "createdAt":r.get::<_,String>(3)?,
+                                "comment":r.get::<_,String>(4)?,
+                                "color":r.get::<_,Option<String>>(5)?,
+                                "hidden":r.get::<_,bool>(6)?
                             }))
                         },
                     )
                     .map(Value::Array)
                 })
             }
+            "literature.reading.decorate" => {
+                reject_unknown(
+                    m,
+                    &["projectId", "paperId", "id", "color", "comment", "hidden"],
+                    ch,
+                )?;
+                self.require_active(p)?;
+                let id = required_id(m, "id")?;
+                let color = mark_color(m)?;
+                let note = comment(m)?;
+                let hidden = m
+                    .get("hidden")
+                    .map(|v| v.as_bool().ok_or_else(malformed))
+                    .transpose()?;
+                self.write(p, |c| {
+                    linked(c, p, paper)?;
+                    let changed = c
+                        .execute(
+                            "UPDATE paper_anchors SET color=coalesce(?1,color),
+                         comment=CASE WHEN ?2 THEN '' ELSE coalesce(?3,comment) END,
+                         hidden=coalesce(?2,hidden) WHERE id=?4 AND paper_id=?5",
+                            params![color, hidden, note, id, paper],
+                        )
+                        .map_err(db)?;
+                    if changed == 0 {
+                        return Err(absent("批注不存在"));
+                    }
+                    Ok(json!({"updated":true}))
+                })
+            }
             "literature.reading.mark" => {
-                reject_unknown(m, &["projectId", "paperId", "locator", "quote"], ch)?;
+                reject_unknown(
+                    m,
+                    &[
+                        "projectId",
+                        "paperId",
+                        "locator",
+                        "quote",
+                        "color",
+                        "comment",
+                    ],
+                    ch,
+                )?;
+                let color = mark_color(m)?;
+                let note = comment(m)?;
                 self.require_active(p)?;
                 let loc = arg(m, "locator")?;
                 let fields = obj(loc, "locator")?;
@@ -276,13 +346,17 @@ impl Literature<'_> {
                         "SELECT id,created_at FROM paper_anchors WHERE paper_id=? AND locator=? AND quote=?",
                         params![paper,data,quote], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))
                     ).optional().map_err(db)?;
-                    let (id,time)=if let Some(pair)=existing {pair} else {
+                    let (id,time)=if let Some(pair)=existing {
+                        c.execute("UPDATE paper_anchors SET hidden=0, color=coalesce(?,color),
+                                   comment=coalesce(?,comment) WHERE id=?", params![color,note,pair.0]).map_err(db)?;
+                        pair
+                    } else {
                         let id=new_id();
                         let time=now_iso();
                         let revision=translation.as_deref().unwrap_or(&doc);
                         c.execute(
-                            "INSERT INTO paper_anchors(id,paper_id,revision_id,locator,quote,created_at)
-                             VALUES(?,?,?,?,?,?)",params![id,paper,revision,data,quote,time]
+                            "INSERT INTO paper_anchors(id,paper_id,revision_id,locator,quote,created_at,color,comment)
+                             VALUES(?,?,?,?,?,?,?,?)",params![id,paper,revision,data,quote,time,color,note.unwrap_or_default()]
                         ).map_err(db)?;
                         (id,time)
                     };

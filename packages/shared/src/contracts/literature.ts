@@ -372,6 +372,7 @@ export interface MetadataRefreshResult {
 /* ----------------------------------------------------------- annotations */
 
 export interface PaperAnnotation {
+  comment?: string
   id: string
   paperId: string
   projectId: string
@@ -387,6 +388,7 @@ export interface PaperAnnotation {
 }
 
 export interface AnnotationInput {
+  comment?: string
   pageNo: number
   rects: Rect[]
   quote: string
@@ -451,7 +453,41 @@ export interface ReviewComparisonPage {
 }
 
 export type ReadingMode = 'pdf' | 'original' | 'zh' | 'parallel'
+export type MinerUMode = 'lite' | 'precision'
+export interface ReadingFile {
+  paperId: string
+  revisionId: string
+}
+export interface ReadingCheck {
+  paperId: string
+  revisionId?: string
+  name?: string
+  size?: number
+  pages?: number
+  lite: boolean
+  precision: boolean
+  issue?: 'missing' | 'invalid' | 'changed' | 'encrypted' | 'size' | 'pages'
+  liteIssue?: 'size' | 'pages'
+  documentId?: string
+  translationId?: string
+  job?: ReadingJob | null
+}
+export interface ReadingProgress extends ReadingFile {
+  job?: ReadingJob | null
+  error?: string
+}
+export interface ReadingBatch {
+  projectId: string
+  items: Array<ReadingFile & { documentId?: string }>
+  mode: MinerUMode
+  confirmed: true
+  translate: boolean
+  reparse?: boolean
+  glossary?: string
+  model?: string
+}
 export interface ReadingRequest extends PaperScope {
+  mode?: MinerUMode
   revisionId: string
   documentId?: string
   translate: boolean
@@ -462,6 +498,7 @@ export interface ReadingRequest extends PaperScope {
   model?: string
 }
 export interface ReadingJob {
+  mode?: MinerUMode
   id: string
   state: 'queued' | 'parsing' | 'translating' | 'partial' | 'done' | 'cancelled' | 'failed'
   percent: number
@@ -504,7 +541,15 @@ export interface ReadingLocation {
   charEnd: number
   pageNo?: number
 }
+export interface ReadingTask extends ReadingFile {
+  title?: string
+  name: string
+  job: ReadingJob
+}
 export interface ReadingAnchor {
+  color?: string | null
+  comment?: string
+  hidden?: boolean
   id: string
   locator: ReadingLocation
   quote: string
@@ -526,8 +571,13 @@ export interface LiteratureCommands {
   'literature.attachments.export': { req: PaperScope & { revisionId: string }; res: { exported: boolean } }
   'literature.reading.load': { req: PaperScope & { documentId: string; translationId?: string }; res: ReadingView }
   'literature.reading.anchors': { req: PaperScope; res: ReadingAnchor[] }
-  'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string }; res: ReadingAnchor }
+  'literature.reading.mark': { req: PaperScope & { locator: ReadingLocation; quote: string; color?: string; comment?: string }; res: ReadingAnchor }
+  'literature.reading.decorate': { req: PaperScope & { id: string; color?: string; comment?: string; hidden?: boolean }; res: { updated: boolean } }
+  'literature.reading.jobs': { req: { projectId: string }; res: ReadingTask[] }
   'literature.reading.configure': { req: { token?: string | null }; res: { configured: boolean; model: string } }
+  'literature.reading.check': { req: { projectId: string; items: Array<{ paperId: string; revisionId?: string }> }; res: ReadingCheck[] }
+  'literature.reading.batch': { req: ReadingBatch; res: ReadingProgress[] }
+  'literature.reading.progress': { req: { projectId: string; items: ReadingFile[] }; res: ReadingProgress[] }
   'literature.reading.start': { req: ReadingRequest; res: ReadingJob }
   'literature.reading.status': { req: PaperScope & { revisionId:string }; res: ReadingJob | null }
   'literature.reading.cancel': { req: PaperScope & { revisionId:string }; res: ReadingJob | null }
@@ -664,6 +714,7 @@ export interface LiteratureCommands {
     req: {
       projectId: string
       annotationId: string
+      comment?: string
       quote?: string
       color?: string | null
       noteId?: string | null

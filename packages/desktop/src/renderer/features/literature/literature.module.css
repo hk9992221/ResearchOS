@@ -190,14 +190,47 @@
 }
 
 .selection {
-  border-radius: var(--radius-md);
-  padding: var(--space-2);
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  border-block: 1px solid var(--border-default);
+  background: var(--bg-surface);
+}
+.selection[data-selected="true"] {
   background: var(--accent-subtle);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  border-color: transparent;
 }
-
-.selection button:last-child {
-  margin-inline-start: auto;
+.pickGroup, .extraActions {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  flex-wrap: wrap;
 }
+.pickGroup strong {
+  margin-inline-start: var(--space-1);
+  color: var(--accent-default);
+  font-size: var(--text-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+.extraActions { width: 100%; }
+.table .checkbox { cursor: pointer; width: 17px; height: 17px; }
+.table .checkbox:disabled { cursor: default; }
+.table .row td { padding-block: var(--space-3); }
+.table .row:has(.checkbox:checked) td:first-child { box-shadow: inset 3px 0 var(--accent-default); }
+.table .titleButton {
+  font-weight: 550;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.table .titleCell { gap: var(--space-1); }
+.table .actions { gap: 0; }
 
 @container (max-width: 820px) {
   .table, .table thead, .table tbody { display: block; }
@@ -230,6 +263,21 @@
   .table td:nth-child(6) { grid-area: note; }
   .table td:nth-child(7) { grid-area: actions; }
   .authors { -webkit-line-clamp: 1; }
+  .table .row td { padding-block: 0; }
+  .table .row:has(.checkbox:checked) td:first-child { box-shadow: none; }
+}
+@container (min-width: 410px) and (max-width: 580px) {
+  .table tr {
+    grid-template-columns: 22px auto auto minmax(0,1fr) auto;
+    grid-template-areas: 'check title title title title' '. authors authors authors year' '. copy note actions actions';
+  }
+}
+@container (max-width: 409px) {
+  .table tr {
+    grid-template-columns: 22px minmax(0, 1fr) auto auto;
+    grid-template-areas: 'check title title title' '. authors authors year' '. copy note note' '. actions actions actions';
+  }
+  .table .actions { justify-content: start; }
 }
 
 .mono {

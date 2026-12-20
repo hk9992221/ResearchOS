@@ -1,58 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { PaperScope, ReadingJob } from '@researchos/shared'
+import type { PaperScope, MinerUMode } from '@researchos/shared'
 import { Badge, Banner, Button, Card, Modal } from '../../design/components'
 import { ipc } from '../../lib/ipc'
 import { useT } from '../../i18n'
+import { preferredMode, running, planPdf } from './mineru'
+import { Credentials, fileInfo, jobError, MinerUModes, useConfiguration } from './MinerUControls'
 import type { Edition } from './useEdition'
 import styles from './attachments.module.css'
 
-const configKey = ['literature', 'mineru', 'configuration']
-function useConfiguration(enabled = true) {
-  return useQuery({queryKey:configKey, enabled, retry:false,
-    queryFn: () => ipc.invoke('literature.reading.configure', {}), staleTime:0})
-}
-
-function Credentials() {
-  const t = useT()
-  const client = useQueryClient()
-  const config = useConfiguration()
-  const [token, setToken] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function save(value: string | null) {
-    setBusy(true)
-    setError('')
-    try {
-      const updated = await ipc.invoke('literature.reading.configure', {token:value})
-      client.setQueryData(configKey,updated)
-      setToken('')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally { setBusy(false) }
-  }
-  return <div className={styles.list}>
-    <label className={styles.line}>
-      {t('pages.pdf.token')}
-      {config.data?.configured && <Badge tone="neutral">{t('pages.pdf.configured')}</Badge>}
-      <input type="password" autoComplete="new-password" maxLength={8192} value={token}
-        onChange={e => setToken(e.target.value)} />
-    </label>
-    <div className={styles.tools}>
-      <Button size="sm" disabled={busy || !token.trim()} onClick={() => void save(token.trim())}>{t('pages.pdf.save_token')}</Button>
-      {config.data?.configured && <Button size="sm" variant="ghost" disabled={busy}
-        onClick={() => void save(null)}>{t('pages.pdf.delete_token')}</Button>}
-    </div>
-    {(error || config.error) && <Banner tone="danger">{error || config.error?.message}</Banner>}
-  </div>
-}
-
 export function MinerUSettings() {
   return <Card title="MinerU"><Credentials /></Card>
-}
-
-function running(job?: ReadingJob | null) {
-  return job && ['queued','parsing','translating'].includes(job.state)
 }
 
 export function GenerationPanel({projectId,paperId,edition}: PaperScope & {edition:Edition}) {
@@ -64,7 +22,9 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
   const [glossary, setGlossary] = useState('')
   const [reparse, setReparse] = useState(false)
   const [error, setError] = useState('')
+  const [choice, setChoice] = useState<MinerUMode>()
   const config = useConfiguration(open)
+  const mode = preferredMode(choice, !!config.data?.configured)
   const revisionId = edition.revision!
   const key = ['literature', projectId, 'generation', paperId, revisionId]
   const scope = {projectId,paperId,revisionId}
@@ -76,6 +36,15 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
   const active = running(job)
   const doc = edition.doc?.removed || edition.doc?.missing ? undefined : edition.doc
   const upload = !doc || reparse
+  const check = useQuery({
+    queryKey:['literature',projectId,'mineru-check',paperId,revisionId],
+    enabled:open && upload && !active && !!revisionId,
+    queryFn: async () => (await ipc.invoke('literature.reading.check',{projectId,items:[{paperId,revisionId}]}))[0]!,
+    retry:false, staleTime:0, refetchOnWindowFocus:false
+  })
+  const checked = check.data
+  const issue = checked && planPdf(checked,mode,true,false)
+  const needsToken = upload && mode === 'precision' && !config.data?.configured
   const ai = translate || !upload
   const model = config.data?.model
   const result = job?.translationId || job?.documentId
@@ -91,11 +60,12 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
     try {
       await client.cancelQueries({queryKey:key})
       const next = cancel ? await ipc.invoke('literature.reading.cancel',scope)
-        : await ipc.invoke('literature.reading.start',{...scope,confirmed:true,translate:ai,reparse,
+        : await ipc.invoke('literature.reading.start',{...scope,confirmed:true,translate:ai,reparse,mode,
           ...(!upload ? {documentId:doc!.revisionId,
             refreshTranslation:!!edition.translation && job?.state !== 'partial'} : {}),
           ...(ai ? {model,glossary:glossary.trim()} : {})})
       client.setQueryData(key,next)
+      void client.invalidateQueries({queryKey:['literature',projectId,'reading-jobs']})
       setReparse(false)
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
@@ -106,9 +76,10 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
       {document:job.documentId, translation:job.translationId})
     setOpen(false)
   }
-  const stage = job?.state === 'translating' ? t('pages.pdf.translating') : t('pages.pdf.parsing')
+  const stage = job?.state === 'queued' ? t('pages.pdf.miner_queued') : job?.state === 'translating' ? t('pages.pdf.translating') : t('pages.pdf.parsing')
   return <>
     <Button variant="secondary" onClick={() => {
+      setChoice(job?.state === 'failed' ? job.mode : undefined)
       setOpen(true)
       setReparse(false)
       setError('')
@@ -121,22 +92,34 @@ export function GenerationPanel({projectId,paperId,edition}: PaperScope & {editi
           <>
             {job?.documentId && edition.files.some(f=>f.revisionId===result && !f.removed && !f.missing) &&
               <Button variant="secondary" onClick={view}>{t('pages.pdf.open_edition')}</Button>}
-            <Button variant="primary" disabled={busy || !config.data || (upload && (!config.data.configured || edition.pdf?.missing)) ||
+            <Button variant="primary" disabled={busy || !config.data || (upload && (needsToken || check.isFetching || !!check.error || issue !== 'upload')) ||
               (ai && !model)} onClick={() => void run(false)}>{t('pages.pdf.confirm_generation')}</Button>
           </>}
       </>}>
       <div className={styles.list}>
         {active ? <>
-          {stage} {job!.percent}%
+          {job?.mode && t('pages.pdf.miner_' + job.mode)} · {stage} {job!.percent}%
           <progress max={100} value={job!.percent} />
         </> : <>
           {job?.state === 'partial' && <Banner tone="warning">{t('pages.pdf.incomplete',{count:job.failed ?? 0})}</Banner>}
           {job?.state === 'done' && <Badge tone="neutral">{t('pages.pdf.ready')}</Badge>}
-          {job?.state === 'failed' && <Banner tone="danger">{job.error}</Banner>}
+          {job?.state === 'failed' && <Banner tone="danger">{jobError(t,job.error)}</Banner>}
           {(doc || job?.state === 'failed') && <label><input type="checkbox" checked={reparse} onChange={e=>setReparse(e.target.checked)} /> {t('pages.pdf.reparse')}</label>}
           {upload && <>
-            <span>{t('pages.pdf.upload',{name:edition.pdf!.name})}</span>
-            {config.data && !config.data.configured && <Credentials />}
+            <MinerUModes mode={mode} onChange={setChoice} />
+            <div className={styles.list}>
+              <span className={styles.name}>{t('pages.pdf.upload',{name:edition.pdf!.name})}</span>
+              {check.isFetching ? t('pages.pdf.miner_checking') : checked && <span className={styles.size}>{fileInfo(t,checked)}</span>}
+              {check.error && <Banner tone="danger">{check.error.message}</Banner>}
+              {issue && issue !== 'upload' && !check.isFetching && (
+                <Banner tone="warning">{t('pages.pdf.miner_' + issue)}
+                  {mode === 'lite' && checked?.precision && <Button size="sm" onClick={() => setChoice('precision')}>
+                    {t('pages.pdf.miner_switch')}
+                  </Button>}
+                </Banner>
+              )}
+            </div>
+            {needsToken && config.data && <Credentials />}
             <label><input type="checkbox" checked={translate} onChange={e=>setTranslate(e.target.checked)} /> {t('pages.pdf.translate')}</label>
           </>}
           {ai && <>

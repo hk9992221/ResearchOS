@@ -270,10 +270,17 @@ export const MIGRATION_SOURCES: Readonly<Record<MigrationKind, readonly Migratio
       band: "rewrite",
       sql: "ALTER TABLE paper_sources ADD COLUMN attachment_key TEXT;\n"
     },
+    {
+      version: 514,
+      name: "paper_comments",
+      checksum: "c7bfe68568fa3cb22f860f4aace7fd7ef6b40ab78671814a5cc4d18da59c3293",
+      band: "rewrite",
+      sql: "ALTER TABLE paper_annotations ADD COLUMN comment TEXT NOT NULL DEFAULT '';\nALTER TABLE paper_anchors ADD COLUMN comment TEXT NOT NULL DEFAULT '';\nALTER TABLE paper_anchors ADD COLUMN color TEXT;\n-- Preserve stable links in notes, evidence and matrix cells when a mark is cleared.\nALTER TABLE paper_anchors ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1));\n"
+    },
   ],
 }
 
 export const TARGET_VERSIONS: Readonly<Record<MigrationKind, number>> = {
   global: 511,
-  project: 513,
+  project: 514,
 }

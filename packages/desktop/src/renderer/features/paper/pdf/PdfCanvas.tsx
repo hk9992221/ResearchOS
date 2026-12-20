@@ -17,6 +17,9 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 import type { PaperAnnotation, Rect } from '@researchos/shared'
 
+import { StickyNote } from 'lucide-react'
+import { useT } from '../../../i18n'
+import { defaultInk } from '../ReadingMarks'
 import { PdfFind, type PageSearch } from './PdfFind'
 import { DocumentTextCache } from './document-find'
 import styles from '../paper.module.css'
@@ -39,6 +42,8 @@ export interface PdfCanvasProps {
   readonly zoom: number
   readonly fit: PdfFit
   readonly annotations: readonly PaperAnnotation[]
+  readonly onEdit?: (item:PaperAnnotation) => void
+  readonly onPlace?: (point:PdfSelection) => void
   readonly focusY?: number
   readonly focusAnnotation: { id: string } | null
   readonly search: PageSearch | null
@@ -70,6 +75,8 @@ export default function PdfCanvas({
   zoom,
   fit,
   annotations,
+  onPlace,
+  onEdit,
   focusAnnotation,
   focusY,
   search,
@@ -329,7 +336,9 @@ export default function PdfCanvas({
     }
   }, [focusAnnotation, annotations, pageNo, readyPage, exactRects])
 
+  const t = useT()
   const captureSelection = useCallback((): void => {
+    if (onPlace) return
     const frame = pageFrameRef.current
     if (frame === null || readyPage?.number !== pageNo) return
     const selection = window.getSelection()
@@ -365,8 +374,8 @@ export default function PdfCanvas({
       onSelection(null)
       return
     }
-    onSelection({ pageNo, rects, quote: quote.slice(0, 20_000) })
-  }, [display.height, display.width, onSelection, pageNo, readyPage])
+    onSelection({ pageNo, rects, quote })
+  }, [display.height, display.width, onSelection, onPlace, pageNo, readyPage])
 
   const pageStyle: CSSProperties | undefined =
     display.width === 0
@@ -394,9 +403,18 @@ export default function PdfCanvas({
         layer={readyPage?.number === pageNo ? readyPage : null}
       />
     )}
-    <div data-pdf-scroll ref={containerRef} className={styles.canvasArea} onMouseUp={captureSelection}>
+    <div data-pdf-scroll ref={containerRef} className={styles.canvasArea} onMouseUp={captureSelection} onKeyUp={captureSelection}>
       {page !== null && (
-        <div data-pdf-frame ref={pageFrameRef} className={styles.pageFrame} style={pageStyle}>
+        <div data-pdf-frame ref={pageFrameRef} className={styles.pageFrame} style={pageStyle}
+          data-placing={!!onPlace}
+          onClick={event=>{
+            if (!onPlace || readyPage?.number!==pageNo) return
+            const box = event.currentTarget.getBoundingClientRect()
+            if (!box.width || !box.height) return
+            const x = clamp01((event.clientX-box.left)/box.width)
+            const y = clamp01((event.clientY-box.top)/box.height)
+            onPlace({pageNo,quote:'',rects:[{x,y,width:0,height:0}]})
+          }}>
           <canvas ref={canvasRef} className={styles.pageCanvas} />
           <div className={styles.highlightLayer} aria-hidden="true">
             {annotations.map((annotation) => (
@@ -411,7 +429,7 @@ export default function PdfCanvas({
                       top: `${rect.y * 100}%`,
                       width: `${rect.width * 100}%`,
                       height: `${rect.height * 100}%`,
-                      background: annotation.color ?? 'rgba(255, 214, 0, 0.55)'
+                      backgroundColor: annotation.color ?? defaultInk
                     }}
                   />
                 ))}
@@ -419,6 +437,16 @@ export default function PdfCanvas({
             ))}
           </div>
           <div ref={textLayerRef} className={styles.textLayer} />
+          {annotations.map(item=>{
+            const rect = (item.locator?.fileHash ? exactRects.get(item.id) : item.rects)?.[0]
+            if (!onEdit || !item.comment || !rect) return null
+            const x = item.quote ? rect.x + rect.width : rect.x
+            return <button type="button" key={item.id} title={item.comment}
+              aria-label={t('pages.pdf.sticky_read')+' · '+item.comment} className={styles.pin}
+              style={{left:'clamp(0px, '+x*100+'%, 100% - 22px)', top:'clamp(0px, '+rect.y*100+'%, 100% - 22px)',
+                backgroundColor:item.color || defaultInk}}
+              onClick={e=>{e.stopPropagation();onEdit(item)}}><StickyNote size={15}/></button>
+          })}
         </div>
       )}
     </div>

@@ -21,7 +21,8 @@ export const paperAnnotations = sqliteTable(
     color: text('color'),
     locator: text('locator'),
     createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull()
+    updatedAt: text('updated_at').notNull(),
+    comment: text('comment').notNull().default('')
   },
   (table) => [
     check('paper_annotations_page_positive', sql`page_no > 0`),

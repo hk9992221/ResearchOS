@@ -62,7 +62,12 @@ pub const CHANNELS: &[&str] = &[
     "literature.reading.load",
     "literature.reading.anchors",
     "literature.reading.mark",
+    "literature.reading.decorate",
+    "literature.reading.jobs",
     "literature.reading.configure",
+    "literature.reading.check",
+    "literature.reading.batch",
+    "literature.reading.progress",
     "literature.reading.start",
     "literature.reading.status",
     "literature.reading.cancel",
@@ -735,6 +740,7 @@ impl DomainHandler for LibraryHandlers {
                     }
                     "literature.reading.load"
                     | "literature.reading.anchors"
+                    | "literature.reading.decorate"
                     | "literature.reading.mark" => {
                         self.literature(workspace).reading_command(ch, &m)?
                     }

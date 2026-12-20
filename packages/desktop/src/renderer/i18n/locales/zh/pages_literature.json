@@ -258,5 +258,11 @@
   "pages.literature.unlink_ok": "已移除",
   "pages.literature.unlink_outcomes": "移除结果",
   "pages.literature.warning_file_missing": "副本缺失",
-  "pages.literature.warning_hash_differs": "源文件已变化"
+  "pages.literature.warning_hash_differs": "源文件已变化",
+  "pages.literature.batch_actions": "批量操作",
+  "pages.literature.batch_remove": "批量删除",
+  "pages.literature.unselect_page": "取消本页",
+  "pages.literature.select_filtered": "全选结果（{count}）",
+  "pages.literature.selection_changed": "文献列表已变化，请重新选择。",
+  "pages.literature.maintenance": "更多操作"
 }

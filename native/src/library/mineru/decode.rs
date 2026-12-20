@@ -302,6 +302,89 @@ pub(super) fn document(bytes: Vec<u8>, revision: &str) -> Result {
     Ok(document)
 }
 
+// The agent returns plain Markdown without reliable page geometry. Preserve
+// block order and text, never fetch embedded links or invent PDF coordinates.
+pub(super) fn markdown(bytes: Vec<u8>, revision: &str) -> Result {
+    let md = String::from_utf8(bytes).map_err(|_| external("Invalid MinerU Markdown"))?;
+    if md.contains('\0') {
+        return Err(external("Invalid MinerU Markdown"));
+    }
+    let mut blocks = Vec::new();
+    let mut buffer = String::new();
+    let mut fence: Option<&str> = None;
+    let mut flush = |buf: &mut String| -> Result<()> {
+        let part = buf.trim();
+        if !part.is_empty() {
+            if part.encode_utf16().count() > 1_000_000 || blocks.len() >= 100_000 {
+                return Err(external("MinerU result too large"));
+            }
+            let level = part.bytes().take_while(|c| *c == b'#').count();
+            let heading = (1..=6).contains(&level) && part[level..].starts_with(' ');
+            let kind = if heading {
+                "heading"
+            } else if part.len() >= 4 && part.starts_with("$$") && part.ends_with("$$") {
+                "formula"
+            } else if part.starts_with('|') && part.lines().count() >= 2 {
+                "table"
+            } else if part.starts_with("![") && part.ends_with(')') {
+                "figure"
+            } else {
+                "text"
+            };
+            let body = if heading { part[level..].trim() } else { part };
+            let mut b =
+                json!({"id":format!("b{}",blocks.len()+1),"kind":kind,"text":body,"regions":[]});
+            if heading {
+                b["level"] = json!(level);
+            }
+            blocks.push(b);
+        }
+        buf.clear();
+        Ok(())
+    };
+    for line in md.trim_start_matches('\u{feff}').lines() {
+        let trimmed = line.trim();
+        if let Some(end) = fence {
+            buffer.push_str(line);
+            buffer.push('\n');
+            if trimmed.ends_with(end) {
+                fence = None;
+                flush(&mut buffer)?;
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            flush(&mut buffer)?;
+            continue;
+        }
+        let boundary = ["$$", "```", "~~~"]
+            .into_iter()
+            .find(|s| trimmed.starts_with(s));
+        let heading = trimmed.starts_with('#') && trimmed.trim_start_matches('#').starts_with(' ');
+        if boundary.is_some() || heading {
+            flush(&mut buffer)?;
+        }
+        buffer.push_str(line);
+        buffer.push('\n');
+        if let Some(s) = boundary {
+            if trimmed[s.len()..].ends_with(s) {
+                flush(&mut buffer)?;
+            } else {
+                fence = Some(s);
+            }
+        } else if heading {
+            flush(&mut buffer)?;
+        }
+    }
+    flush(&mut buffer)?;
+    if blocks.is_empty() {
+        return Err(external("MinerU returned no readable blocks"));
+    }
+    Ok(
+        json!({"version":1,"parser":"mineru-agent/pipeline","sourceRevision":revision,"blocks":blocks}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

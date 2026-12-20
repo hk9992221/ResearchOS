@@ -596,3 +596,45 @@
   color: var(--text-muted);
   font-size: var(--text-caption-size);
 }
+
+.pageFrame[data-placing='true']::after {
+  position: absolute; inset: 0; content: ''; cursor: crosshair; z-index: 5;
+}
+.highlight { opacity: .87; }
+.pin {
+  position: absolute; z-index: 4; display: grid; place-items: center;
+  width: 22px; height: 22px; padding: 0; cursor: pointer;
+  color: #312809; border: 1px solid #4a341733; border-radius: 4px 4px 4px 0;
+  box-shadow: inset 0 0 0 12px #ffffff25, 0 1px 4px #38280023;
+  backdrop-filter: blur(8px);
+}
+.pin:hover, .pin:focus-visible { outline: 2px solid var(--accent-default); }
+.inks { display: inline-flex; gap: 5px; align-items: center; padding: 3px 6px; }
+.inks button {
+  width: 17px; height: 17px; border-radius: 50%; border: 1px solid #0001;
+  padding: 0; cursor: pointer; outline-offset: 2px;
+}
+.inks button:enabled:hover, .inks button[aria-pressed="true"] {
+  outline: 1px solid var(--text-secondary);
+}
+.inks button:disabled { opacity: .6; cursor: default; }
+.memo { display: grid; gap: var(--space-3); min-width: 0; }
+.memo blockquote {
+  margin: 0; padding-inline-start: 10px; border-inline-start: 4px solid;
+  max-height: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: var(--text-caption-size); color: var(--text-secondary);
+}
+.memo textarea {
+  width: 100%; padding: var(--space-3); color: inherit; background: var(--bg-subtle);
+  font: inherit; resize: vertical; min-height: 96px; border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+.memo textarea:focus { outline: 2px solid var(--accent-default); outline-offset: 1px; }
+.memoPreview {
+  padding: 7px 9px; border-radius: 4px; color: var(--text-primary); font: inherit;
+  border: none; cursor: pointer; text-align: start; white-space: pre-wrap;
+  overflow-wrap: anywhere; background: var(--bg-subtle); font-size: var(--text-caption-size);
+}
+.annotation { padding-inline-start: var(--space-2); border-inline-start: 3px solid; gap: 6px; }
+.sidebarBody .annotation + .annotation { margin-top: var(--space-2); }
+.selectionBar .selectionQuote { min-width: 80px; }
