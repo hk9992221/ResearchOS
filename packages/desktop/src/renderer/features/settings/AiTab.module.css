@@ -38,7 +38,7 @@
 
 .controls {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) auto;
   align-items: center;
   gap: var(--component-gap);
 }
@@ -51,7 +51,7 @@
   clip-path: inset(50%);
 }
 
-@container (max-width: 540px) {
+@container (max-width: 600px) {
   .controls {
     grid-template-columns: minmax(0, 1fr);
   }

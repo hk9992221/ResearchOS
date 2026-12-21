@@ -397,11 +397,12 @@ function RoleAssignmentRow({ view, providers, onSaved, onError }: RoleAssignment
         <SelectField
           label={t('pages.settings.ai.role_model_label', { role: t(ROLE_LABEL[view.role]) })}
           value={modelId}
+          title={modelId || undefined}
           options={[
             { value: '', label: t('pages.settings.ai.model_placeholder') },
             ...(modelsQuery.data ?? []).map((model) => ({
               value: model.modelId,
-              label: model.displayName
+              label: model.modelId
             }))
           ]}
           onChange={setModelId}

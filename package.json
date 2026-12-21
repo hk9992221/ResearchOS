@@ -1,6 +1,6 @@
 {
   "name": "researchos",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "description": "ResearchOS desktop application for Tauri 2, Rust and React",
   "packageManager": "pnpm@10.11.0",
