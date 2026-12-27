@@ -327,7 +327,8 @@ fn outbound(d: &Domain, a: &Args) -> Result<Value> {
     let text = String::from_utf8_lossy(&bytes);
     let mut out = vec![];
     read(d, &p.id, |c| {
-        for hit in LINKS.captures_iter(markdown::split(&text).body) {
+        let body = super::html::references(markdown::split(&text).body);
+        for hit in LINKS.captures_iter(&body) {
             let (href, kind, id, page) = if let Some(md) = hit.get(4) {
                 let href = md.as_str();
                 (

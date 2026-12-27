@@ -1,4 +1,5 @@
 use super::*;
+use crate::knowledge::html;
 const COURSE: [(&str, &str); 4] = [
     ("course", "text"),
     ("session", "text"),
@@ -31,6 +32,13 @@ fn note(v: &Value) -> Value {
         ],
     );
     row["lecture"] = v["metaJson"]["lecture"].clone();
+    if v["contentFormat"] == "html" {
+        row["content_format"] = json!("html");
+        row["is_projection"] = json!(true);
+        if let Some(preview) = v.get("preview") {
+            row["preview"] = preview.clone();
+        }
+    }
     row
 }
 fn database(v: &Value) -> Value {
@@ -59,7 +67,7 @@ fn anchor(p: &Value, call: &Invoke) -> Result {
         return Err(conflict("Note body changed or unavailable"));
     }
     let text = required(p, "text")?;
-    if !body["markdown"].as_str().unwrap_or("").contains(text) {
+    if !html::text(body["markdown"].as_str().unwrap_or("")).contains(text) {
         return Err(invalid("Text not found in note"));
     }
     let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -140,12 +148,41 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
     let mut args = p.clone();
     match n {
         "note_get" => {
-            let mut result = json!({"note":note(&call("notes.get",reference())?)});
+            let meta = call(
+                "notes.get",
+                take(p, &["projectId", "noteId", "includeBody"]),
+            )?;
+            let mut result = json!({"note":note(&meta)});
             if p["includeBody"] != false {
                 let body = call("notes.body.get", reference())?;
-                result["body_md"] = body["markdown"].clone();
+                let text = body["markdown"].as_str().unwrap_or_default();
+                if documents::projected(p) {
+                    if body["state"] != "ok" {
+                        return Err(conflict("Note body unavailable"));
+                    }
+                    return documents::read(p, &meta, text, "body_hash", &body["hash"]);
+                }
+                if html::source(text).is_some() {
+                    result["body_md"] = json!(html::preview(text));
+                    result["note"]["content_format"] = json!("html");
+                    result["note"]["is_projection"] = json!(true);
+                    result["note"]["body_hash"] = body["hash"].clone();
+                } else {
+                    result["body_md"] = body["markdown"].clone();
+                }
                 result["body_hash"] = body["hash"].clone();
                 result["body_state"] = body["state"].clone();
+            } else if documents::projected(p) {
+                let empty = if meta["contentFormat"] == "html" {
+                    html::PREFIX
+                } else {
+                    ""
+                };
+                return documents::read(p, &meta, empty, "body_hash", &meta["fileHash"]);
+            }
+            if result["note"]["content_format"] == "html" {
+                result["content_format"] = json!("html");
+                result["is_projection"] = json!(true);
             }
             let files = call("notes.attachments.list", reference())?;
             result["attachments"]=json!(files.as_array().into_iter().flatten().map(|v|{
@@ -155,8 +192,12 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
             Ok(result)
         }
         "note_create" => {
+            if let Some(body) = documents::body(p, "bodyMd", "bodyHtml", None)? {
+                args = drop_keys(p, documents::OPTIONS);
+                args["bodyMd"] = Value::String(body);
+            }
             if let Some(info) = p.get("lecture") {
-                if p.get("bodyMd").is_none() {
+                if args.get("bodyMd").is_none() {
                     let mut body = String::new();
                     for (k, title) in [
                         ("course", "Course"),
@@ -173,7 +214,13 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
                     args["bodyMd"] = json!(body)
                 }
             }
-            Ok(json!({"note":note(&call("notes.create",args)?)}))
+            let created = call("notes.create", args)?;
+            if p.get("bodyHtml").is_some() {
+                return Ok(
+                    json!({"note":{"note_id":created["id"],"title":created["title"],"content_format":"html","body_hash":created["fileHash"],"updated_at":created["updatedAt"]}}),
+                );
+            }
+            Ok(json!({"note":note(&created)}))
         }
         "note_block_anchor" | "note_question_convert" => anchor(p, call),
         "note_course_record_upsert" => sync_course(p, call),
@@ -181,10 +228,35 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
             json!({"note":note(&call("notes.updateMeta",patch(p,&["projectId","noteId","expectedUpdatedAt"]))?)}),
         ),
         "note_save_body" => {
-            let v = call(
-                "notes.saveBody",
-                remap(p, &[("bodyMd", "markdown"), ("expectedHash", "baseHash")]),
-            )?;
+            let old = call("notes.body.get", reference())?;
+            let current = old["markdown"].as_str().unwrap_or_default();
+            let is_html = html::source(current).is_some()
+                || p.get("bodyHtml").is_some()
+                || p.get("edits").is_some();
+            if is_html
+                && (old["state"] != "ok"
+                    || old["hash"] != p["expectedHash"]
+                    || !p["expectedHash"].is_string())
+            {
+                return Err(conflict("Note body changed or unavailable")
+                    .detail("current_hash", old["hash"].clone()));
+            }
+            let body = documents::body(p, "bodyMd", "bodyHtml", Some(current))?
+                .ok_or_else(|| invalid("Missing note body"))?;
+            let mut save = reference();
+            save["markdown"] = Value::String(body);
+            save["baseHash"] = p["expectedHash"].clone();
+            let v = call("notes.saveBody", save)?;
+            if is_html {
+                let format = if p.get("bodyMd").is_some() {
+                    "markdown"
+                } else {
+                    "html"
+                };
+                return Ok(
+                    json!({"note":{"note_id":p["noteId"],"content_format":format,"body_hash":v["fileHash"],"updated_at":v["savedAt"]},"body_hash":v["fileHash"]}),
+                );
+            }
             Ok(json!({"note":note(&call("notes.get",reference())?),"body_hash":v["fileHash"]}))
         }
         "note_delete" => call("notes.delete", args),
@@ -251,6 +323,9 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
             let start = offset(&p["cursor"])?;
             args = drop_keys(p, &["cursor", "sort"]);
             args["offset"] = json!(start);
+            if n == "note_list" && p["view"] == "summary" {
+                documents::limit_summaries(&mut args);
+            }
             if let Some(sort) = p["sort"].as_array() {
                 let mut sorts = vec![];
                 for key in sort {
@@ -270,7 +345,31 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
                 },
                 args,
             )?;
-            let items = views(&page["items"], if n == "note_list" { note } else { record });
+            let mut items = views(&page["items"], if n == "note_list" { note } else { record });
+            if n == "note_list" && p["view"] == "summary" {
+                for item in &mut items {
+                    *item = take(
+                        item,
+                        &[
+                            "note_id",
+                            "title",
+                            "kind",
+                            "content_format",
+                            "is_projection",
+                            "preview",
+                            "body_hash",
+                            "updated_at",
+                        ],
+                    );
+                    item["title"] = documents::summary_text(&item["title"]);
+                    if item["preview"].is_string() {
+                        item["preview"] = documents::summary_text(&item["preview"]);
+                    }
+                    if item["content_format"].is_null() {
+                        item["content_format"] = json!("markdown");
+                    }
+                }
+            }
             Ok(
                 json!({"items":items,"next_cursor":next(start,items.len(),page["total"].as_u64().unwrap_or(0))}),
             )

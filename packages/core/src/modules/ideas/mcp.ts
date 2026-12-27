@@ -9,6 +9,8 @@
  * and none of the rejected source fields (defect 10).
  */
 import { z } from 'zod'
+import { htmlSource, documentText, isUnknownPage } from '@researchos/shared'
+import { summaryLimit, compactText, viewFields, ideaFields, editFields, projection, readDocument, documentWrite, wantsView } from '../mcp/document'
 
 import type { EvidenceView, Idea, IdeaHistoryEntry, IdeaRelationSet, IdeaSummary } from '@researchos/shared'
 import { AppError, AppErrorCode } from '@researchos/shared'
@@ -72,6 +74,7 @@ const projectId = { project_id: id }
 const paging = { limit: limit.optional(), cursor: cursor.optional() }
 
 const listSchema = z.strictObject({
+  view: z.literal('summary').optional(),
   ...projectId,
   ...paging,
   status: statusEnum.optional(),
@@ -79,19 +82,20 @@ const listSchema = z.strictObject({
   include_deleted: z.boolean().optional()
 })
 
-const getSchema = z.strictObject({ ...projectId, idea_id: id })
+const getSchema = z.strictObject({ ...projectId, idea_id: id, ...viewFields })
 
 const createSchema = z.strictObject({
   ...projectId,
   title: z.string().min(1).max(200),
-  description: z.string().optional()
+  ...ideaFields, description: z.string().optional()
 })
 
 const updateSchema = z.strictObject({
+  ...editFields,
   ...projectId,
   idea_id: id,
   title: z.string().min(1).max(200).optional(),
-  description: z.string().optional(),
+  ...ideaFields, description: z.string().optional(),
   verification_plan: z.strictObject({ support: z.string().max(2000), oppose: z.string().max(2000), boundary: z.string().max(2000) }).optional(),
   expected_updated_at: timestamp.optional()
 })
@@ -110,7 +114,7 @@ const deriveSchema = z.strictObject({
   ...projectId,
   parent_id: id,
   title: z.string().min(1).max(200),
-  description: z.string().optional()
+  ...ideaFields, description: z.string().optional()
 })
 
 const deleteSchema = z.strictObject({ ...projectId, idea_id: id })
@@ -175,7 +179,7 @@ function ideaView(idea: Idea): Record<string, unknown> {
     idea_id: idea.id,
     title: idea.title,
     status: idea.status,
-    description_md: idea.description,
+    ...projection(idea.description,'description_md'),
     rejection_reason: idea.rejectionReason,
     verification_plan: idea.verificationPlan,
     created_at: idea.createdAt,
@@ -268,11 +272,15 @@ export const ideasTools: readonly ToolDefinition[] = [
         statuses: input.status === undefined ? undefined : [input.status],
         text: input.q,
         includeDeleted: input.include_deleted,
-        limit: input.limit,
+        limit: input.view ? summaryLimit(input.limit) : input.limit,
         cursor: input.cursor
       })
       return ok({
-        items: page.items.map(ideaSummaryView),
+        items: input.view==='summary' ? page.items.map(item=>({
+          idea_id:item.id, title:compactText(item.title),status:item.status,updated_at:item.updatedAt,
+          preview:compactText(documentText(item.description)),
+          content_format:htmlSource(item.description)===null && !isUnknownPage(item.description)?'markdown':'html',is_projection:true
+        })) : page.items.map(ideaSummaryView),
         next_cursor: page.nextCursor
       })
     }
@@ -281,13 +289,14 @@ export const ideasTools: readonly ToolDefinition[] = [
   readTool({
     name: 'idea_get',
     title: 'Idea 详情',
-    description: '返回 Idea、证据、关系与近期历史。',
+    description: '用 view=summary 或 text 精简读取，query 搜正文。省略 view 返回 Idea 详情。',
     inputSchema: getSchema.shape,
     handler(ctx, args) {
       const input = getSchema.parse(stripIdempotencyKey(args))
       const project = projectOf(ctx, input.project_id)
       const service = serviceOf(ctx)
       const detail = service.getIdea(project, input.idea_id)
+      if (wantsView(input)) return ok(readDocument(input,detail.id,detail.title,detail.description,{updated_at:detail.updatedAt}))
       const evidence = service.listEvidence(project, { ideaId: input.idea_id, limit: 200 })
       return ok({
         idea: { ...ideaView(detail), evidence: detail.evidence },
@@ -335,7 +344,7 @@ export const ideasTools: readonly ToolDefinition[] = [
       const project = projectOf(ctx, input.project_id)
       const idea = serviceOf(ctx).createIdea(project, {
         title: input.title,
-        description: input.description,
+        description: documentWrite(input,input.description,input.description_html),
         actor: 'mcp'
       })
       return ok({ idea: ideaView(idea) })
@@ -350,13 +359,18 @@ export const ideasTools: readonly ToolDefinition[] = [
     handler(ctx, args) {
       const input = updateSchema.parse(stripIdempotencyKey(args))
       const project = projectOf(ctx, input.project_id)
-      if (input.title === undefined && input.description === undefined && input.verification_plan === undefined) {
+      const old = serviceOf(ctx).getIdea(project,input.idea_id)
+      const description = documentWrite(input,input.description,input.description_html,old.description)
+      if (description !== undefined && (htmlSource(old.description) !== null || htmlSource(description) !== null) && !input.expected_updated_at) {
+        throw invalidInput('Read the current updated_at before editing HTML')
+      }
+      if (input.title === undefined && description === undefined && input.verification_plan === undefined) {
         throw invalidInput('provide title, description or verification_plan to update')
       }
       const idea = serviceOf(ctx).updateIdea(
         project,
         input.idea_id,
-        { title: input.title, description: input.description, verificationPlan: input.verification_plan },
+        { title: input.title, description, verificationPlan: input.verification_plan },
         { actor: 'mcp', expectedUpdatedAt: input.expected_updated_at }
       )
       return ok({ idea: ideaView(idea) })
@@ -399,7 +413,7 @@ export const ideasTools: readonly ToolDefinition[] = [
       const idea = serviceOf(ctx).deriveIdea(
         project,
         input.parent_id,
-        { title: input.title, description: input.description },
+        { title: input.title, description: documentWrite(input,input.description,input.description_html) },
         'mcp'
       )
       return ok({ idea: ideaView(idea) })

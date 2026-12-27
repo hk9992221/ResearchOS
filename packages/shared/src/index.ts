@@ -7,3 +7,5 @@ export * from './links'
 export * from './plugin-api'
 export * from './types'
 export * from './pdf-find'
+
+export * from './html-document'

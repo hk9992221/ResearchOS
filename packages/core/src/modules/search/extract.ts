@@ -1,6 +1,7 @@
 import { PaperReading } from '../literature/reading'
 import { LiteratureContext } from '../literature/context'
 import { PaperAttachments } from '../literature/library/attachments'
+import { documentText, htmlSource, isUnknownPage } from '@researchos/shared'
 import { readFileSync, statSync } from 'node:fs'
 
 import type { Clock } from '../../clock'
@@ -284,7 +285,7 @@ export class Extractor {
         }
       | undefined
     if (idea === undefined || idea.deleted_at !== null) return { docs: [], problems: [] }
-    let body = `${idea.title}\n\n${idea.description}`
+    let body = `${idea.title}\n\n${documentText(idea.description)}`
     if (idea.status !== '') body += `\n\nStatus: ${idea.status}`
     if (idea.rejection_reason !== '') body += `\n\nRejection reason: ${idea.rejection_reason}`
     return {
@@ -648,7 +649,9 @@ export class Extractor {
     if (relative.trim() === '') throw new Error('note file path is empty')
     const absolute = this.workspace.paths.abs(relative)
     try {
-      return readFileSync(absolute, 'utf8')
+      const raw = readFileSync(absolute, 'utf8')
+      const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+      return htmlSource(body) === null && !isUnknownPage(body) ? raw : documentText(body)
     } catch (cause) {
       throw new Error(`note file is missing: ${relative}`, { cause })
     }

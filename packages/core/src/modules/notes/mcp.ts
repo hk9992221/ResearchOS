@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { documentText, htmlSource, isUnknownPage } from '@researchos/shared'
+import { summaryLimit, compactText, viewFields, htmlFields, editFields, projection, readDocument, documentWrite, wantsView } from '../mcp/document'
 
 import type { DbField, DbRecord, FilterNode, Note, ResearchDatabase, SortKey } from '@researchos/shared'
 import { DB_FIELD_TYPES, NOTE_KINDS } from '@researchos/shared'
@@ -145,6 +147,7 @@ function sortKeys(value: unknown): SortKey[] {
 
 const listSchema = z
   .object({
+    view: z.literal('summary').optional(),
     project_id: projectId,
     kind: z.enum(NOTE_KINDS).optional(),
     q: z.string().max(500).optional(),
@@ -173,7 +176,7 @@ const anchorSchema = z.strictObject(anchorFields)
 function noteAnchor(module: NotesModule, input: z.infer<typeof anchorSchema>): string {
   const body = module.loadBody(input.note_id)
   if (body.hash !== input.expected_hash || body.state !== 'ok') throw conflict('Note body changed or is unavailable. Read the note again.')
-  if (!body.markdown.includes(input.text)) throw invalid('Selected text is absent from the note.')
+  if (!documentText(body.markdown).includes(input.text)) throw invalid('Selected text is absent from the note.')
   const parameters = new URLSearchParams({ q: input.text.slice(0, 240) })
   if (input.offset !== undefined) parameters.set('offset', String(input.offset))
   return 'ros://note/' + input.note_id + '#' + parameters.toString()
@@ -295,12 +298,18 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
           tags: input.tags,
           lecture: input.lecture,
           includeDeleted: input.include_deleted,
-          limit: input.limit,
+          limit: input.view ? summaryLimit(input.limit) : input.limit,
           offset
         })
         const next = page.offset + page.items.length
         return ok({
-          items: page.items.map(noteSummaryView),
+          items: input.view==='summary' ? page.items.map(note=>{
+            const row = {note_id:note.id,title:compactText(note.title),kind:note.kind,body_hash:note.fileHash,updated_at:note.updatedAt}
+            if (note.deletedAt || note.fileState!=='ok') return row
+            const body = moduleOf(deps,ctx,input.project_id).loadBody(note.id)
+            return htmlSource(body.markdown)!==null || isUnknownPage(body.markdown)
+              ? {...row, content_format:'html',is_projection:true,preview:compactText(documentText(body.markdown))} : {...row,content_format:'markdown'}
+          }) : page.items.map(noteSummaryView),
           next_cursor: next < page.total ? encodeCursor(next) : null
         })
       }
@@ -309,19 +318,23 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
     readTool({
       name: 'note_get',
       title: '笔记详情',
-      description: '返回笔记元数据、Markdown 正文与附件列表。',
-      inputSchema: { project_id: projectId, note_id: entityId, include_body: z.boolean().optional() },
+      description: '用 view=summary 或 text 精简读取，query 搜正文。省略 view 返回笔记与附件。',
+      inputSchema: { project_id: projectId, note_id: entityId, include_body: z.boolean().optional(), ...viewFields },
       handler(ctx, args) {
         const input = parse(
-          z.object({ project_id: projectId, note_id: entityId, include_body: z.boolean().optional() }).strict(),
+          z.object({ project_id: projectId, note_id: entityId, include_body: z.boolean().optional(), ...viewFields }).strict(),
           args
         )
         const module = moduleOf(deps, ctx, input.project_id)
         const note = module.getNote(input.note_id)
         const view: Json = { note: noteView(note) }
+        if (input.include_body===false && wantsView(input)) {
+          return ok({document:{id:note.id,title:note.title,body_hash:note.fileHash,blocks:[],truncated:false,next_cursor:null}})
+        }
         if (input.include_body !== false) {
           const body = module.loadBody(input.note_id)
-          view.body_md = body.markdown
+          if (wantsView(input)) return ok(readDocument(input,note.id,note.title,body.markdown,{body_hash:body.hash}))
+          Object.assign(view,projection(body.markdown,'body_md'))
           view.body_hash = body.hash
           view.body_state = body.state
         }
@@ -345,7 +358,7 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
         title: z.string().min(1).max(200),
         description: z.string().optional(),
         kind: scratchpadKind,
-        body_md: z.string().optional(),
+        ...htmlFields, body_md: z.string().optional(),
         lecture: lectureSchema.optional()
       },
       handler(ctx, args) {
@@ -356,7 +369,7 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
               title: z.string().min(1).max(200),
               description: z.string().optional(),
               kind: scratchpadKind,
-              body_md: z.string().optional(),
+              ...htmlFields, body_md: z.string().optional(),
               lecture: lectureSchema.optional(),
             })
             .strict(),
@@ -366,7 +379,7 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
           kind: 'scratchpad',
           title: input.title,
           description: input.description,
-          bodyMd: input.body_md ?? (input.lecture ? lectureBody(input.lecture) : undefined),
+          bodyMd: documentWrite(input,input.body_md,input.body_html) ?? (input.lecture ? lectureBody(input.lecture) : undefined),
           lecture: input.lecture,
           actor: MCP_ACTOR
         })
@@ -440,7 +453,7 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
       inputSchema: {
         project_id: projectId,
         note_id: entityId,
-        body_md: z.string().max(5 * 1024 * 1024),
+        ...htmlFields, ...editFields, body_md: z.string().max(5 * 1024 * 1024).optional(),
         expected_hash: z.string()
       },
       handler(ctx, args) {
@@ -449,14 +462,18 @@ export function createNotesTools(deps: NotesToolDeps): ToolDefinition[] {
             .object({
               project_id: projectId,
               note_id: entityId,
-              body_md: z.string().max(5 * 1024 * 1024),
+              ...htmlFields, ...editFields, body_md: z.string().max(5 * 1024 * 1024).optional(),
               expected_hash: z.string(),
             })
             .strict(),
           args
         )
         const module = moduleOf(deps, ctx, input.project_id)
-        const saved = module.saveBody(input.note_id, input.body_md, input.expected_hash, MCP_ACTOR)
+        const old = module.loadBody(input.note_id)
+        if (old.hash !== input.expected_hash) throw conflict('Note changed. Read the note again.')
+        const next = documentWrite(input,input.body_md,input.body_html,old.markdown)
+        if (next === undefined) throw invalid('Missing body or edits')
+        const saved = module.saveBody(input.note_id, next, input.expected_hash, MCP_ACTOR)
         return ok({ note: noteView(module.getNote(input.note_id)), body_hash: saved.fileHash })
       }
     }),

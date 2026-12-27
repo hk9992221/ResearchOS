@@ -102,6 +102,29 @@ export async function runCli(argv: string[]): Promise<string> {
   let written = false
   try {
     let result = await connection.call(tool.name, args)
+    if (fd !== undefined && args.view === 'source' && !fields && ['note_get','idea_get'].includes(tool.name)) {
+      const seen = new Set<string>()
+      let version: unknown
+      let bytes = 0
+      while (true) {
+        const doc = result.document as Data | undefined
+        const current = doc?.body_hash ?? doc?.updated_at
+        if (typeof doc?.source !== 'string' || typeof current !== 'string' || (version && version !== current)) {
+          throw new CliError('文档版本已变更或格式不兼容', 'CONFLICT')
+        }
+        version = current
+        bytes += Buffer.byteLength(doc.source)
+        if (bytes > 5 * 1024 * 1024) throw new CliError('导出超过笔记大小限制')
+        writeFileSync(fd, doc.source, 'utf8')
+        if (!doc.truncated) break
+        const cursor = doc.next_cursor
+        if (!doc.source || typeof cursor !== 'string' || seen.has(cursor)) throw new CliError('无效的分页游标')
+        seen.add(cursor)
+        result = await connection.call(tool.name,{...args,cursor})
+      }
+      written = true
+      return JSON.stringify({path,version,bytes})
+    }
     let outputTool = tool.name
     if (fd !== undefined && tool.name === 'experiment_series_export' && typeof result.job_id === 'string') {
       result = await waitForSeries(connection, result.job_id)

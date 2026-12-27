@@ -1,12 +1,20 @@
 use super::*;
+use crate::knowledge::html;
 fn map(v: &Value, fun: fn(&Value) -> Value) -> Value {
     Value::Array(v.as_array().into_iter().flatten().map(fun).collect())
 }
 fn idea(v: &Value) -> Value {
-    remap(
+    let mut view = remap(
         &output(v),
         &[("id", "idea_id"), ("description", "description_md")],
-    )
+    );
+    let text = v["description"].as_str().unwrap_or_default();
+    if html::source(text).is_some() {
+        view["description_md"] = json!(html::preview(text));
+        view["content_format"] = json!("html");
+        view["is_projection"] = json!(true);
+    }
+    view
 }
 fn evidence(v: &Value) -> Value {
     remap(&output(v), &[("id", "evidence_id")])
@@ -29,19 +37,64 @@ fn task(v: &Value) -> Value {
 pub(super) fn execute(n: &str, p: &Value, call: &Invoke) -> Result {
     let mut args = p.clone();
     let channel = match n {
-        "idea_list" => "ideas.list",
-        "idea_create" => "ideas.create",
-        "idea_get" => "ideas.get",
+        "idea_list" => {
+            args = drop_keys(p, &["view"]);
+            if p["view"] == "summary" {
+                documents::limit_summaries(&mut args);
+            }
+            "ideas.list"
+        }
+        "idea_get" => {
+            args = take(p, &["projectId", "ideaId"]);
+            "ideas.get"
+        }
         "idea_delete" => "ideas.delete",
         "idea_history" => "ideas.history",
         "idea_change_status" => "ideas.changeStatus",
-        "idea_derive" => {
-            args = remap(p, &[("parentId", "parentIdeaId")]);
-            "ideas.derive"
-        }
-        "idea_update" => {
-            args = patch(p, &["projectId", "ideaId", "expectedUpdatedAt"]);
-            "ideas.update"
+        "idea_create" | "idea_derive" | "idea_update" => {
+            args = drop_keys(p, documents::OPTIONS);
+            let change = n == "idea_update"
+                && ["description", "descriptionHtml", "edits"]
+                    .iter()
+                    .any(|k| p.get(k).is_some());
+            let previous = if change {
+                Some(call("ideas.get", take(p, &["projectId", "ideaId"]))?)
+            } else {
+                None
+            };
+            let old = previous
+                .as_ref()
+                .map(|v| v["description"].as_str().unwrap_or(""));
+            if let Some(before) = &previous {
+                let is_html = old.and_then(html::source).is_some()
+                    || p.get("descriptionHtml").is_some()
+                    || p.get("edits").is_some();
+                if is_html
+                    && (p["expectedUpdatedAt"] != before["updatedAt"]
+                        || !p["expectedUpdatedAt"].is_string())
+                {
+                    return Err(conflict("Idea version required or changed")
+                        .detail("current_updated_at", before["updatedAt"].clone()));
+                }
+                // A concurrent conversion cannot be overwritten by a legacy Markdown request.
+                if p.get("expectedUpdatedAt").is_none() {
+                    args["expectedUpdatedAt"] = before["updatedAt"].clone();
+                }
+            }
+            if let Some(body) = documents::body(p, "description", "descriptionHtml", old)? {
+                args["description"] = Value::String(body);
+            }
+            match n {
+                "idea_update" => {
+                    args = patch(&args, &["projectId", "ideaId", "expectedUpdatedAt"]);
+                    "ideas.update"
+                }
+                "idea_derive" => {
+                    args = remap(&args, &[("parentId", "parentIdeaId")]);
+                    "ideas.derive"
+                }
+                _ => "ideas.create",
+            }
         }
         "evidence_list" => "ideas.evidence.list",
         "evidence_get" => "ideas.evidence.get",
@@ -115,6 +168,23 @@ pub(super) fn execute(n: &str, p: &Value, call: &Invoke) -> Result {
         _ => return Err(missing("Unknown task operation")),
     };
     let v = call(channel, args)?;
+    if n == "idea_get" && documents::projected(p) {
+        return documents::read(
+            p,
+            &v,
+            v["description"].as_str().unwrap_or(""),
+            "updated_at",
+            &v["updatedAt"],
+        );
+    }
+    if matches!(n, "idea_create" | "idea_derive" | "idea_update")
+        && (v["description"].as_str().and_then(html::source).is_some()
+            || p.get("targetFormat").is_some())
+    {
+        return Ok(
+            json!({"idea":{"idea_id":v["id"],"title":v["title"],"content_format":if p["targetFormat"]=="markdown"{"markdown"}else{"html"},"updated_at":v["updatedAt"]}}),
+        );
+    }
     Ok(match n {
         "idea_get" => {
             let evidence_page = call(
@@ -122,6 +192,24 @@ pub(super) fn execute(n: &str, p: &Value, call: &Invoke) -> Result {
                 json!({"projectId":p["projectId"],"ideaId":p["ideaId"],"limit":200}),
             )?;
             json!({"idea":idea(&drop_keys(&v,&["history","relations"])),"summary":v["evidence"],"evidence":map(&evidence_page["items"],evidence),"relations":output(&v["relations"]),"history":output(&v["history"])})
+        }
+        "idea_list" if p["view"] == "summary" => {
+            let items: Vec<_> = v["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| {
+                    let text = row["description"].as_str().unwrap_or_default();
+                    json!({
+                        "idea_id":row["id"], "title":documents::summary_text(&row["title"]),
+                        "status":row["status"], "updated_at": row["updatedAt"],
+                        "preview":documents::summary_text(&json!(html::preview(text))),
+                        "content_format":if html::source(text).is_some(){"html"}else{"markdown"},
+                        "is_projection":true
+                    })
+                })
+                .collect();
+            json!({"items":items,"next_cursor":v["nextCursor"]})
         }
         "idea_list" | "evidence_list" => {
             json!({"items":map(&v["items"],if n=="idea_list"{idea}else{evidence}),"next_cursor":v["nextCursor"]})

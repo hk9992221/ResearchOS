@@ -90,16 +90,22 @@ impl Data {
             ("task","SELECT t.id,t.title,t.blocked,t.updated_at updatedAt,t.\"column\",coalesce(c.is_done,0) done FROM tasks t LEFT JOIN task_columns c ON c.name=t.\"column\" WHERE t.deleted_at IS NULL"),
             ("db_record","SELECT id,title FROM db_records WHERE deleted_at IS NULL")
         ]{
-            for row in query(c,sql,[])?{rows.insert(key(kind,text(&row,"id")),row);}
+            for mut row in query(c,sql,[])?{
+                let desc=text(&row,"description");
+                if kind=="idea" && super::html::source(desc).is_some(){
+                    row["description"]=json!(super::html::preview(desc));
+                }
+                rows.insert(key(kind,text(&row,"id")),row);
+            }
         }
         let mut notes=query(c,"SELECT id,title,kind,file_path,coalesce(paper_id,'') paperId,created_at createdAt,updated_at updatedAt FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC,id",[])?;
         for note in &mut notes {
             let path = write::note_path(d.root(), pid, text(note, "file_path"))?;
             let bytes = write::read_bytes(&path)?.unwrap_or_default();
             let raw = String::from_utf8_lossy(&bytes);
-            let body = markdown::split(&raw).body;
+            let body = super::html::references(markdown::split(&raw).body);
             rows.insert(key("note", text(note, "id")), note.clone());
-            note["links"] = json!(mentions(body));
+            note["links"] = json!(mentions(&body));
             note["body"] = json!(body);
         }
         let evidence=query(c,"SELECT id,idea_id ideaId,direction,content,source_type sourceType,source_id sourceId,confirmed,created_at createdAt FROM evidence WHERE deleted_at IS NULL ORDER BY created_at DESC,id DESC",[])?;

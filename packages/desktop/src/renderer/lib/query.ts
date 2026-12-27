@@ -189,7 +189,7 @@ export function invalidationKeysFor(entityType: string, projectId: string): Quer
 }
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         // Local IPC: an error is deterministic and surfaces as ErrorState with
@@ -201,6 +201,10 @@ export function createQueryClient(): QueryClient {
       }
     }
   })
+  // Drafts have no active query observer. Keep them until save, discard or
+  // workspace teardown, even when the user spends time on another route.
+  client.setQueryDefaults(['ideaDraft'], { gcTime: Infinity })
+  return client
 }
 
 /* ------------------------------------------------------------ flush hooks */
@@ -209,11 +213,22 @@ export type FlushReason = 'close' | 'switch-workspace' | 'backup' | 'end-session
 export type FlushHandler = (reason: FlushReason, requireSaved: boolean) => void | Promise<void>
 
 const flushHandlers = new Set<FlushHandler>()
+const pendingInputs = new Set<() => void>()
+
+/** Commit active text inputs before writers capture their pending revisions. */
+export function beforeEditorFlush(commit: () => void): () => void {
+  pendingInputs.add(commit)
+  return () => { pendingInputs.delete(commit) }
+}
 
 export async function flushEditors(
   reason: FlushReason,
   requireSaved = reason === 'backup' || reason === 'end-session'
 ): Promise<void> {
+  if (pendingInputs.size) {
+    for (const commit of pendingInputs) commit()
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
   // A failed editor must not skip the others or acknowledge while another
   // editor is still writing. An async callback also catches synchronous throws.
   const results = await Promise.allSettled(

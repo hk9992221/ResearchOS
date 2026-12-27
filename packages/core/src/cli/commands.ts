@@ -14,6 +14,10 @@ export function commandName(name: string): string {
 
 export function toolName(parts: string[]): string {
   if (parts[0] === 'call') return parts.length === 2 ? parts[1]! : ''
+  if (parts.length === 2 && (parts[0] === 'note' || parts[0] === 'idea')) {
+    if (parts[1] === 'read') return parts[0] + '_get'
+    if (parts[1] === 'edit') return parts[0] === 'note' ? 'note_save_body' : 'idea_update'
+  }
   return shortcuts.get(parts.join(' ')) ?? parts.join('_').replaceAll('-', '_').replace(/^folder_/, 'paper_folder_')
 }
 
@@ -23,7 +27,9 @@ export const overview = [
   'researchos dashboard tasks --group upcoming --json',
   'researchos project resume --project ID --json',
   'researchos search --scope global --query "Transformer" --json',
-  'researchos tools --schemas --json',
+  'researchos note read --project P --note-id N --query TEXT --max-chars 600',
+  'researchos idea read --project P --idea-id I --view outline',
+  'researchos tools note --json',
   'researchos backup status --json',
   'researchos paper search "Transformer" --project ID',
   'researchos folder tree --project ID',
@@ -47,6 +53,13 @@ export function help(tool: Tool, json = false, raw = false) {
     props.limit = { ...props.limit, description: `每页条数，默认 ${pageSize}` + (max ? '，上限 ' + max : '') }
   }
   let description = tool.description
+  if (!raw && props.view && ['note_get','idea_get'].includes(tool.name)) {
+    description += ' 用 read 读取摘要，--query 筛选文字，--view source --out FILE 分页导出源码。'
+  }
+  if (!raw && (props.body_html || props.description_html)) {
+    description += ' --format html --file FILE|- 可搭配 --css-file FILE。'
+    if (props.edits) description += ' edit 命令可用 --block-id ID --old TEXT --new TEXT 及原版本局部修改。'
+  }
   if (['report_create', 'report_update'].includes(tool.name) && props.content_md) {
     description += ' CLI 可用 --file FILE 或 --file - 读取 Markdown 正文。'
   }
@@ -148,7 +161,8 @@ function typed(prop: Schema, value: string | undefined, name: string): unknown {
 }
 
 export function argumentsFor(tool: Tool, flags: Flags): Data {
-  const { options, parts } = flags
+  const { parts } = flags
+  const options = new Map(flags.options)
   const backup = tool.name.startsWith('backup_')
   const props = tool.inputSchema.properties
   const args: Data = Object.create(null)
@@ -156,6 +170,31 @@ export function argumentsFor(tool: Tool, flags: Flags): Data {
     if (!Object.hasOwn(props, key)) throw new CliError(backup ? '备份输入包含未知参数' : '不支持参数 ' + key)
     if (Object.hasOwn(args, key)) throw new CliError('重复参数 ' + key)
     args[key] = value
+  }
+  if (parts[0] === 'note' || parts[0] === 'idea') {
+    const htmlField = parts[0] === 'note' ? 'body_html' : 'description_html'
+    if (parts[1] === 'read' && !props.view) throw new CliError('请升级桌面端以支持按段读取')
+    if (parts[1] === 'edit') {
+      if (!props.edits) throw new CliError('请升级桌面端以支持局部编辑')
+      const value = (key: string) => options.get(key)?.[0]
+      if (!value('block-id') || !value('old') || value('new') === undefined) {
+        throw new CliError('edit 需要 --block-id、--old 和 --new')
+      }
+      add('edits',[{block_id:value('block-id'),old_string:value('old'),new_string:value('new')}])
+      for (const key of ['block-id','old','new']) options.delete(key)
+    }
+    if (options.get('format')?.[0] === 'html' && props[htmlField]) {
+      const file = options.get('file')?.[0]
+      if (!file) throw new CliError('请用 --file FILE 或 --file - 指定 HTML')
+      const load = (path:string) => new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(path==='-'?0:path))
+      add(htmlField,load(file))
+      if (options.has('css-file')) {
+        const css = options.get('css-file')?.[0]
+        if (!css || css==='-') throw new CliError('请指定 CSS 文件')
+        add('css_text',load(css))
+      }
+      for (const key of ['format','file','css-file']) options.delete(key)
+    }
   }
   if (options.has('args') && options.has('input')) throw new CliError('--args 和 --input 只能用一个')
   if (parts[0] === 'paper' && parts[1] === 'search' && parts[2] !== undefined) add('q', parts[2])
@@ -206,6 +245,12 @@ export function argumentsFor(tool: Tool, flags: Flags): Data {
         ('paper_ids' in args && (scope.length > 1 || !Array.isArray(args.paper_ids) || !args.paper_ids.length)) ||
         ('q' in args && !String(args.q).trim())) {
       throw new CliError('请单独指定 --ids、筛选条件或 --all 明确导出范围')
+    }
+  }
+  if ((parts[0] === 'note' || parts[0] === 'idea') && parts[1] === 'read') {
+    args.view ??= args.query || args.block_id ? 'text' : 'summary'
+    if (args.view === 'source' && (!flags.out || flags.fields || args.cursor)) {
+      throw new CliError('请用 --view source --out FILE 导出完整源码')
     }
   }
   if (props.limit && args.limit === undefined && parts[0] !== 'call') args.limit = pageSize

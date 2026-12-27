@@ -21,8 +21,40 @@ use super::markdown;
 use super::write;
 
 /// The body limit shared with the Electron create/save paths.
-pub(super) const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 pub(super) const NOTE_KINDS: &[&str] = &["scratchpad", "paper_note", "db_record", "overview"];
+
+/// The MCP list has no body field. Probe only the beginning of each file for
+/// its format, then read more only for an HTML preview, outside the DB lock.
+fn preview(domain: &Domain, pid: &str, item: &mut Value, with_text: bool) -> Option<()> {
+    use std::io::Read;
+    let path = write::note_path(domain.root(), pid, item["filePath"].as_str()?).ok()?;
+    let mut file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.by_ref().take(8192).read_to_end(&mut bytes).ok()?;
+    let initial = String::from_utf8_lossy(&bytes);
+    let split = markdown::split(&initial);
+    if super::html::source(split.body).is_none()
+        && (bytes.len() < 8192
+            || !initial.starts_with("---")
+            || (split.meta.is_some() && split.body.len() >= 32))
+    {
+        return None;
+    }
+    if with_text || super::html::source(split.body).is_none() {
+        file.take(MAX_BODY_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+    }
+    let raw = String::from_utf8_lossy(&bytes);
+    let body = markdown::split(&raw).body;
+    super::html::source(body)?;
+    item["contentFormat"] = json!("html");
+    if with_text {
+        item["preview"] = json!(super::html::preview(body));
+    }
+    Some(())
+}
 
 /* -------------------------------------------------------------------- list */
 
@@ -46,7 +78,7 @@ pub fn list(domain: &Domain, args: &Args) -> Result<Value, AppError> {
     let include_deleted = args.opt_bool("includeDeleted")?.unwrap_or(false);
 
     let handle = domain.project_handle(&project.id)?;
-    with_db(&handle, |conn| {
+    let mut page = with_db(&handle, |conn| {
         let mut where_parts: Vec<String> = Vec::new();
         let mut values: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(kind) = &kind {
@@ -141,16 +173,31 @@ pub fn list(domain: &Domain, args: &Args) -> Result<Value, AppError> {
             items.push(row.to_json(&names));
         }
         Ok(json!({ "items": items, "total": total, "limit": limit, "offset": offset }))
-    })
+    })?;
+    if domain.actor == "mcp" {
+        for item in page["items"].as_array_mut().into_iter().flatten() {
+            preview(
+                domain,
+                &project.id,
+                item,
+                args.get("view").and_then(Value::as_str) == Some("summary"),
+            );
+        }
+    }
+    Ok(page)
 }
 
 /* --------------------------------------------------------------------- get */
 
 pub fn get(domain: &Domain, args: &Args) -> Result<Value, AppError> {
-    let (_, note) = load(domain, args)?;
-    let handle = domain.project_handle(&args.required_str("projectId")?)?;
+    let (project, note) = load(domain, args)?;
+    let handle = domain.project_handle(&project.id)?;
     let names = tags_of(&handle, &note.id)?;
-    Ok(note.to_json(&names))
+    let mut data = note.to_json(&names);
+    if domain.actor == "mcp" && args.get("includeBody") == Some(&Value::Bool(false)) {
+        preview(domain, &project.id, &mut data, false);
+    }
+    Ok(data)
 }
 
 /* ---------------------------------------------------------------- body.get */
@@ -256,6 +303,12 @@ pub fn save_body(domain: &Domain, args: &Args) -> Result<Value, AppError> {
         .unwrap_or_default();
     let disk_hash = previous.as_deref().map(write::hash_of).unwrap_or_default();
     let disk = markdown::split(&disk_text);
+    if super::html::unsupported(disk.body) {
+        return Err(AppError::new(
+            ErrorCode::Conflict,
+            "Unknown HTML version is read-only",
+        ));
+    }
     let tags = tags_of(&handle, &note_id)?;
     let meta = markdown::merge_meta(
         markdown::meta_from_row(
@@ -469,7 +522,7 @@ pub fn history_list(domain: &Domain, args: &Args) -> Result<Value, AppError> {
     with_db(&handle, |conn| {
         let mut statement = conn
             .prepare(
-                "SELECT id, saved_at AS savedAt, substr(markdown,1,100) AS preview
+                "SELECT id, saved_at AS savedAt, CASE WHEN markdown GLOB '<!-- researchos:html:v*' THEN markdown ELSE substr(markdown,1,100) END AS preview
                    FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 10",
             )
             .map_err(sql_error)?;
@@ -478,7 +531,7 @@ pub fn history_list(domain: &Domain, args: &Args) -> Result<Value, AppError> {
                 Ok(json!({
                     "id": row.get::<_, i64>(0)?,
                     "savedAt": row.get::<_, String>(1)?,
-                    "preview": row.get::<_, String>(2)?,
+                    "preview": super::html::text(&row.get::<_, String>(2)?).chars().take(100).collect::<String>(),
                 }))
             })
             .map_err(sql_error)?

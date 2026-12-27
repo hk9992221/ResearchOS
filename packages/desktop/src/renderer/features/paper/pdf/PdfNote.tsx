@@ -8,6 +8,9 @@ import { useT } from '../../../i18n'
 import { routeHref } from '../../../routes'
 import { hasPaperLocation, paperLocationHref, type PaperLocation } from '../../../lib/paper-location'
 import { pushToast } from '../../../state/toasts'
+import { useHtmlEnabled } from '../../html/DocumentBody'
+import { NoteDocument } from '../../notes/NoteDocument'
+import { htmlSource, isUnknownPage } from '@researchos/shared'
 import { MarkdownEditor } from '../../notes/MarkdownEditor'
 import { NoteHistory } from '../../notes/NoteHistory'
 import { parseRosTarget, routeKindForReference } from '../../notes/reference'
@@ -37,7 +40,9 @@ export function usePdfNote(projectId: string | null, paperId: string, archived: 
     enabled: requested && projectId !== null && paperId !== ''
   })
   const note = requested ? query.data : undefined
-  const readOnly = archived || (!!note && unavailable(note))
+  const enabled = useHtmlEnabled()
+  const locked = (value:string) => isUnknownPage(value) || (!enabled && htmlSource(value) !== null)
+  const readOnly = archived || (!!note && (unavailable(note) || locked(note.bodyMd)))
   const editor = useBodyEditor({
     projectId,
     paperId,
@@ -63,7 +68,7 @@ export function usePdfNote(projectId: string | null, paperId: string, archived: 
     if (!projectId || archived) throw new Error(t('pages.paper.banner_create_fail'))
     const current = await client.fetchQuery(options)
     if (current !== null) {
-      if (unavailable(current)) throw new Error(t('pages.paper.banner_save_fail'))
+      if (unavailable(current) || locked(current.bodyMd)) throw new Error(t('pages.paper.banner_save_fail'))
       return current
     }
     setBusyAction('create')
@@ -202,6 +207,8 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
       )}
       {(editor.error || error) && <Banner tone="danger">{editor.error ?? error}</Banner>}
       <div className={styles.pdfEditor}>
+        <NoteDocument projectId={projectId} noteId={note.note.id} value={editor.text} readOnly={disabled}
+          onChange={editor.change} onEditingChange={editor.setEditing} onSave={editor.flush} onOpenReference={openReference}>
         <MarkdownEditor
           key={note.note.id}
           value={editor.text}
@@ -212,6 +219,7 @@ export function PdfNote({ projectId, paperId, model, onJump }: {
           onSave={() => { if (!disabled) void editor.flush() }}
           onOpenReference={openReference}
         />
+        </NoteDocument>
       </div>
       <div className={styles.pdfSave}>
         <span role="status">

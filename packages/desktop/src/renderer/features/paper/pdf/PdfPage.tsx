@@ -29,6 +29,7 @@ import {
 } from '../../../design/components'
 import { iconFor } from '../../../app/icons'
 import { useCurrentProject } from '../../../app/useCurrentProject'
+import { appendPage, htmlQuote, htmlSource, htmlAttribute } from '@researchos/shared'
 import { useT } from '../../../i18n'
 import { queryKeys } from '../../../lib/query'
 import { consumePaperLocation, hasPaperLocation, readPaperLocation, resolvePaperLocation, type PaperLocation } from '../../../lib/paper-location'
@@ -585,7 +586,12 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
       const { anchor } = pendingText.current
       pendingText.current = null
       const link = 'ros://paper/' + paperId + '#anchor=' + anchor.id
-      if (!editor.text.includes('(' + link + ')')) {
+      if (htmlSource(editor.text) !== null) {
+        if (!editor.text.includes('href="' + htmlAttribute(link) + '"')) {
+          const label = t(anchor.locator.language === 'source' ? 'pages.pdf.original' : 'pages.pdf.chinese')
+          editor.change(appendPage(editor.text, htmlQuote(anchor.quote, link, label)))
+        }
+      } else if (!editor.text.includes('(' + link + ')')) {
         const quote = anchor.quote.split(/\r?\n/u).map(line => '> ' + line).join('\n')
         const label = t(anchor.locator.language === 'source' ? 'pages.pdf.original' : 'pages.pdf.chinese')
         editor.change(editor.text + (editor.text ? '\n\n' : '') + quote + '\n\n[' + label + '](' + link + ')\n')
@@ -607,7 +613,12 @@ function PdfReader({ resolvedProjectId, paperId, archived, root, progressKey, ed
     pendingExcerpt.current = null
     const suffix = annotation.locator?.revisionId ? '&revision=' + encodeURIComponent(annotation.locator.revisionId) : ''
     const link = `ros://paper/${paperId}#page=${selected.pageNo}&annotation=${encodeURIComponent(annotation.id)}${suffix}`
-    if (!editor.text.includes(`(${link})`)) {
+    if (htmlSource(editor.text) !== null) {
+      if (!editor.text.includes('href="' + htmlAttribute(link) + '"')) {
+        const marker = t('pages.pdf.page_marker', { page: selected.pageNo })
+        editor.change(appendPage(editor.text, htmlQuote(selected.quote, link, marker)))
+      }
+    } else if (!editor.text.includes(`(${link})`)) {
       const quoted = selected.quote.split(/\r?\n/u).map((line) => `> ${line}`).join('\n')
       const marker = t('pages.pdf.page_marker', { page: selected.pageNo })
       const separator = editor.text === '' || editor.text.endsWith('\n\n') ? '' : editor.text.endsWith('\n') ? '\n' : '\n\n'

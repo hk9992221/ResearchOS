@@ -1,3 +1,6 @@
+import { appendPage, htmlAttribute, htmlQuote, htmlSource, isUnknownPage } from '@researchos/shared'
+import { useHtmlEnabled, withinLimit } from '../html/DocumentBody'
+import { NoteDocument } from './NoteDocument'
 import { pushToast } from '../../state/toasts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -129,6 +132,12 @@ export default function NoteEditorPage({
     hash: body?.hash
   })
   const { text: markdown, state: saveState, conflict, flush } = editor
+
+  const htmlEnabled = useHtmlEnabled()
+  const isPage = htmlSource(markdown) !== null || isUnknownPage(markdown)
+  const bodyLocked = readOnly || !editor.ready || isUnknownPage(markdown) || (isPage && !htmlEnabled)
+  const latestBody = useRef({ markdown, noteId, bodyLocked })
+  latestBody.current = { markdown, noteId, bodyLocked }
 
   const linksQuery = useQuery({
     queryKey: ['notes', projectId ?? 'none', 'links', noteId],
@@ -286,17 +295,21 @@ export default function NoteEditorPage({
     try {
       const picked = await ipc.invoke('app.pickFile', {
         title: t('pages.notes.image_insert'),
-        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'svg'] }]
+        filters: [{ name: 'Images', extensions: isPage ? ['png','jpg','jpeg','webp','gif'] : ['png', 'jpg', 'jpeg', 'webp', 'svg'] }]
       })
       if (picked.canceled || picked.paths.length === 0) return
       const attachment = await notesApi.addAttachment(projectId, noteId, picked.paths[0] ?? '')
       const path = `../attachments/${noteId}/${attachment.fileName}`
       const image = `\n![${attachment.fileName}](${path})\n`
-      const next = `${markdown}${image}`
-      editor.change(next)
       await queryClient.invalidateQueries({
         queryKey: ['notes', projectId, 'attachments', noteId]
       })
+      const latest = latestBody.current
+      if (latest.noteId !== noteId || latest.bodyLocked) return
+      const next = htmlSource(latest.markdown) === null ? latest.markdown + image :
+        appendPage(latest.markdown, '<img src="' + htmlAttribute(path) + '" alt="' + htmlAttribute(attachment.fileName) + '">')
+      if (!withinLimit(next)) throw Error(t('html.note_limit'))
+      editor.change(next)
     } catch (cause) {
       setError(cause)
     } finally {
@@ -502,28 +515,28 @@ export default function NoteEditorPage({
           </span>
         </div>
         <div className={styles.editorActions} role="toolbar" aria-label={t('pages.notes.editor_title')}>
-          <Tabs
+          {!isPage && <Tabs
             label={t('pages.notes.mode_label')}
             items={(['source', 'split', 'preview'] as const).map((id) => ({ id, label: t(MODE_LABEL[id]) }))}
             value={mode}
             onChange={(id) => setMode(id as EditorMode)}
-          />
-          <Button variant="ghost" size="sm" icon={iconFor('fileText')} disabled={readOnly || busy} onClick={() => void insertImage()}>
+          />}
+          <Button variant="ghost" size="sm" icon={iconFor('fileText')} disabled={bodyLocked || busy} onClick={() => void insertImage()}>
             {t('pages.notes.image_insert')}
           </Button>
-          <NoteHistory editor={editor} readOnly={readOnly} />
-          <Button variant="ghost" size="sm" disabled={missing} onClick={async () => {
+          <NoteHistory editor={editor} readOnly={bodyLocked} />
+          {!isPage && <Button variant="ghost" size="sm" disabled={missing} onClick={async () => {
             try {
               if (!readOnly && !(await flush())) throw new Error(t('writing.unsaved'))
               const current = await notesApi.body(projectId, noteId)
               setWriting({ hash: current.hash, markdown: current.markdown })
             } catch (cause) { setError(cause) }
-          }}>{t('writing.title')}</Button>
+          }}>{t('writing.title')}</Button>}
           <Button variant="ghost" size="sm" aria-pressed={studyOpen} onClick={() => { setStudyOpen(value => !value); if (!studyOpen) setMode('source') }}>
             {t(studyOpen ? 'lecture.close_pane' : 'lecture.second_pane')}
           </Button>
-          <Button variant="ghost" size="sm" disabled={readOnly} onClick={() => void copyBlock()}>{t('lecture.copy_block')}</Button>
-          <Button variant="ghost" size="sm" disabled={readOnly} onClick={openQuestion}>{t('lecture.convert_question')}</Button>
+          {!isPage && <><Button variant="ghost" size="sm" disabled={readOnly} onClick={() => void copyBlock()}>{t('lecture.copy_block')}</Button>
+          <Button variant="ghost" size="sm" disabled={readOnly} onClick={openQuestion}>{t('lecture.convert_question')}</Button></>}
           {lecture && <>
             <Button variant="ghost" size="sm" disabled={readOnly || busy} onClick={() => setCourseOpen(true)}>{t('lecture.course_database')}</Button>
             <Button variant="ghost" size="sm" disabled={readOnly || busy} onClick={() => void toggleReviewed()}>{t(lecture.reviewed ? 'lecture.review_pending' : 'lecture.review_done')}</Button>
@@ -567,7 +580,9 @@ export default function NoteEditorPage({
       </div>
 
       <StudySplit open={studyOpen} storageKey={'researchos.study.width:' + JSON.stringify([workspaceQuery.data?.root, projectId])}
-        primary={<div className={styles.editorBody} data-mode={studyOpen ? 'source' : mode}>
+        primary={<NoteDocument projectId={projectId} noteId={noteId} value={markdown} readOnly={bodyLocked}
+          onChange={editor.change} onEditingChange={editor.setEditing} onSave={flush} query={jump?.query || jump?.heading} onOpenReference={openReference}>
+        <div className={styles.editorBody} data-mode={studyOpen ? 'source' : mode}>
         {(studyOpen || mode !== 'preview') && (
           <div className={styles.editorPane}>
             <MarkdownEditor
@@ -601,10 +616,18 @@ export default function NoteEditorPage({
             />
           </div>
         )}
-      </div>} secondary={<NoteReadingPane key={JSON.stringify([noteId,studyPaper,studyNote,studyPage])} projectId={projectId} noteId={noteId}
+      </div></NoteDocument>} secondary={<NoteReadingPane key={JSON.stringify([noteId,studyPaper,studyNote,studyPage])} projectId={projectId} noteId={noteId}
         initialPaper={studyPaper} initialNote={studyNote} initialPage={studyPaper && params.has('page') ? studyPage : undefined}
         root={workspaceQuery.data?.root ?? null} handoutPaperId={lecture?.handoutPaperId} visible={studyOpen}
-        readOnly={readOnly || !editor.ready} onInsert={value => editorControls.current?.insert(value) ?? false}
+        readOnly={bodyLocked} onInsert={(value, quote, href, label) => {
+          const latest = latestBody.current
+          if (latest.bodyLocked || latest.noteId !== noteId) return false
+          if (htmlSource(latest.markdown) === null) return editorControls.current?.insert(value) ?? false
+          const next = appendPage(latest.markdown, htmlQuote(quote, href, label))
+          if (!withinLimit(next)) throw Error(t('html.note_limit'))
+          editor.change(next)
+          return true
+        }}
         onOpenNote={id => { const href = routeHref('note', { projectId, entityId: id }); if (href) void leaveFor(href) }} />} />
 
       {lecture && courseOpen && <CourseDatabaseDialog projectId={projectId} root={workspaceQuery.data?.root ?? null}

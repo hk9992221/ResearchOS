@@ -1,6 +1,7 @@
 use super::*;
 mod charts;
 mod dashboard;
+mod documents;
 mod experiments;
 mod kanban;
 mod notes;

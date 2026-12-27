@@ -2,7 +2,6 @@
 //! the gateway. Preview ids are recovered from the workspace's job journal.
 use super::*;
 use crate::contracts::{JobRequest, JobState};
-use std::io::Read;
 
 type ChatFn = dyn Fn(&WorkspaceSession, &Value) -> Result + Send + Sync;
 pub(super) type Chat = Arc<ChatFn>;
@@ -150,7 +149,8 @@ impl WorkflowHandler {
         self.enqueue(ctx,"ideas.evidence_extract",v.clone(),move|handler,ctx,job|{
  let pid=req(&input,"projectId")?;let parent=req(&input,"ideaId")?;
  let (idea,sources)=handler.project(ctx,pid,true,|p|{
- let idea=ideas::idea(p,parent,false)?;
+ let mut idea=ideas::idea(p,parent,false)?;
+ compact_idea(&mut idea,4000);
  let mut sources=vec![];let mut seen=HashSet::new();let mut budget=24000;
  for r in input["sourceRefs"].as_array().unwrap(){
  let ty=s(r,"type");let key=s(r,"id");
@@ -251,7 +251,8 @@ impl WorkflowHandler {
     pub(super) fn suggest(&self, ctx: &RequestContext, pid: &str, v: &Value) -> Result {
         let target = s(v, "ideaId");
         let (context,gaps)=self.project(ctx,pid,true,|p|{
- let ideas=if target.is_empty(){rows(p.db,"SELECT id,title,substr(description,1,1000) description,status FROM ideas WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 25",[])?}else{vec![ideas::idea(p,target,false)?]};
+ let mut ideas=if target.is_empty(){rows(p.db,"SELECT id,title,CASE WHEN description GLOB '<!-- researchos:html:v*' THEN description ELSE substr(description,1,1000) END description,status FROM ideas WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 25",[])?}else{vec![ideas::idea(p,target,false)?]};
+ for idea in &mut ideas { compact_idea(idea,1000); }
  let tasks=rows(p.db,"SELECT id,title,blocked FROM tasks WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 50",[])?;
  let mut gaps=vec![];
  for idea in &ideas{
@@ -285,6 +286,16 @@ impl WorkflowHandler {
     }
 }
 
+fn compact_idea(idea: &mut Value, limit: usize) {
+    let desc = s(idea, "description");
+    if crate::knowledge::html::source(desc).is_some() {
+        idea["description"] = json!(crate::knowledge::html::text(desc)
+            .chars()
+            .take(limit)
+            .collect::<String>());
+    }
+}
+
 fn note_text(p: &Project, key: &str) -> Result<String> {
     let file = one(
         p.db,
@@ -305,13 +316,9 @@ fn note_text(p: &Project, key: &str) -> Result<String> {
     {
         return Err(AppError::new(ErrorCode::PathEscape, "笔记路径越界"));
     }
-    let mut bytes = vec![];
-    std::fs::File::open(path)
-        .map_err(|_| missing())?
-        .take(65536)
-        .read_to_end(&mut bytes)
-        .map_err(|_| missing())?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let file = std::fs::File::open(path).map_err(|_| missing())?;
+    crate::knowledge::html::read_for_context(file, crate::knowledge::MAX_BODY_BYTES)
+        .map_err(|_| missing())
 }
 pub(super) fn bad_output() -> AppError {
     AppError::new(ErrorCode::AiOutputInvalid, "模型返回格式无效")

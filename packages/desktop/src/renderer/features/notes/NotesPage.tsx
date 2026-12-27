@@ -22,6 +22,7 @@ import {
 } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { iconFor } from '../../app/icons'
+import { DocumentBody, useHtmlEnabled } from '../html/DocumentBody'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
@@ -83,6 +84,8 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
   const [tab, setTab] = useState<NotesTab>('scratchpad')
   const [search, setSearch] = useState('')
   const [tags, setTags] = useState<readonly string[]>([])
+  const htmlEnabled = useHtmlEnabled()
+  const [initialBody, setInitialBody] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -164,10 +167,11 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
         title: title.trim(),
         description: description.trim() === '' ? undefined : description.trim(),
         kind,
-        bodyMd: noteTemplate(kind === 'scratchpad' ? template : 'blank', t, { ...lecture, topic: lecture.topic || title.trim() }),
+        bodyMd: template === 'blank' && initialBody ? initialBody : noteTemplate(kind === 'scratchpad' ? template : 'blank', t, { ...lecture, topic: lecture.topic || title.trim() }),
         lecture: kind === 'scratchpad' && template === 'lecture' ? { ...lecture, topic: lecture.topic || title.trim() } : undefined
       })
       setCreateOpen(false)
+      setInitialBody('')
       setTitle('')
       setDescription('')
       setTemplate('blank')
@@ -229,7 +233,7 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
               variant="primary"
               icon={iconFor('plus')}
               disabled={archived}
-              onClick={() => { setTemplate('blank'); setLecture(initialLecture()); setCreateOpen(true) }}
+              onClick={() => { setTemplate('blank'); setLecture(initialLecture()); setInitialBody(''); setCreateOpen(true) }}
             >
               {t('pages.notes.btn_create')}
             </Button>
@@ -393,7 +397,7 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
           </>
         }
       >
-        {kind === 'scratchpad' && <SelectField label={t('lecture.template')} value={template}
+        {kind === 'scratchpad' && !initialBody && <SelectField label={t('lecture.template')} value={template}
           options={['blank', 'lecture', 'meeting', 'reading', 'experiment'].map(value => ({ value, label: t('lecture.template_' + value) }))}
           onChange={value => setTemplate(value as NoteTemplate)} />}
         {kind === 'scratchpad' && template === 'lecture' && <LectureFields projectId={projectId} value={lecture} onChange={setLecture} />}
@@ -409,6 +413,11 @@ export default function NotesPage({ projectId: routeProjectId }: NotesPageProps)
           value={description}
           onChange={setDescription}
         />
+        {htmlEnabled && template === 'blank' && <DocumentBody value={initialBody} readOnly={busy}
+          onChange={setInitialBody} onTitle={value => setTitle(old => old.trim() ? old : value)}>
+          <textarea aria-label={t('html.new_note')} placeholder={t('html.new_note')} rows={3}
+            value={initialBody} onChange={event => setInitialBody(event.target.value)} />
+        </DocumentBody>}
       </Modal>
 
       <ConfirmDialog

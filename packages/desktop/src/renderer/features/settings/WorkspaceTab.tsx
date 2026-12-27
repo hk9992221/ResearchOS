@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 
-import { Banner, Button, Card, ErrorState, Row, Rows, SelectField, Skeleton } from '../../design/components'
+import { useHtmlEnabled, setHtmlEnabled } from '../html/DocumentBody'
+import { Banner, Button, Card, ErrorState, Row, Rows, SelectField, Skeleton, SwitchField } from '../../design/components'
 import { isThemeMode, THEME_MODES, useThemeStore } from '../../design/theme'
 import { useI18n, useT } from '../../i18n'
 import { ipc } from '../../lib/ipc'
@@ -11,6 +12,7 @@ import styles from './Settings.module.css'
 export function WorkspaceTab(): JSX.Element {
   const t = useT()
   const { language, preference, available, setLanguage } = useI18n()
+  const htmlEnabled = useHtmlEnabled()
   const mode = useThemeStore(state => state.mode)
   const setMode = useThemeStore(state => state.setMode)
 
@@ -33,6 +35,7 @@ export function WorkspaceTab(): JSX.Element {
             options={THEME_MODES.map(value => ({ value, label: t('shell.theme.' + value) }))}
             onChange={value => { if (isThemeMode(value)) setMode(value) }}
           />
+          <SwitchField label={t('html.enabled')} checked={htmlEnabled} onChange={setHtmlEnabled} />
         </div>
       </Card>
       <WorkspaceInfo />

@@ -30,6 +30,7 @@ import {
   Skeleton
 } from '../../design/components'
 import { useCurrentProject } from '../../app/useCurrentProject'
+import { NoteDocument } from '../notes/NoteDocument'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { routeHref } from '../../routes'
@@ -507,6 +508,8 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
                 </div>
               }
             >
+              <NoteDocument projectId={resolvedProjectId} noteId={note?.note.id} value={editor.text}
+                onChange={editor.change} onEditingChange={editor.setEditing} readOnly={readonly || !editor.ready} onSave={editor.flush}>
               <label className={styles.field}>
                 <span className="visually-hidden">{t('pages.paper.field_body')}</span>
                 <textarea
@@ -518,6 +521,7 @@ function PaperDetail({ resolvedProjectId, paperId, archived }: {
                   onChange={(event) => editor.change(event.target.value)}
                 />
               </label>
+              </NoteDocument>
             </Card>
           )}
         </div>

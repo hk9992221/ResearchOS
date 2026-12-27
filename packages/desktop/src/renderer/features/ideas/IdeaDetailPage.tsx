@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -18,7 +18,9 @@ import {
   TextInput
 } from '../../design/components'
 import { useT } from '../../i18n'
-import { queryKeys } from '../../lib/query'
+import { htmlSource, isUnknownPage } from '@researchos/shared'
+import { DocumentBody } from '../html/DocumentBody'
+import { queryKeys, registerFlushHandler } from '../../lib/query'
 import { routeHref } from '../../routes'
 import { useCurrentProject } from '../../app/useCurrentProject'
 import { ideasApi } from './api'
@@ -74,6 +76,14 @@ export default function IdeaDetailPage({
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [dirty, setDirty] = useState(false)
+  const [editing,setEditing]=useState(false)
+  const [external, setExternal] = useState<IdeaDetail | null>(null)
+  type Revision = Pick<IdeaDetail,'id'|'description'|'updatedAt'>
+  const baseline = useRef<Revision | null>(null)
+  const workspace = queryClient.getQueryData<{ root?: string }>(queryKeys.workspace.status())?.root
+  const draftKey = ['ideaDraft',workspace,projectId,entityId] as const
+  const draft = useRef('')
+  const activeSave = useRef<Promise<boolean> | null>(null)
   const [titleBusy, setTitleBusy] = useState(false)
   const [saveBusy, setSaveBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -100,11 +110,46 @@ export default function IdeaDetailPage({
   // the buffer so a save can never write one idea's text onto another.
   useEffect(() => {
     if (detail === undefined) return
-    setTitle(detail.title)
+    const previous = baseline.current
+    if (previous?.id !== detail.id) {
+      setTitle(detail.title)
+      setReasonExpanded(false)
+      setActionError(null)
+      const pending=queryClient.getQueryData<{base:Revision;value:string}>(draftKey)
+      if (pending?.value===detail.description) queryClient.removeQueries({queryKey:draftKey,exact:true})
+      if (pending && pending.value!==detail.description && !archived) {
+        const conflict=pending.base.description!==detail.description
+        baseline.current=conflict?pending.base:detail
+        draft.current=pending.value
+        setDescription(pending.value)
+        setDirty(true)
+        setExternal(conflict?detail:null)
+        return
+      }
+    } else if (editing || activeSave.current) {
+      if (detail.description !== previous.description && detail.description !== draft.current) setExternal(detail)
+      else if (detail.description===previous.description) baseline.current=detail
+      return
+    } else if (draft.current !== previous.description && draft.current !== detail.description) {
+      if (detail.description !== previous.description) setExternal(detail)
+      else baseline.current = detail
+      return
+    }
+    baseline.current = detail
+    draft.current = detail.description
     setDescription(detail.description)
     setDirty(false)
-    setReasonExpanded(false)
-  }, [detail?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    setExternal(null)
+  }, [detail, editing, saveBusy])
+
+  useEffect(() => registerFlushHandler(async () => {
+    if (!detail || archived || !dirty) return
+    if (!await saveDescription()) throw Error(t('html.save_error'))
+  }))
+
+  async function leaveFor(href:string) {
+    if (!dirty || await saveDescription()) navigate(href)
+  }
 
   const back = async (): Promise<void> => {
     if (dirty && !(await saveDescription())) return
@@ -196,20 +241,34 @@ export default function IdeaDetailPage({
   }
 
   async function saveDescription(): Promise<boolean> {
-    if (!dirty) return true
+    const base = baseline.current
+    if (activeSave.current) return activeSave.current
+    if (!base || base.id !== entityId || !projectId || archived || external) return false
+    const submitted = draft.current
+    if (submitted === base.description) return true
     setSaveBusy(true)
     setActionError(null)
-    try {
-      await ideasApi.update(projectId as string, entityId as string, { description })
-      setDirty(false)
+    const request = ideasApi.update(projectId, base.id, { description: submitted }, base.updatedAt)
+    activeSave.current = request.then(async saved => {
+      if (baseline.current?.id === base.id) {
+        baseline.current = saved
+        if (draft.current === submitted) queryClient.removeQueries({queryKey:draftKey,exact:true})
+        else queryClient.setQueryData(draftKey,{base:{id:saved.id,description:saved.description,updatedAt:saved.updatedAt},value:draft.current})
+        setDirty(draft.current !== submitted)
+      }
       await invalidate()
-      return true
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : t('pages.ideas.toast_description_fail'))
+      return draft.current === submitted
+    }).catch(async (cause: unknown) => {
+      if (baseline.current?.id === base.id) {
+        setActionError(cause instanceof Error ? cause.message : t('pages.ideas.toast_description_fail'))
+        await detailQuery.refetch()
+      }
       return false
-    } finally {
+    }).finally(() => {
+      activeSave.current = null
       setSaveBusy(false)
-    }
+    })
+    return activeSave.current
   }
 
   const readiness = readinessQuery.data?.ideas.find((item) => item.ideaId === entityId)
@@ -351,13 +410,46 @@ export default function IdeaDetailPage({
       {tab === 'overview' && (
         <div className={styles.overview}>
           <div className={styles.overviewMain}>
+            {external && <Banner tone="warning" title={t('html.conflict')}>
+              <DocumentBody value={external.description} readOnly><pre>{external.description}</pre></DocumentBody>
+              <Button size="sm" onClick={() => {
+                queryClient.removeQueries({queryKey:draftKey,exact:true})
+                baseline.current = external
+                draft.current = external.description
+                setDescription(external.description)
+                setExternal(null)
+                setActionError(null)
+                setDirty(false)
+              }}>{t('html.reload')}</Button>
+              {!isUnknownPage(external.description) && <Button size="sm" variant="secondary" onClick={() => {
+                baseline.current = external
+                queryClient.setQueryData(draftKey,{base:{id:external.id,description:external.description,updatedAt:external.updatedAt},value:draft.current})
+                setExternal(null)
+                setActionError(null)
+              }}>{t('html.keep')}</Button>}
+            </Banner>}
             <MarkdownEditor
+              key={detail.id}
+              onSave={saveDescription}
+              onEditingChange={setEditing}
+              onCreate={async (value, name) => {
+                if (!await saveDescription()) throw Error(t('html.save_error'))
+                const idea = await ideasApi.create(projectId, name, value)
+                await invalidate()
+                const href = routeHref('idea', { projectId, entityId: idea.id })
+                if (href) navigate(href)
+              }}
               label={t('pages.ideas.overview_card')}
               value={description}
               readOnly={archived}
               onChange={(value) => {
+                draft.current = value
+                const base=baseline.current
+                if (base && value!==base.description) {
+                  queryClient.setQueryData(draftKey,{base:{id:base.id,description:base.description,updatedAt:base.updatedAt},value})
+                } else queryClient.removeQueries({queryKey:draftKey,exact:true})
                 setDescription(value)
-                setDirty(true)
+                setDirty(value !== baseline.current?.description)
               }}
             />
             <div className={styles.panelActions}>
@@ -365,7 +457,7 @@ export default function IdeaDetailPage({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={archived || !dirty || saveBusy}
+                disabled={archived || (!dirty && htmlSource(description) === null) || saveBusy || !!external}
                 onClick={() => void saveDescription()}
               >
                 {t('pages.ideas.btn_save')}
@@ -407,7 +499,7 @@ export default function IdeaDetailPage({
                           key={ref.id}
                           type="button"
                           className={styles.linkButton}
-                          onClick={() => navigate(href)}
+                          onClick={() => void leaveFor(href)}
                         >
                           {ref.title}
                         </button>
@@ -463,7 +555,7 @@ export default function IdeaDetailPage({
         onDerived={(child) => {
           setDeriveOpen(false)
           const href = routeHref('idea', { projectId, entityId: child.id })
-          if (href !== undefined) navigate(href)
+          if (href !== undefined) void leaveFor(href)
         }}
       />
       <ConfirmDialog

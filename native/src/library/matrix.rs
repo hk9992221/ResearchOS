@@ -203,7 +203,8 @@ fn sources(l: &Literature, p: &str, row: &Value, notes: bool) -> Result<(Vec<Val
                 .flat_map(|m| m.values())
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>();
-            content.push(text(&note, "bodyMd"));
+            let body = crate::knowledge::html::text(text(&note, "bodyMd"));
+            content.push(&body);
             add("note", Value::Null, &content.join("\n"), 6000, Value::Null);
         }
     }

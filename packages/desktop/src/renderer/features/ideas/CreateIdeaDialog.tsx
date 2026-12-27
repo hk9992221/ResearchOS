@@ -1,3 +1,4 @@
+import { DocumentBody } from '../html/DocumentBody'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -105,6 +106,8 @@ export function CreateIdeaDialog({
           <label className={styles.fieldLabel} htmlFor="idea-create-description">
             {t('pages.ideas.field_description')}
           </label>
+          <DocumentBody idea value={description} onChange={setDescription} readOnly={busy}
+            onTitle={value => setTitle(old => old.trim() ? old : value)}>
           <textarea
             id="idea-create-description"
             className={styles.textarea}
@@ -112,6 +115,7 @@ export function CreateIdeaDialog({
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
+          </DocumentBody>
         </div>
       </div>
     </Modal>

@@ -1,3 +1,4 @@
+import { DocumentBody } from '../html/DocumentBody'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Banner, Button, EmptyState, IconButton, Modal, SelectField, Skeleton } from '../../design/components'
@@ -73,7 +74,9 @@ export function NoteHistory({ editor, readOnly }: {
               }))}
               onChange={(id) => setChoice(Number(id))}
             />
-            {version.isPending ? <Skeleton /> : <pre className={styles.versionPreview}>{version.data?.markdown}</pre>}
+            {version.isPending ? <Skeleton /> : <DocumentBody key={selected.id} readOnly value={version.data?.markdown ?? ''}>
+              <pre className={styles.versionPreview}>{version.data?.markdown}</pre>
+            </DocumentBody>}
           </>
         )}
       </Modal>

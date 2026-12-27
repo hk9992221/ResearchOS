@@ -44,6 +44,9 @@ pub(super) fn run(p: &Project, c: &str, v: &Value) -> Result {
                         s(&old, "title")
                     };
                     let desc = if patch.get("description").is_some() {
+                        if crate::knowledge::html::unsupported(s(&old, "description")) {
+                            return Err(conflict("Unknown HTML version is read-only"));
+                        }
                         bounded(opt(patch, "description")?, 100000)?
                     } else {
                         s(&old, "description")
@@ -286,12 +289,34 @@ fn list(p: &Project, v: &Value) -> Result {
         choice(status, STATES)?;
     }
     let query = opt(v, "q")?.trim();
-    let args = params![
-        flag(v, "includeDeleted")?,
-        json!(statuses).to_string(),
-        query
-    ];
-    let cond=" FROM ideas i WHERE (deleted_at IS NOT NULL)=?1 AND (?2='[]' OR status IN (SELECT value FROM json_each(?2))) AND (instr(lower(title),lower(?3)) OR instr(lower(description),lower(?3)))";
+    // Filter HTML before counting and paging. Searching raw markup would
+    // match selectors and miss words containing decoded character references.
+    let deleted = flag(v, "includeDeleted")?;
+    let statuses = json!(statuses).to_string();
+    let mut matching = Vec::new();
+    if !query.is_empty() {
+        let needle = query.to_lowercase();
+        let mut statement =
+            p.db.prepare(
+                "SELECT id,description FROM ideas WHERE (deleted_at IS NOT NULL)=?1
+            AND (?2='[]' OR status IN (SELECT value FROM json_each(?2)))
+            AND description GLOB '<!-- researchos:html:v*'",
+            )
+            .sql()?;
+        let mut records = statement.query(params![deleted, statuses]).sql()?;
+        while let Some(row) = records.next().sql()? {
+            let body: String = row.get(1).sql()?;
+            if crate::knowledge::html::text(&body)
+                .to_lowercase()
+                .contains(&needle)
+            {
+                matching.push(row.get::<_, String>(0).sql()?);
+            }
+        }
+    }
+    let matches = json!(matching).to_string();
+    let args = params![deleted, statuses, query, matches];
+    let cond=" FROM ideas i WHERE (deleted_at IS NOT NULL)=?1 AND (?2='[]' OR status IN (SELECT value FROM json_each(?2))) AND (?3='' OR instr(lower(title),lower(?3)) OR CASE WHEN description GLOB '<!-- researchos:html:v*' THEN i.id IN (SELECT value FROM json_each(?4)) ELSE instr(lower(description),lower(?3)) END)";
     let total = count(p.db, &format!("SELECT count(*){cond}"), args)?;
     let cur = cursor(v, "updated_desc")?.unwrap_or_default();
     let limit = limit(v);
@@ -304,7 +329,7 @@ fn list(p: &Project, v: &Value) -> Result {
  (SELECT count(*) FROM entity_relations WHERE dst_type='idea' AND dst_id=i.id AND relation='validates' AND src_type='experiment') linked_experiments,
  (SELECT dst_id FROM entity_relations WHERE src_type='idea' AND src_id=i.id AND relation='derived_from' ORDER BY created_at,id LIMIT 1) derived_from_id,
  (SELECT j.title FROM entity_relations r JOIN ideas j ON j.id=r.dst_id WHERE r.src_type='idea' AND r.src_id=i.id AND r.relation='derived_from' ORDER BY r.created_at,r.id LIMIT 1) derived_from_title
- {cond} AND (?4='' OR (i.updated_at,i.id)<(?4,?5)) ORDER BY i.updated_at DESC,i.id DESC LIMIT ?6"),params![flag(v,"includeDeleted")?,json!(statuses).to_string(),query,s(&cur,"key"),s(&cur,"id"),limit+1])?;
+ {cond} AND (?5='' OR (i.updated_at,i.id)<(?5,?6)) ORDER BY i.updated_at DESC,i.id DESC LIMIT ?7"),params![deleted,statuses,query,matches,s(&cur,"key"),s(&cur,"id"),limit+1])?;
     let next = if list.len() > limit {
         list.pop();
         let last = &list[limit - 1];

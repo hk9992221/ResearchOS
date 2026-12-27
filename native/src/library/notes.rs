@@ -70,7 +70,11 @@ fn annotation(l: &Literature, p: &str, ch: &str, m: &Args, ctx: &RequestContext)
 fn index(l: &Literature, p: &str, value: &Value) -> Result<()> {
     let row = &value["note"];
     let id = text(row, "id");
-    let body = format!("{}\n{}", value["fields"], text(value, "bodyMd"));
+    let body = format!(
+        "{}\n{}",
+        value["fields"],
+        crate::knowledge::html::text(text(value, "bodyMd"))
+    );
     let doc = extract::markdown_doc(
         &format!("note:{id}"),
         p,
@@ -110,7 +114,8 @@ pub(super) fn dispatch(h: &LibraryHandlers, ctx: &RequestContext, ch: &str, m: &
             let pattern = regex::Regex::new(r"ros://note/([a-f0-9-]{36})").map_err(db)?;
             let ids = l.project_handle(p)?.with_app(|c| {
                 let mut result = Vec::new();
-                for hit in pattern.captures_iter(text(&body, "markdown")) {
+                let links = crate::knowledge::html::references(text(&body, "markdown"));
+                for hit in pattern.captures_iter(&links) {
                     if c.query_row("SELECT 1 FROM notes WHERE id=?", [&hit[1]], |_| Ok(()))
                         .optional()
                         .map_err(db)?

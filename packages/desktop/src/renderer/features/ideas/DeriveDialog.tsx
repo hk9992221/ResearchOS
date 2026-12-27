@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { Idea, IdeaDetail } from '@researchos/shared'
 
 import { Button, Modal, TextInput } from '../../design/components'
+import { DocumentBody } from '../html/DocumentBody'
 import { useT } from '../../i18n'
 import { queryKeys } from '../../lib/query'
 import { ideasApi } from './api'
@@ -97,6 +98,8 @@ export function DeriveDialog({
           <label className={styles.fieldLabel} htmlFor="idea-derive-description">
             {t('pages.ideas.field_description')}
           </label>
+          <DocumentBody idea value={description} onChange={setDescription}
+            onTitle={value => setTitle(old => old.trim() ? old : value)}>
           <textarea
             id="idea-derive-description"
             className={styles.textarea}
@@ -104,6 +107,7 @@ export function DeriveDialog({
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
+          </DocumentBody>
         </div>
       </div>
     </Modal>

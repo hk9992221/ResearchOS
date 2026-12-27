@@ -11,6 +11,7 @@ import { rosAssetUrl } from '../literature/model'
 import { paperApi } from '../paper/api'
 import type { PdfFit, PdfSelection } from '../paper/pdf/PdfCanvas'
 import type { PageSearch } from '../paper/pdf/PdfFind'
+import { NoteDocument } from './NoteDocument'
 import { notesApi } from './notes-api'
 import { MarkdownPreview } from './MarkdownPreview'
 import styles from './notes.module.css'
@@ -26,7 +27,7 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
   root: string | null
   readOnly: boolean
   visible: boolean
-  onInsert: (text: string) => boolean
+  onInsert: (text: string, quote: string, href: string, label: string) => boolean
 }) {
   const t = useT()
   const client = useQueryClient()
@@ -96,7 +97,7 @@ function PdfReadingPane({ projectId, paperId, noteId, root, readOnly, visible, o
       const href = 'ros://paper/' + paperId + '#' + target.toString()
       const text = '\n\n' + selection.quote.split(/\r?\n/u).map(line => '> ' + line).join('\n') +
         '\n\n[' + t('pages.pdf.page_marker', { page: selection.pageNo }) + '](' + href + ')\n\n'
-      if (!onInsert(text)) throw Error(t('lecture.save_first'))
+      if (!onInsert(text, selection.quote, href, t('pages.pdf.page_marker', { page: selection.pageNo }))) throw Error(t('lecture.save_first'))
       setSelection(null)
       window.getSelection()?.removeAllRanges()
     } catch (cause) {
@@ -157,7 +158,7 @@ export function NoteReadingPane({ projectId, noteId, root, handoutPaperId, initi
   handoutPaperId?: string
   readOnly: boolean
   visible: boolean
-  onInsert: (text: string) => boolean
+  onInsert: (text: string, quote: string, href: string, label: string) => boolean
   onOpenNote: (noteId: string) => void
 }) {
   const t = useT()
@@ -199,9 +200,10 @@ export function NoteReadingPane({ projectId, noteId, root, handoutPaperId, initi
       {kind === 'note' && secondId && <Button size="sm" onClick={() => onOpenNote(secondId)}>{t('lecture.open_editor')}</Button>}
     </div>
     {visible && kind === 'paper' && paperId && <PdfReadingPane key={paperId} initialPage={paperId === initialPaper ? initialPage : undefined} {...{ projectId, paperId, noteId, root, readOnly, onInsert, visible }} />}
-    {kind === 'note' && secondId && second.data && !second.data.deletedAt && body.data?.state === 'ok' &&
-      <div className={styles.studyNote}><MarkdownPreview markdown={body.data.markdown}
-        noteFilePath={second.data.filePath} workspaceRoot={root} /></div>}
+    {visible && kind === 'note' && secondId && second.data && !second.data.deletedAt && body.data?.state === 'ok' &&
+      <div className={styles.studyNote}><NoteDocument readOnly projectId={projectId} noteId={secondId} value={body.data.markdown}>
+        <MarkdownPreview markdown={body.data.markdown}
+        noteFilePath={second.data.filePath} workspaceRoot={root} /></NoteDocument></div>}
     {kind === 'note' && secondId && (body.error || body.data?.state === 'missing' || second.data?.deletedAt) &&
       <Banner tone="warning">{t('pages.notes.missing_message')}</Banner>}
   </div>

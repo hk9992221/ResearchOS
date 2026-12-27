@@ -8,7 +8,8 @@ import type {
   ProjectPaper,
   SyncItem
 } from '@researchos/shared'
-import { AppErrorCode } from '@researchos/shared'
+import { AppErrorCode, htmlSource, isUnknownPage } from '@researchos/shared'
+import { projection } from '../mcp/document'
 
 import { appError } from '../../errors'
 import { argsHash } from '../mcp/idempotency'
@@ -91,7 +92,7 @@ function noteView(note: PaperNoteView): Record<string, unknown> {
     paper_id: note.note.paperId,
     title: note.note.title,
     fields: note.fields,
-    body_md: note.bodyMd,
+    ...projection(note.bodyMd,'body_md'),
     body_hash: note.bodyHash,
     created_at: note.note.createdAt,
     updated_at: note.note.updatedAt
@@ -105,7 +106,7 @@ function overviewView(overview: {
 }): Record<string, unknown> {
   return {
     note_id: overview.note.id,
-    body_md: overview.markdown,
+    ...projection(overview.markdown,'body_md'),
     body_hash: overview.bodyHash,
     updated_at: overview.note.updatedAt
   }
@@ -643,6 +644,9 @@ export function createLiteratureTools(): ToolDefinition[] {
             }
           })
         }
+        if ([current.view.bodyMd,input.body_md].some(body=>htmlSource(body)!==null || isUnknownPage(body))) {
+          throw appError(AppErrorCode.Conflict,'Use note_save_body for HTML')
+        }
         const saved = service.savePaperNoteBodyByNoteId(
           input.note_id,
           input.body_md,
@@ -685,6 +689,10 @@ export function createLiteratureTools(): ToolDefinition[] {
             expected_hash: z.string().optional()
           })
           .parse(args)
+        const old = serviceOf(ctx).getOverview(input.project_id)
+        if ([old?.markdown ?? '',input.body_md].some(body=>htmlSource(body)!==null || isUnknownPage(body))) {
+          throw appError(AppErrorCode.Conflict,'Use note_save_body for HTML')
+        }
         const saved = serviceOf(ctx).saveOverview(
           input.project_id,
           input.body_md,

@@ -343,8 +343,34 @@ fn view(v: &Value) -> Value {
         return Value::Null;
     }
     let note = &v["note"];
-    json!({"note_id":note["id"],"paper_id":note["paperId"],"title":note["title"],"fields":v["fields"],"body_md":v.get("bodyMd").unwrap_or(&v["markdown"]),
-        "body_hash":v["bodyHash"],"created_at":note["createdAt"],"updated_at":note["updatedAt"]})
+    let body = v.get("bodyMd").unwrap_or(&v["markdown"]);
+    let mut view = json!({"note_id":note["id"],"paper_id":note["paperId"],"title":note["title"],"fields":v["fields"],
+        "body_hash":v["bodyHash"],"created_at":note["createdAt"],"updated_at":note["updatedAt"]});
+    if let Some(text) = body
+        .as_str()
+        .filter(|s| crate::knowledge::html::source(s).is_some())
+    {
+        view["body_md"] = json!(crate::knowledge::html::preview(text));
+        view["content_format"] = json!("html");
+        view["is_projection"] = json!(true);
+    } else {
+        view["body_md"] = body.clone();
+    }
+    view
+}
+fn markdown_save(p: &Value, old: &Value) -> Result<()> {
+    if old
+        .get("bodyMd")
+        .unwrap_or(&old["markdown"])
+        .as_str()
+        .and_then(crate::knowledge::html::source)
+        .is_some()
+    {
+        return Err(conflict(
+            "Use note_save_body to edit or convert an HTML page",
+        ));
+    }
+    documents::check_markdown(p["bodyMd"].as_str().unwrap_or(""))
 }
 fn paper_note(n: &str, p: &Value, call: &Invoke) -> Result {
     if n == "paper_note_get" || n == "paper_note_create" {
@@ -400,6 +426,7 @@ fn paper_note(n: &str, p: &Value, call: &Invoke) -> Result {
         let v = call("literature.paperNote.saveFields", args)?;
         Ok(json!({"note":view(&v)}))
     } else {
+        markdown_save(p, &old)?;
         args["baseHash"] = old["bodyHash"].clone();
         args["markdown"] = p["bodyMd"].clone();
         let saved = call("literature.paperNote.saveBody", args)?;
@@ -628,10 +655,13 @@ pub(super) fn execute(h: &Host, g: &WorkspaceId, n: &str, p: &Value, call: &Invo
         }
         "literature_overview_get" | "literature_overview_update" => {
             if n == "literature_overview_update" {
-                call(
-                    "literature.overview.save",
-                    remap(p, &[("bodyMd", "markdown"), ("expectedHash", "baseHash")]),
-                )?;
+                let old = call("literature.overview.get", project())?;
+                markdown_save(p, &old)?;
+                let mut save = remap(p, &[("bodyMd", "markdown"), ("expectedHash", "baseHash")]);
+                if save.get("baseHash").is_none() {
+                    save["baseHash"] = json!(old["bodyHash"].as_str().unwrap_or_default());
+                }
+                call("literature.overview.save", save)?;
             }
             Ok(json!({"overview":view(&call("literature.overview.get",project())?)}))
         }

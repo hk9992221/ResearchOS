@@ -56,6 +56,14 @@ pub fn workspace_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
 fn read_note_body(root: &Path, relative: &str) -> Result<String, String> {
     let path = workspace_path(root, relative)?;
     std::fs::read_to_string(&path)
+        .map(|raw| {
+            let body = crate::knowledge::markdown::split(&raw).body;
+            if crate::knowledge::html::source(body).is_some() {
+                crate::knowledge::html::text(body).into_owned()
+            } else {
+                raw
+            }
+        })
         .map_err(|error| format!("note file is missing: {relative} ({error})"))
 }
 
@@ -377,6 +385,7 @@ fn other_sources(
             row.get(4)?,
             row.get(5)?,
         );
+        let description = crate::knowledge::html::text(&description);
         let mut body = format!("{title}\n\n{description}");
         if !status.is_empty() {
             body.push_str(&format!("\n\nStatus: {status}"))

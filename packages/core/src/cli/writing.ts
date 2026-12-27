@@ -105,7 +105,13 @@ async function material(client: WritingClient, tools: Tool[], request: WritingRe
     if (note.note_id !== source.id) throw new CliError('note outside project', 'PROJECT_MISMATCH')
     if (result.body_state !== 'ok') invalid('note unavailable')
     version = text(result, 'body_hash')
-    if (!source.excerpt || !text(result, 'body_md').includes(source.excerpt)) invalid('selected note excerpt no longer exists')
+    if (!source.excerpt) return invalid('selected note excerpt is empty')
+    if (result.content_format === 'html') {
+      // The legacy response is a preview. Verify the chosen text against
+      // the authoritative version without sending the full page to the CLI.
+      need(tools, 'note_block_anchor')
+      await client.call('note_block_anchor', { project_id, note_id: source.id, text: source.excerpt, expected_hash: version })
+    } else if (!text(result, 'body_md').includes(source.excerpt)) invalid('selected note excerpt no longer exists')
     data = { title: note.title, excerpt: source.excerpt, origin: 'personal_note' }
   } else if (source.kind === 'evidence') {
     need(tools, 'evidence_list')
@@ -173,6 +179,7 @@ export async function prepareWriting(client: WritingClient, request: WritingRequ
     if (request.target) {
       need(tools,'note_get')
       const current = await client.call('note_get', { project_id: request.projectId, note_id: request.target.noteId, include_body: true })
+      if (current.content_format === 'html') invalid('Use note edit to modify HTML')
       if (current.body_hash !== request.target.baseHash || current.body_state !== 'ok') invalid('target note changed')
     }
     for (const selected of request.sources) {
@@ -305,6 +312,7 @@ export async function previewWriting(client: WritingClient, request: WritingRequ
   await verifyProject(client,tools,request.projectId)
   need(tools,'note_get')
   const note = await client.call('note_get',{ project_id: request.projectId, note_id: target.noteId, include_body: true })
+  if (note.content_format === 'html') invalid('Use note edit to modify HTML')
   if (note.body_hash !== target.baseHash || note.body_state !== 'ok') invalid('target baseline changed')
   const before = text(note,'body_md')
   const proposal: Proposal = { request, before, replacement, body: replaceSection(before,target.heading,replacement), key: randomUUID() }
@@ -324,6 +332,7 @@ export async function applyWriting(client: WritingClient, value: unknown, key: s
   await verifyProject(client,tools,request.projectId)
   need(tools,'note_get'); need(tools,'note_save_body')
   const note = await client.call('note_get',{ project_id: request.projectId, note_id: request.target.noteId, include_body: true })
+  if (note.content_format === 'html') invalid('Use note edit to modify HTML')
   if (note.body_state !== 'ok') invalid('target unreadable')
   if (note.body_md === proposal.body) return { status: 'already_applied', idempotency_key: key }
   if (note.body_hash !== request.target.baseHash || note.body_md !== proposal.before) invalid('target changed; retain both versions and review again')

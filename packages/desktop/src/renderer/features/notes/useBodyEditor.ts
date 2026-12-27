@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 
+import { htmlSource } from '@researchos/shared'
 import type { NoteBodyView, PaperNoteView } from '@researchos/shared'
 import { translate } from '../../i18n'
 import { queryKeys, registerFlushHandler } from '../../lib/query'
@@ -189,7 +190,14 @@ function startSession(
       await writer.flush()
       return writer.pending() === null
     },
-    refreshHash: writer.refreshHash,
+    refreshHash(next:string, token:string) {
+      if (kind==='body' && current.state==='saved' && writer.pending()===null && next!==current.text &&
+          (htmlSource(next)!==null || htmlSource(current.text)!==null)) {
+        original=next
+        writer.acceptDisk(next,token)
+        update({text:next,conflict:null,error:null})
+      } else writer.refreshHash(next,token)
+    },
     acceptDisk(text: string, token: string): void {
       original = text
       writer.acceptDisk(text, token)
@@ -213,6 +221,7 @@ export function useBodyEditor(options: BodyEditorOptions) {
   const [state, setState] = useState(initial)
   const loaded = markdown !== undefined
   const identity = root && projectId && noteId && loaded ? JSON.stringify([root, projectId, noteId, kind, !!readOnly]) : null
+  const [editing,setEditing] = useState(false)
   const [connected, setConnected] = useState<string | null>(null)
 
   useEffect(() => {
@@ -240,8 +249,8 @@ export function useBodyEditor(options: BodyEditorOptions) {
   }, [client, identity])
 
   useEffect(() => {
-    if (markdown !== undefined && options.hash) session.current?.refreshHash(markdown, options.hash)
-  }, [markdown, options.hash])
+    if (!editing && markdown !== undefined && options.hash) session.current?.refreshHash(markdown, options.hash)
+  }, [markdown, options.hash, editing])
 
   const rememberCursor = useCallback((head: number) => {
     if (!readOnly) session.current?.rememberCursor(head)
@@ -253,6 +262,6 @@ export function useBodyEditor(options: BodyEditorOptions) {
   const acceptDisk = (value: string, token: string) => session.current?.acceptDisk(value, token)
   const overwrite = (diskHash?: string) => session.current?.overwrite(diskHash)
   const ready = identity !== null && identity === connected
-  return { ...state, projectId, noteId, ready, rememberCursor, text: ready ? state.text : markdown ?? '',
+  return { ...state, projectId, noteId, ready, setEditing, rememberCursor, text: ready ? state.text : markdown ?? '',
     error: workspace.error?.message ?? state.error, change, flush, acceptDisk, overwrite }
 }

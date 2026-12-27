@@ -44,13 +44,17 @@ export class LocalClient {
   private async rpc(method: string, params: Data) {
     const notification = method.startsWith('notifications/')
     const id = notification ? undefined : ++this.requestId
+    const body = JSON.stringify({ jsonrpc: '2.0', id, method, params })
+    if (Buffer.byteLength(body) > 4 * 1024 * 1024) {
+      throw new CliError('请求超过 4 MiB，请用桌面端导入或局部编辑', 'PAYLOAD_TOO_LARGE')
+    }
     const response = await fetch(this.url, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(method === 'tools/call' ? 120000 : 10000),
       headers: {
         'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
         'MCP-Protocol-Version': this.version
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id, method, params })
+      body
     }).catch((cause: Error) => {
       throw new CliError(`无法访问 ${this.url}，请打开 ResearchOS 工作区并启用本地 MCP HTTP 服务。${cause.message}`, 'CONNECTION_FAILED')
     })

@@ -29,6 +29,9 @@ import {
   Segmented,
   Skeleton
 } from '../../design/components'
+import { NoteDocument } from '../notes/NoteDocument'
+import { appendPage, escapeText, htmlSource, isUnknownPage, pageLinks } from '@researchos/shared'
+import { useHtmlEnabled } from '../html/DocumentBody'
 import { useT } from '../../i18n'
 import { useNavigate } from 'react-router-dom'
 import { literatureApi } from './api'
@@ -53,6 +56,7 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
   const [mode, setMode] = useState<Mode>('split')
   const [markdown, setMarkdown] = useState('')
   const [baseHash, setBaseHash] = useState<string | null>(null)
+  const [editing,setEditing]=useState(false)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<string | null>(null)
@@ -68,7 +72,7 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
   useEffect(() => {
     if (overviewQuery.data === undefined || saving) return
     const marker = overviewQuery.data?.bodyHash ?? ''
-    if (dirty && lastLoaded.current !== null) {
+    if ((editing || dirty) && lastLoaded.current !== null) {
       if (lastLoaded.current !== marker) setConflict(true)
       return
     }
@@ -76,7 +80,7 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
     setMarkdown(overviewQuery.data?.markdown ?? '')
     setBaseHash(overviewQuery.data?.bodyHash ?? null)
     setDirty(false)
-  }, [overviewQuery.data, dirty, saving])
+  }, [overviewQuery.data, dirty, saving, editing])
 
   const save = async (force?: string): Promise<boolean> => {
     setSaving(true)
@@ -137,7 +141,10 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
     return () => window.removeEventListener('keydown', onKeyDown)
   })
 
-  const refs = useMemo(() => rosHrefs(markdown), [markdown])
+  const enabled = useHtmlEnabled()
+  const isPage = htmlSource(markdown)!==null || isUnknownPage(markdown)
+  const bodyLocked = archived || saving || isUnknownPage(markdown) || (isPage && !enabled)
+  const refs = useMemo(() => isPage ? pageLinks(markdown) : rosHrefs(markdown), [markdown, isPage])
 
   const openRef = (href: string): void => {
     const destination = rosDestination(href, projectId)
@@ -239,16 +246,16 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
         </Banner>
       )}
 
-      <ReviewComparison projectId={projectId} archived={archived || saving}
+      <ReviewComparison projectId={projectId} archived={bodyLocked}
         selected={selected} filters={filters} current={current} onInsert={value => {
-          setMarkdown(previous => previous + (previous ? '\n\n' : '') + value + '\n')
+          setMarkdown(previous => isPage ? appendPage(previous, '<pre>' + escapeText(value) + '</pre>') : previous + (previous ? '\n\n' : '') + value + '\n')
           setDirty(true)
         }} />
       <Card
         title={t('pages.literature.tab_overview')}
         actions={
           <div className={styles.overviewModes}>
-            <Segmented
+            {!isPage && <Segmented
               label={t('pages.literature.overview_mode_label')}
               value={mode}
               items={(['source', 'split', 'preview'] as const).map((entry) => ({
@@ -256,7 +263,7 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
                 label: t(`pages.literature.overview_mode_${entry}`)
               }))}
               onChange={(id) => setMode(id as Mode)}
-            />
+            />}
             {saving && <span className={styles.saveState}>{t('pages.paper.state_saving')}</span>}
             {!saving && savedAt !== null && (
               <span className={styles.saveState}>{t('pages.literature.overview_saved')}</span>
@@ -265,7 +272,7 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
             <Button
               variant="primary"
               size="sm"
-              disabled={archived || !dirty}
+              disabled={bodyLocked || (!dirty && !editing)}
               loading={saving}
               onClick={() => void save()}
             >
@@ -274,10 +281,14 @@ export function OverviewEditor({ projectId, archived, selected = [], filters = {
           </div>
         }
       >
+        <NoteDocument projectId={projectId} value={markdown} onEditingChange={setEditing} readOnly={bodyLocked}
+          onSave={() => !dirty ? Promise.resolve(true) : save()} onOpenReference={openRef}
+          onChange={value => { setMarkdown(value); setDirty(true); setSaveError(null) }}>
         <div className={mode === 'split' ? styles.editorGrid : styles.editorGridSingle}>
           {mode !== 'preview' && editorColumn}
           {mode !== 'source' && previewColumn}
         </div>
+        </NoteDocument>
       </Card>
 
       <Card title={t('pages.literature.overview_refs')}>
